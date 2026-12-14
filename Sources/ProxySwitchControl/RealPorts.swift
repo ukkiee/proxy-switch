@@ -55,20 +55,26 @@ public struct ProcessCommandRunner: CommandRunner {
             run.onFinish { output in
                 continuation.resume(returning: output.map(Result.success) ?? .failure(.timedOut(executable: executable, arguments: arguments, deadline: deadline)))
             }
+            // Weak: a command that finished early must not keep its pipes and
+            // output until the deadline. While it runs, this call holds them.
             let queue = DispatchQueue.global()
-            queue.asyncAfter(deadline: .now() + deadline.timeInterval) {
-                guard run.expire() else { return }
+            queue.asyncAfter(deadline: .now() + deadline.timeInterval) { [weak run, weak out, weak err] in
+                guard let run, run.expire() else { return }
                 run.signal(pid, SIGTERM)
-                queue.asyncAfter(deadline: .now() + grace.timeInterval) {
-                    run.signal(pid, SIGKILL)
+                queue.asyncAfter(deadline: .now() + grace.timeInterval) { [weak run, weak out, weak err] in
+                    run?.signal(pid, SIGKILL)
                     // A child of the program may still hold a pipe open; stop reading and return.
-                    queue.asyncAfter(deadline: .now() + grace.timeInterval) {
-                        out.fileHandleForReading.readabilityHandler = nil
-                        err.fileHandleForReading.readabilityHandler = nil
-                        run.giveUp()
+                    queue.asyncAfter(deadline: .now() + grace.timeInterval) { [weak run, weak out, weak err] in
+                        out?.fileHandleForReading.readabilityHandler = nil
+                        err?.fileHandleForReading.readabilityHandler = nil
+                        run?.giveUp()
                     }
                 }
             }
+        }
+        for pipe in [out, err] {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            try? pipe.fileHandleForReading.close()
         }
         // Kept alive until its handlers have run.
         withExtendedLifetime(process) {}
@@ -152,6 +158,7 @@ private final class CommandRun: Sendable {
         let ready = state.withLock { state -> (@Sendable () -> Void)? in
             guard !state.finished, let finish = state.finish else { return nil }
             state.finished = true
+            state.finish = nil
             return { finish(nil) }
         }
         ready?()
@@ -160,9 +167,12 @@ private final class CommandRun: Sendable {
     private static func take(_ state: inout State) -> (@Sendable () -> Void)? {
         guard !state.finished, let finish = state.finish, state.stdoutClosed, state.stderrClosed, let code = state.exitCode else { return nil }
         state.finished = true
+        state.finish = nil
         if state.expired { return { finish(nil) } }
         let output = CommandOutput(exitCode: code, stdout: String(decoding: state.stdout, as: UTF8.self),
                                    stderr: String(decoding: state.stderr, as: UTF8.self))
+        state.stdout = Data()
+        state.stderr = Data()
         return { finish(output) }
     }
 }
@@ -306,17 +316,57 @@ public struct URLSessionHTTPClient: HTTPClient {
     }
 }
 
+/// The login keychain, named explicitly: the certificate is added to it and
+/// looked up and deleted in it alone, never in another keychain of the
+/// search list that may hold a copy the person keeps.
+public enum LoginKeychain {
+    public static var path: String { NSHomeDirectory() + "/Library/Keychains/login.keychain-db" }
+
+    /// nil when there is no login keychain file to open.
+    public static func open() -> SecKeychain? {
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        return (KeychainOpener() as any KeychainOpening).open(path)
+    }
+
+    /// Every certificate item in `keychain` only, as references.
+    public static func certificatesQuery(in keychain: SecKeychain) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassCertificate,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnRef as String: true,
+            kSecMatchSearchList as String: [keychain],
+        ]
+    }
+
+    public static func addQuery(_ certificate: SecCertificate, to keychain: SecKeychain) -> [String: Any] {
+        [kSecClass as String: kSecClassCertificate, kSecValueRef as String: certificate, kSecUseKeychain as String: keychain]
+    }
+}
+
+// SecKeychainOpen is deprecated with the rest of SecKeychain, yet a
+// SecKeychainRef is the only value kSecUseKeychain and kSecMatchSearchList
+// take. Called through a protocol so the one deprecated call does not warn.
+private protocol KeychainOpening {
+    func open(_ path: String) -> SecKeychain?
+}
+
+private struct KeychainOpener: KeychainOpening {
+    @available(macOS, deprecated: 10.10)
+    func open(_ path: String) -> SecKeychain? {
+        var keychain: SecKeychain?
+        guard SecKeychainOpen(path, &keychain) == errSecSuccess else { return nil }
+        return keychain
+    }
+}
+
 /// The login keychain, through Security. Reads only.
 public struct KeychainTrustReader: TrustReader {
     public init() {}
 
     public func lookup(certificateDER: Data) -> TrustLookup {
         guard let wanted = SecCertificateCreateWithData(nil, certificateDER as CFData) else { return .lookupFailed("not a DER certificate") }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassCertificate,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-            kSecReturnRef as String: true,
-        ]
+        guard let login = LoginKeychain.open() else { return .lookupFailed("the login keychain did not open") }
+        let query = LoginKeychain.certificatesQuery(in: login)
         var found: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &found)
         if status == errSecItemNotFound { return .notInKeychain }

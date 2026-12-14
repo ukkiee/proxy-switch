@@ -24,7 +24,9 @@ public enum ControlHost {
         let service = ControlService(controller: controller)
         let server: ControlSocketServer
         do {
-            server = try ControlSocketServer.start(paths: environment.paths) { request in await service.handle(request) }
+            server = try ControlSocketServer.start(paths: environment.paths, lockWait: ControlConstants.ownerLockWait) { request in
+                await service.handle(request)
+            }
         } catch {
             log(JSONValue.object(["error": JSONValue(encoding: socketError(error))]).line())
             return error == .ownerAlreadyRunning ? CLIExitCode.appUnreachable.rawValue : CLIExitCode.failure.rawValue
@@ -65,8 +67,19 @@ public enum ControlHost {
     /// The engine's last step when its owner died (`pxs engine --proxy-record`):
     /// puts back the settings where that engine's PAC URL still stands. Blocks
     /// until networksetup is done, since the process exits right after.
+    /// Runs only while holding the owner lock, as every record writer does: a
+    /// newer owner that holds it already is `anotherOwner` (its start puts the
+    /// rest back), and one that starts meanwhile waits for the lock.
     public static func restoreAfterOwnerGone(recordPath: String, pacURL: String, commands: any CommandRunner = ProcessCommandRunner(),
                                              fileSystem: any FileSystem = LocalFileSystem()) -> Result<RestoreReport, SystemProxyError> {
+        var lock: OwnerLock?
+        do throws(SocketError) {
+            lock = try OwnerLock.acquire(path: ControlPaths(recordPath: recordPath).ownerLock)
+        } catch {
+            if error == .ownerAlreadyRunning { return .failure(.anotherOwner) }
+            // No lock file opens (the folder is gone): no owner can hold it either.
+        }
+        defer { lock?.release() }
         let proxy = SystemProxy(networkSetup: NetworkSetup(runner: commands), fileSystem: fileSystem, recordPath: recordPath)
         return blockingAwait {
             do throws(SystemProxyError) { return .success(try await proxy.restoreAfterOwnerGone(pacURL: pacURL)) } catch { return .failure(error) }

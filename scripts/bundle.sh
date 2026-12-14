@@ -13,6 +13,14 @@ version="${VERSION:-0.1.0}"
 out="$root/dist"
 cd "$root"
 
+# Made by scripts/make-icon.swift and kept in git; without it Finder and
+# notifications show the generic app icon, so a missing file stops the build.
+icon="Resources/AppIcon.icns"
+if [ ! -f "$icon" ]; then
+    echo "error: $icon not found; run: swift scripts/make-icon.swift $icon" >&2
+    exit 1
+fi
+
 # The bundle ID has one source, ControlConstants.appBundleID, which pxs opens
 # the app by. Exactly one such line must be there.
 id_lines="$(grep -E '^[[:space:]]*public static let appBundleID = "[^"]+"$' Sources/ProxySwitchControl/Paths.swift || true)"
@@ -37,6 +45,7 @@ cp "$bin/pxs" "$app/Contents/MacOS/pxs"
 # For people with no writable PATH folder: the app shows a PATH line to here.
 ln -s ../../MacOS/pxs "$app/Contents/Resources/bin/pxs"
 ln -s ../../MacOS/pxs "$app/Contents/Resources/bin/proxy-switch"
+cp "$icon" "$app/Contents/Resources/AppIcon.icns"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,6 +57,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>$bundle_id</string>
     <key>CFBundleName</key><string>$name</string>
     <key>CFBundleDisplayName</key><string>$name</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>CFBundleVersion</key><string>$version</string>

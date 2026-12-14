@@ -124,6 +124,13 @@ let package = Package(
             path: "tests/ProxySwitchControlTests",
             exclude: ["SmokeHost"]
         ),
+        // The keychain store's steps over a fake keychain; reads the login
+        // keychain's reference only, never its items or trust.
+        .testTarget(
+            name: "ProxySwitchShellTests",
+            dependencies: ["ProxySwitchShell", "ProxySwitchControl", "ProxySwitchPresentation"],
+            path: "tests/ProxySwitchShellTests"
+        ),
         .testTarget(
             name: "ProxySwitchPresentationTests",
             // The engine is linked only to hold the request log's words against its failure codes.

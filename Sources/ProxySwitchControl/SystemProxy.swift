@@ -1,5 +1,6 @@
 import Foundation
 import ProxySwitchCore
+import Synchronization
 
 /// What was in each service before Proxy Switch wrote its PAC URL, kept on
 /// disk until every service is put back, so a crash can be undone next run.
@@ -28,13 +29,19 @@ public struct ServiceRecord: Codable, Equatable, Sendable {
     /// can be a value between two steps when the second step failed. A value
     /// that is neither this nor `original` was set by someone else.
     public var written: AutoProxy?
-    /// Who made `written`: an owner's run id, or an engine's PAC URL.
+    /// Who made `written` or `pending`: an owner's run id, or an engine's PAC URL.
     public var writer: String?
+    /// What a restore write should leave, until reading back confirms it. A
+    /// write that took effect but did not read back (networksetup timed out)
+    /// leaves a value that is neither `original` nor `written`; this keeps it
+    /// recognised as Proxy Switch's, so a retry finishes the remaining steps.
+    public var pending: AutoProxy?
 
-    public init(original: AutoProxy, written: AutoProxy? = nil, writer: String? = nil) {
+    public init(original: AutoProxy, written: AutoProxy? = nil, writer: String? = nil, pending: AutoProxy? = nil) {
         self.original = original
         self.written = written
         self.writer = writer
+        self.pending = pending
     }
 }
 
@@ -82,6 +89,12 @@ public enum SystemProxyError: Error, Equatable, Sendable {
     /// A write did not finish in time, so later services were not tried.
     /// What was written so far is in the record; the caller puts it back.
     case writeTimedOut(NetworkSetupError)
+    /// Quitting closed `SystemProxyWrites`, so the next write was not started.
+    /// What was written so far is in the record; the caller puts it back.
+    case writesClosed
+    /// For an engine whose owner died: a newer owner holds the owner lock,
+    /// so nothing was read or written; that owner's start puts it back.
+    case anotherOwner
 }
 
 public struct ServiceApplyResult: Equatable, Sendable {
@@ -121,10 +134,21 @@ public struct ServiceRestoreResult: Equatable, Sendable {
         case serviceGone
         /// Kept in the record for the next attempt.
         case failed(NetworkSetupError?)
+        /// Another write to it had not ended when it was read, so that write
+        /// may still land: kept in the record for the next attempt.
+        case writeInFlight
     }
 
     public let service: String
     public let outcome: Outcome
+
+    /// Not known to be back: stays in the record and counts as remaining.
+    public var remains: Bool {
+        switch outcome {
+        case .failed, .writeInFlight: true
+        case .restored, .changedByUser, .serviceGone: false
+        }
+    }
 }
 
 public struct RestoreReport: Equatable, Sendable {
@@ -133,7 +157,7 @@ public struct RestoreReport: Equatable, Sendable {
     public let results: [ServiceRestoreResult]
 
     public static let empty = RestoreReport(nothingRecorded: true, results: [])
-    public var isComplete: Bool { !results.contains { if case .failed = $0.outcome { true } else { false } } }
+    public var isComplete: Bool { !results.contains(where: \.remains) }
 }
 
 /// Writes the PAC URL to every network service and puts the old values back.
@@ -143,6 +167,8 @@ public struct SystemProxy: Sendable {
     let networkSetup: NetworkSetup
     let fileSystem: any FileSystem
     let recordPath: String
+    /// Shared by every copy of this value: what it is writing now.
+    public let writes = SystemProxyWrites()
 
     public init(networkSetup: NetworkSetup, fileSystem: any FileSystem, recordPath: String) {
         self.networkSetup = networkSetup
@@ -188,10 +214,15 @@ public struct SystemProxy: Sendable {
         try saveRecord(record)
 
         let wanted = AutoProxy(url: pacURL, enabled: true)
+        var closed = false
         for name in writable {
             do {
-                try await networkSetup.setAutoProxyURL(pacURL, of: name)
-                try await networkSetup.setAutoProxyState(true, of: name)
+                guard try await routingWrite(name, { () throws(NetworkSetupError) in try await networkSetup.setAutoProxyURL(pacURL, of: name) }),
+                      try await routingWrite(name, { () throws(NetworkSetupError) in try await networkSetup.setAutoProxyState(true, of: name) })
+                else {
+                    closed = true
+                    break
+                }
                 let after = try await networkSetup.autoProxy(of: name)
                 record.services[name]?.written = after
                 record.services[name]?.writer = writer
@@ -209,6 +240,10 @@ public struct SystemProxy: Sendable {
                 }
                 results.append(ServiceApplyResult(service: name, outcome: .failed(error)))
             }
+        }
+        if closed {
+            try? saveRecord(record)
+            throw .writesClosed
         }
         // The originals are already on disk; a failure here loses only the
         // written values, and a Proxy Switch URL is recognised without them.
@@ -234,7 +269,10 @@ public struct SystemProxy: Sendable {
 
     /// Only the steps still needed run: a service left between two steps by an
     /// earlier attempt gets the rest.
-    public func restore(_ scope: RestoreScope, writer: String) async throws(SystemProxyError) -> RestoreReport {
+    /// `holdBusy`: for quitting beside a change that has not ended. A service
+    /// with another write in flight when it is read stays recorded and counts
+    /// as remaining, since that write can land after this restore.
+    public func restore(_ scope: RestoreScope, writer: String, holdBusy: Bool = false) async throws(SystemProxyError) -> RestoreReport {
         guard var record = try loadRecord() else { return .empty }
         let present: [NetworkService]
         do { present = try await networkSetup.services() } catch { throw .listFailed(error) }
@@ -246,43 +284,58 @@ public struct SystemProxy: Sendable {
                 results.append(ServiceRestoreResult(service: name, outcome: .serviceGone))
                 continue
             }
+            // Checked before reading: a write that ends before the read shows in it.
+            let busy = holdBusy && writes.inFlight(name)
             do {
                 var current = try await networkSetup.autoProxy(of: name)
                 guard Self.holdsOurs(current, entry, scope, writer: writer) else {
-                    results.append(ServiceRestoreResult(service: name, outcome: .changedByUser(current)))
+                    results.append(ServiceRestoreResult(service: name, outcome: busy ? .writeInFlight : .changedByUser(current)))
                     continue
                 }
                 let original = entry.original
-                func step(_ write: () async throws(NetworkSetupError) -> Void) async throws(NetworkSetupError) {
+                func step(expecting expected: AutoProxy, _ write: () async throws(NetworkSetupError) -> Void) async throws(NetworkSetupError) {
+                    record.services[name]?.pending = expected
+                    record.services[name]?.writer = writer
+                    writes.begin(name)
+                    defer { writes.end(name) }
                     try await write()
                     current = try await networkSetup.autoProxy(of: name)
                     record.services[name]?.written = current
-                    record.services[name]?.writer = writer
+                    record.services[name]?.pending = nil
                 }
                 if let url = original.url {
-                    if current.url != url { try await step { () throws(NetworkSetupError) in try await networkSetup.setAutoProxyURL(url, of: name) } }
+                    // Writing a URL also switches it on (networksetup(8)).
+                    if current.url != url {
+                        try await step(expecting: AutoProxy(url: url, enabled: true)) { () throws(NetworkSetupError) in
+                            try await networkSetup.setAutoProxyURL(url, of: name)
+                        }
+                    }
                     if current.enabled != original.enabled {
-                        try await step { () throws(NetworkSetupError) in try await networkSetup.setAutoProxyState(original.enabled, of: name) }
+                        try await step(expecting: AutoProxy(url: current.url, enabled: original.enabled)) { () throws(NetworkSetupError) in
+                            try await networkSetup.setAutoProxyState(original.enabled, of: name)
+                        }
                     }
                 } else if current.enabled {
-                    try await step { () throws(NetworkSetupError) in try await networkSetup.setAutoProxyState(false, of: name) }
+                    try await step(expecting: AutoProxy(url: current.url, enabled: false)) { () throws(NetworkSetupError) in
+                        try await networkSetup.setAutoProxyState(false, of: name)
+                    }
                 }
                 let back = original.url == nil ? !current.enabled : current == original
-                results.append(ServiceRestoreResult(service: name, outcome: back ? .restored : .failed(nil)))
+                results.append(ServiceRestoreResult(service: name, outcome: busy ? .writeInFlight : back ? .restored : .failed(nil)))
             } catch {
-                results.append(ServiceRestoreResult(service: name, outcome: .failed(error)))
+                results.append(ServiceRestoreResult(service: name, outcome: busy ? .writeInFlight : .failed(error)))
             }
         }
 
         let kept: Set<String>
         switch scope {
         case .leftover:
-            kept = Set(results.filter { if case .failed = $0.outcome { true } else { false } }.map(\.service))
+            kept = Set(results.filter(\.remains).map(\.service))
         case .run:
             // Another run's URL is that run's to put back.
             kept = Set(results.filter {
                 switch $0.outcome {
-                case .failed: true
+                case .failed, .writeInFlight: true
                 case .changedByUser(let value): OwnedPACURL.owns(value)
                 case .restored, .serviceGone: false
                 }
@@ -300,7 +353,7 @@ public struct SystemProxy: Sendable {
     }
 
     static func holdsOurs(_ current: AutoProxy, _ entry: ServiceRecord, _ scope: RestoreScope, writer: String) -> Bool {
-        let lastWritten = entry.written.map { current == $0 } ?? false
+        let lastWritten = entry.written == current || entry.pending == current
         switch scope {
         case .leftover:
             return OwnedPACURL.owns(current) || lastWritten
@@ -326,6 +379,14 @@ public struct SystemProxy: Sendable {
             }
         }
         return owned
+    }
+
+    /// False when writes are closed: this one was not started.
+    private func routingWrite(_ name: String, _ write: () async throws(NetworkSetupError) -> Void) async throws(NetworkSetupError) -> Bool {
+        guard writes.beginRouting(name) else { return false }
+        defer { writes.end(name) }
+        try await write()
+        return true
     }
 
     func loadRecord() throws(SystemProxyError) -> SystemProxyRecord? {
@@ -358,6 +419,47 @@ public struct SystemProxy: Sendable {
             fileSystem.remove(temporary)
             throw .recordWriteFailed(error)
         }
+    }
+}
+
+/// The networksetup writes in flight, by service. Once closed (quitting),
+/// writes that put the PAC URL in are refused before they start; writes
+/// that put values back still run and are still counted.
+public final class SystemProxyWrites: Sendable {
+    private struct State {
+        var closed = false
+        var inFlight: [String: Int] = [:]
+    }
+
+    private let state = Mutex(State())
+
+    init() {}
+
+    public func close() {
+        state.withLock { $0.closed = true }
+    }
+
+    func beginRouting(_ service: String) -> Bool {
+        state.withLock { state in
+            guard !state.closed else { return false }
+            state.inFlight[service, default: 0] += 1
+            return true
+        }
+    }
+
+    func begin(_ service: String) {
+        state.withLock { $0.inFlight[service, default: 0] += 1 }
+    }
+
+    func end(_ service: String) {
+        state.withLock { state in
+            let left = (state.inFlight[service] ?? 1) - 1
+            state.inFlight[service] = left > 0 ? left : nil
+        }
+    }
+
+    func inFlight(_ service: String) -> Bool {
+        state.withLock { $0.inFlight[service] != nil }
     }
 }
 
@@ -399,7 +501,7 @@ public struct RestoreSummary: Codable, Equatable, Sendable {
             self.init(outcome: .unavailable, restored: [], remaining: [], services: [:], error: "\(failure)")
         case .success(let report):
             let restored = report.results.filter { $0.outcome == .restored }.map(\.service)
-            let remaining = report.results.filter { if case .failed = $0.outcome { true } else { false } }.map(\.service)
+            let remaining = report.results.filter(\.remains).map(\.service)
             let outcome: Outcome = report.nothingRecorded ? .nothingRecorded : remaining.isEmpty ? .complete : .incomplete
             self.init(outcome: outcome, restored: restored, remaining: remaining,
                       services: Dictionary(report.results.map { ($0.service, "\($0.outcome)") }, uniquingKeysWith: { first, _ in first }), error: nil)

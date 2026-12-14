@@ -1,5 +1,6 @@
 import Foundation
 import ProxySwitchControl
+import Security
 import ProxySwitchCore
 
 public enum OnboardingStep: Int, CaseIterable, Sendable {
@@ -118,8 +119,12 @@ public struct CertificateSetup: Sendable {
                 // certificate without its key, or past its date, is of no use:
                 // clear it, trust included, and make a new one. The files go
                 // only after the keychain let go: they are what names the CA.
-                let knownAbsent = !gaps.contains(.caCertificateMissing) && gaps.contains(.certificateNotInKeychain)
-                if !knownAbsent, let old = certificateDER() {
+                // Removal runs even when the login keychain lacks the item: the
+                // user-domain trust setting is not tied to that item.
+                switch storedCertificate() {
+                case .none: break
+                case .unclear(let reason): return .oldCertificateNotRemoved(reason)
+                case .der(let old):
                     switch await trust.remove(certificateDER: old) {
                     case .done: break
                     case .denied: return .oldCertificateNotRemoved("denied")
@@ -147,7 +152,10 @@ public struct CertificateSetup: Sendable {
     /// off first. A refused or failed keychain change keeps every file, so
     /// the same call can be tried again.
     public func remove() async -> CertificateRemovalOutcome {
-        if let der = certificateDER() {
+        switch storedCertificate() {
+        case .none: break
+        case .unclear(let reason): return .incomplete(reason)
+        case .der(let der):
             switch await trust.remove(certificateDER: der) {
             case .done: break
             case .denied: return .incomplete("denied")
@@ -194,6 +202,42 @@ public struct CertificateSetup: Sendable {
             case .timedOut(_, _, let deadline): return "pxs ca create did not finish within \(deadline)"
             }
         }
+    }
+
+    enum StoredCertificate: Equatable {
+        case none
+        case der(Data)
+        /// The files do not say which certificate is the CA; nothing may be
+        /// removed by them, since they are what names it.
+        case unclear(String)
+    }
+
+    /// The CA the files name, for removing its trust: the PEM's certificate,
+    /// or the DER copy when the PEM is gone or broken. When both hold a
+    /// certificate and they differ, or a file does not read, which one the
+    /// keychain holds is unknown.
+    func storedCertificate() -> StoredCertificate {
+        func contents(_ path: String) -> Result<Data?, FileReadFailure> {
+            do throws(FileReadFailure) { return .success(try fileSystem.read(path)) } catch {
+                if case .notFound = error { return .success(nil) }
+                return .failure(error)
+            }
+        }
+        let pem: Data?
+        let copy: Data?
+        switch (contents(paths.caCertificate), contents(paths.caCertificateDER)) {
+        case (.failure(let failure), _): return .unclear("\(paths.caCertificate): \(failure)")
+        case (_, .failure(let failure)): return .unclear("\(paths.caCertificateDER): \(failure)")
+        case (.success(let a), .success(let b)):
+            pem = a.flatMap(CertificateInspector.der(fromPEM:))
+            copy = b.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        func isCertificate(_ der: Data?) -> Bool { der.map { SecCertificateCreateWithData(nil, $0 as CFData) != nil } ?? false }
+        if isCertificate(pem), isCertificate(copy), pem != copy {
+            return .unclear("ca-cert.pem and ca-cert.der hold different certificates")
+        }
+        let chosen = isCertificate(pem) ? pem : isCertificate(copy) ? copy : pem ?? copy
+        return chosen.map(StoredCertificate.der) ?? .none
     }
 
     /// From the PEM file, or from the DER copy when the PEM is gone or broken.

@@ -155,6 +155,7 @@ struct HeaderView: View {
                 Toggle("", isOn: Binding(get: { header.isOn }, set: { store.actions?.setPower($0) }))
                     .toggleStyle(.switch)
                     .labelsHidden()
+                    .accessibilityLabel(Text(Copy.powerSwitchLabel))
                     .disabled(!header.switchEnabled || store.busy)
             }
             switch header.line {
@@ -284,6 +285,7 @@ struct RuleRowView: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .labelsHidden()
+                .accessibilityLabel(Text(Copy.ruleSwitchLabel(row.pattern)))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(row.pattern)

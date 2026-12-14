@@ -36,6 +36,7 @@ public actor Controller {
     private var busy = true
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var startCalled = false
+    private var started = false
     private var stopping = false
     /// Marks the values this run writes, so its restore tells them from
     /// another run's.
@@ -108,6 +109,16 @@ public actor Controller {
         await serial { snapshot() }
     }
 
+    /// For readers over the socket (`pxs status`): does not wait for a change
+    /// in progress once `start()` has run, but answers the last known state,
+    /// with `changeInProgress` saying whether one runs.
+    public func currentStatus() async -> ControllerStatus {
+        guard started else { return await serial { snapshot() } }
+        var now = snapshot()
+        now.changeInProgress = busy
+        return now
+    }
+
     /// The current status first, then every change.
     public func updates() -> AsyncStream<ControllerStatus> {
         let (stream, continuation) = AsyncStream<ControllerStatus>.makeStream(bufferingPolicy: .bufferingNewest(16))
@@ -155,6 +166,7 @@ public actor Controller {
         guard !startCalled else { return await serial { snapshot() } }
         startCalled = true
         let value = await startNow()
+        started = true
         release()
         publish()
         return value
@@ -215,6 +227,8 @@ public actor Controller {
     /// The caller keeps the owner lock until this returns.
     public func shutdown() async -> RestoreSummary {
         stopping = true
+        // A change in progress writes no further PAC URL from here on.
+        systemProxy.writes.close()
         return await serial {
             watch?.cancel()
             watch = nil
@@ -238,10 +252,13 @@ public actor Controller {
     }
 
     /// Everything Proxy Switch left switched on, put back without taking a
-    /// turn: for quitting past a change that does not end.
+    /// turn: for quitting past a change that does not end. A service that
+    /// change is still writing stays recorded and remaining, for the engine's
+    /// owner-gone restore or the next start.
     nonisolated func restoreWithoutWaiting() async -> RestoreSummary {
+        systemProxy.writes.close()
         do throws(SystemProxyError) {
-            return RestoreSummary(.success(try await systemProxy.restore(.leftover, writer: runID)))
+            return RestoreSummary(.success(try await systemProxy.restore(.leftover, writer: runID, holdBusy: true)))
         } catch {
             return RestoreSummary(.failure(error))
         }
@@ -411,10 +428,14 @@ public actor Controller {
                 // Services before the hung call hold this run's URL.
                 let restored = await restoreOwn()
                 await supervisor.stop(process)
-                let message = "networksetup did not finish within \(NetworkSetup.deadline); this run's settings were put back"
-                let detail = JSONValue.object(["networksetup": .string("\(cause)"), "restore": restored.json])
-                return .failure(LaunchFailed(problem: Problem(.systemProxyFailed, message, detail: detail, restore: restored),
-                                             error: ControlError(.systemProxyTimedOut, message, detail: detail)))
+                return .failure(Self.timedOut(cause: .string("\(cause)"), restored: restored))
+            }
+            if case .writesClosed = error {
+                let restored = await restoreOwn()
+                await supervisor.stop(process)
+                let detail = JSONValue.object(["restore": restored.json])
+                return .failure(LaunchFailed(problem: Problem(.systemProxyFailed, Self.stoppingError.message, detail: detail, restore: restored),
+                                             error: ControlError(.shuttingDown, Self.stoppingError.message, detail: detail)))
             }
             await supervisor.stop(process)
             let detail = JSONValue.string("\(error)")
@@ -447,6 +468,17 @@ public actor Controller {
             return .failure(LaunchFailed(problem: Problem(.reachCheckFailed, message, detail: .object(detail)),
                                          error: ControlError(.reachCheckFailed, message, detail: .object(detail))))
         }
+    }
+
+    /// The words follow the restore that came after the hung call, so a
+    /// service left behind is never reported as put back.
+    private static func timedOut(cause: JSONValue, restored: RestoreSummary) -> LaunchFailed {
+        let message = restored.isComplete
+            ? "networksetup did not finish within \(NetworkSetup.deadline); this run's settings were put back"
+            : "networksetup did not finish within \(NetworkSetup.deadline); some of this run's settings could not be put back"
+        let detail = JSONValue.object(["networksetup": cause, "restore": restored.json])
+        return LaunchFailed(problem: Problem(.systemProxyFailed, message, detail: detail, restore: restored),
+                            error: ControlError(.systemProxyTimedOut, message, detail: detail))
     }
 
     private static func runningIDs(_ effective: ConfigFile) -> [String] {
@@ -596,8 +628,11 @@ public actor Controller {
             leftToUser = []
             let restored = await restoreOwn()
             await supervisor.stop(run.process)
-            setPower(.problem, problem: Problem(failure.problem.kind, failure.problem.message, detail: failure.problem.detail, restore: restored))
-            return .failure(failure.error)
+            // This second restore covers every URL of this run, so its result is the last word.
+            let final = failure.error.kind == .systemProxyTimedOut
+                ? Self.timedOut(cause: failure.error.detail?["networksetup"] ?? .null, restored: restored) : failure
+            setPower(.problem, problem: Problem(final.problem.kind, final.problem.message, detail: final.problem.detail, restore: restored))
+            return .failure(final.error)
         }
     }
 
@@ -731,8 +766,14 @@ public actor Controller {
     }
 
     /// The engine's recent requests, oldest first; empty while it is not running.
+    /// Like `status()`, does not wait for a change in progress once started.
     public func recentRequests() async -> Result<JSONValue, ControlError> {
-        await serial {
+        guard started else { return await serial { await requestsNow() } }
+        return await requestsNow()
+    }
+
+    private func requestsNow() async -> Result<JSONValue, ControlError> {
+        do {
             guard let run = running, let url = URL(string: run.ready.requestsURL) else { return .success(.array([])) }
             switch await env.http.send(HTTPRequest(url: url, route: .direct, timeout: .seconds(3))) {
             case .success(let reply) where reply.status == 200:

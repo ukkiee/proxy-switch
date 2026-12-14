@@ -28,7 +28,7 @@ public struct ControlService: Sendable {
         switch request.command {
         case "status":
             try arguments.finish()
-            return await controller.status().json
+            return await controller.currentStatus().json
         case "on":
             let path = try arguments.string("projectPath")
             let contents = try arguments.string("projectContents")

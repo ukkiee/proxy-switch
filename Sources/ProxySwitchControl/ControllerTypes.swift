@@ -185,6 +185,10 @@ public struct ControllerStatus: Equatable, Sendable {
     /// Goes up with every change to the saved rules; an import confirmed
     /// against an older one is not applied.
     public var revision: Int
+    /// Set only by `Controller.currentStatus()`, which answers without waiting:
+    /// true while a change (turning on, a rule edit) is still running, so
+    /// the rest is the last known state. nil elsewhere.
+    public var changeInProgress: Bool?
 
     public init(power: PowerState, problem: Problem? = nil, engine: EngineInfo? = nil, rules: [Rule], projectRules: ProjectRules? = nil,
                 configIssue: ConfigIssue? = nil, notices: [Notice] = [], revision: Int = 0) {
@@ -208,6 +212,7 @@ public struct ControllerStatus: Equatable, Sendable {
         object["problem"] = problem.map { JSONValue(encoding: $0) } ?? .null
         object["engine"] = engine.map { JSONValue(encoding: $0) } ?? .null
         object["configIssue"] = configIssue.map { JSONValue(encoding: $0) } ?? .null
+        if let changeInProgress { object["changeInProgress"] = .bool(changeInProgress) }
         object["projectRules"] = projectRules.map {
             .object(["path": .string($0.path), "rules": .array($0.rules.map { JSONValue(encoding: $0) })])
         } ?? .null

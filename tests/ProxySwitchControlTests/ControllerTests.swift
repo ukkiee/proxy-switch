@@ -246,7 +246,9 @@ func sameEffect(_ before: [AutoProxy], _ after: [AutoProxy]) -> Bool {
             try await Task.sleep(for: .milliseconds(5))
         }
         let summary = await controller.shutdown(within: ControlConstants.quitWait)
-        #expect(summary.isComplete)
+        // The stuck write to Ethernet may still land, so Ethernet stays recorded and remaining.
+        #expect(summary.outcome == .incomplete)
+        #expect(summary.remaining == ["Ethernet"])
         #expect(rig.pacURLsInSystem.isEmpty)
         #expect(sameEffect(before, rig.network.services.get.map(\.value)))
         stuck.cancel()

@@ -84,6 +84,14 @@ final class FakeNetworkSetup: CommandRunner, Sendable {
     /// "<flag> <service>" pairs that do not return for an hour, as a runner without a deadline would.
     let stalling = Shared<Set<String>>([])
     let calls = Shared<[[String]]>([])
+    /// The deadline each call was given, in call order.
+    let deadlines = Shared<[Duration]>([])
+    /// "<flag> <service>" pairs held before they run until taken out of here;
+    /// `reached` names those that got there.
+    let paused = Shared<Set<String>>([])
+    let reached = Shared<Set<String>>([])
+    /// Runs right after a -set call took effect, with its arguments.
+    let afterWrite = Shared<(@Sendable ([String]) -> Void)?>(nil)
 
     init(_ services: [Service], log: EventLog = EventLog()) {
         self.services = Shared(services)
@@ -106,8 +114,13 @@ final class FakeNetworkSetup: CommandRunner, Sendable {
 
     func run(_ executable: String, _ arguments: [String], deadline: Duration) async throws(CommandFailure) -> CommandOutput {
         calls.with { $0.append(arguments) }
+        deadlines.with { $0.append(deadline) }
         guard executable == NetworkSetup.executable else { throw .launchFailed("unexpected executable") }
         let key = arguments.count > 1 ? "\(arguments[0]) \(arguments[1])" : arguments[0]
+        if paused.get.contains(key) {
+            reached.with { _ = $0.insert(key) }
+            while paused.get.contains(key) { try? await Task.sleep(for: .milliseconds(2)) }
+        }
         if stalling.get.contains(key) { try? await Task.sleep(for: .seconds(3600)) }
         if hanging.get.contains(arguments.joined(separator: " ")) {
             if arguments.first?.hasPrefix("-set") == true { log.add("networksetup \(key) timed out") }
@@ -130,11 +143,13 @@ final class FakeNetworkSetup: CommandRunner, Sendable {
             services.with { list in
                 if let i = list.firstIndex(where: { $0.name == arguments[1] }) { list[i].value = AutoProxy(url: arguments[2], enabled: true) }
             }
+            afterWrite.get?(arguments)
             return CommandOutput(exitCode: 0, stdout: "")
         case "-setautoproxystate":
             services.with { list in
                 if let i = list.firstIndex(where: { $0.name == arguments[1] }) { list[i].value.enabled = arguments[2] == "on" }
             }
+            afterWrite.get?(arguments)
             return CommandOutput(exitCode: 0, stdout: "")
         default:
             return CommandOutput(exitCode: 4, stdout: "** Error: unknown")

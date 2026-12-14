@@ -221,7 +221,7 @@ final class AppModel: PanelActions {
         store.busy = true
         Task {
             if on {
-                if case .failure(let error) = await controller.turnOn() { store.actionFailure = Copy.failure(error.kind) }
+                if case .failure(let error) = await controller.turnOn() { store.actionFailure = Copy.failure(error) }
             } else {
                 _ = await controller.turnOff()
             }
@@ -232,13 +232,13 @@ final class AppModel: PanelActions {
     func setRuleEnabled(_ id: String, _ enabled: Bool) {
         store.actionFailure = nil
         Task {
-            if case .failure(let error) = await controller.setEnabled(id, enabled) { store.actionFailure = Copy.failure(error.kind) }
+            if case .failure(let error) = await controller.setEnabled(id, enabled) { store.actionFailure = Copy.failure(error) }
         }
     }
 
     func moveRule(_ id: String, toPosition position: Int) {
         Task {
-            if case .failure(let error) = await controller.move(id, to: position) { store.actionFailure = Copy.failure(error.kind) }
+            if case .failure(let error) = await controller.move(id, to: position) { store.actionFailure = Copy.failure(error) }
         }
     }
 
@@ -262,7 +262,7 @@ final class AppModel: PanelActions {
                 store.busy = false
                 switch result {
                 case .success: store.back()
-                case .failure(let error): store.formFailure = Copy.failure(error.kind)
+                case .failure(let error): store.formFailure = Copy.failure(error)
                 }
             }
         }
@@ -272,7 +272,7 @@ final class AppModel: PanelActions {
         Task {
             switch await controller.unmap(id) {
             case .success: store.back()
-            case .failure(let error): store.formFailure = Copy.failure(error.kind)
+            case .failure(let error): store.formFailure = Copy.failure(error)
             }
         }
     }
@@ -342,13 +342,13 @@ final class AppModel: PanelActions {
                 case .success(let preview):
                     pendingImport = (pending.data, now.revision)
                     store.importPreview = preview
-                    store.importFailure = Copy.failure(error.kind)
+                    store.importFailure = Copy.failure(error)
                 case .failure(let failure):
                     pendingImport = nil
                     store.importFailure = failure.message
                 }
             case .failure(let error):
-                store.importFailure = Copy.failure(error.kind)
+                store.importFailure = Copy.failure(error)
             }
         }
     }
@@ -387,7 +387,7 @@ final class AppModel: PanelActions {
         Task {
             if case .failure(let error) = await controller.beginCertificateChange() {
                 removingCertificate = false
-                store.settings.certificateMessage = Copy.failure(error.kind)
+                store.settings.certificateMessage = Copy.failure(error)
                 return
             }
             let outcome = await certificateSetup.remove()

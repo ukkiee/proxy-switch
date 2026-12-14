@@ -84,7 +84,7 @@ final class OnboardingController: NSObject, OnboardingActions, NSWindowDelegate 
             // Routing goes off first and stays off, so no engine runs on a CA
             // that is being replaced.
             if case .failure(let error) = await controller.beginCertificateChange() {
-                store.certificate = .failed(Copy.failure(error.kind))
+                store.certificate = .failed(Copy.failure(error))
                 return
             }
             let outcome = await setup.run()

@@ -21,14 +21,19 @@ public final class OwnerLock: Sendable {
         self.fd = fd
     }
 
-    /// Does not wait: a lock held elsewhere is `ownerAlreadyRunning`.
-    public static func acquire(path: String) throws(SocketError) -> OwnerLock {
+    /// Tries again for up to `wait`; a lock still held elsewhere then is
+    /// `ownerAlreadyRunning`. Blocks the calling thread meanwhile.
+    public static func acquire(path: String, waiting wait: Duration = .zero) throws(SocketError) -> OwnerLock {
         let lock = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard lock >= 0 else { throw .system(call: "open", code: errno) }
-        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+        let end = ContinuousClock.now + wait
+        while flock(lock, LOCK_EX | LOCK_NB) != 0 {
             let code = errno
-            close(lock)
-            throw code == EWOULDBLOCK ? .ownerAlreadyRunning : .system(call: "flock", code: code)
+            guard code == EWOULDBLOCK, ContinuousClock.now < end else {
+                close(lock)
+                throw code == EWOULDBLOCK ? .ownerAlreadyRunning : .system(call: "flock", code: code)
+            }
+            usleep(50_000)
         }
         return OwnerLock(fd: lock)
     }
@@ -57,7 +62,8 @@ public final class ControlSocketServer: Sendable {
 
     /// Takes the owner lock first: a live owner keeps it, so a second one is
     /// refused, and a socket file left by a dead owner is replaced.
-    public static func start(paths: ControlPaths, handler: @escaping Handler) throws(SocketError) -> ControlSocketServer {
+    /// `lockWait`: see `OwnerLock.acquire(path:waiting:)`.
+    public static func start(paths: ControlPaths, lockWait: Duration = .zero, handler: @escaping Handler) throws(SocketError) -> ControlSocketServer {
         guard paths.socket.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else { throw .pathTooLong(paths.socket) }
         var built = paths.directory.hasPrefix("/") ? "" : "."
         for component in paths.directory.split(separator: "/") {
@@ -66,7 +72,7 @@ public final class ControlSocketServer: Sendable {
         }
         guard chmod(paths.directory, 0o700) == 0 else { throw .system(call: "chmod", code: errno) }
 
-        let lock = try OwnerLock.acquire(path: paths.ownerLock)
+        let lock = try OwnerLock.acquire(path: paths.ownerLock, waiting: lockWait)
         unlink(paths.socket)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {

@@ -82,7 +82,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let server: ControlSocketServer
         do {
             // The owner lock comes first: a second copy must not touch the settings.
-            server = try ControlSocketServer.start(paths: assembly.paths) { request in await service.handle(request) }
+            // Waits a moment: an engine whose owner died holds the lock while it puts its settings back.
+            server = try ControlSocketServer.start(paths: assembly.paths, lockWait: ControlConstants.ownerLockWait) { request in
+                await service.handle(request)
+            }
         } catch {
             if error != .ownerAlreadyRunning {
                 FileHandle.standardError.write(Data("proxy-switch: control socket failed: \(error)\n".utf8))

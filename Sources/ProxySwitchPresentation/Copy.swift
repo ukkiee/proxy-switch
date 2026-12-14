@@ -57,6 +57,20 @@ public enum Copy {
 
     public static let restoreAction = "터미널에서 pxs restore 를 실행해 주세요"
 
+    /// The kind's words, except a timed-out write whose restore left
+    /// services behind: then the words say which, and what to do.
+    public static func failure(_ error: ControlError) -> String {
+        if error.kind == .systemProxyTimedOut, let restore = error.detail?["restore"]?.decoded(as: RestoreSummary.self), !restore.isComplete {
+            return "네트워크 설정 명령이 끝나지 않아서 켜지 않았는데, 네트워크 설정도 다 되돌리지 못했어요" + remainingSuffix(restore) + ". " + restoreAction
+        }
+        return failure(error.kind)
+    }
+
+    // MARK: Accessibility names
+
+    public static let powerSwitchLabel = "Proxy Switch 켜기"
+    public static func ruleSwitchLabel(_ pattern: String) -> String { "\(pattern) 규칙 켜기" }
+
     public static let trustLost = ProblemText(cause: "인증서 신뢰가 사라졌어요", action: "인증서를 다시 승인해 주세요")
     public static func localServerDown(_ targets: [String]) -> ProblemText {
         ProblemText(cause: "로컬 서버가 응답하지 않아요: " + targets.joined(separator: ", "), action: "개발 서버를 켜 주세요. 켜지면 알아서 풀려요")

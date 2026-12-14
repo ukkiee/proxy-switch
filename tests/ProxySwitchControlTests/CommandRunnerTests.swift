@@ -58,10 +58,35 @@ import Testing
         let took = ContinuousClock.now - started
         #expect(outcome == .failure(.timedOut(executable: "/bin/sh", arguments: arguments, deadline: deadline)))
         #expect(took < deadline + ProcessCommandRunner.stopGrace * 2 + .seconds(2))
+        // Not before the deadline; a program that ignores TERM gets the grace before KILL.
+        #expect(took >= deadline + (ignoresTerm ? ProcessCommandRunner.stopGrace : .zero))
         let pid = try #require(Int32(String(decoding: try Data(contentsOf: URL(fileURLWithPath: pidFile)), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
         #expect(kill(pid, 0) == -1 && errno == ESRCH, "the program still runs as \(pid)")
         unlink(pidFile)
         rmdir(folder)
+    }
+
+    @Test func aCommandEndingShortlyBeforeItsDeadlineSucceeds() async throws {
+        let output = try #require(await within { try? await ProcessCommandRunner().run("/bin/sh", ["-c", "sleep 0.6; echo done"], deadline: .milliseconds(1500)) } ?? nil)
+        #expect(output == CommandOutput(exitCode: 0, stdout: "done\n", stderr: ""))
+    }
+
+    /// Each finished command lets go of its two pipes at once, not at its
+    /// deadline. Counted over many calls so other tests' descriptors do not
+    /// decide the outcome: kept pipes would add two per call.
+    @Test func finishedCommandsLetGoOfTheirPipesBeforeTheDeadline() async {
+        func openDescriptors() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0 }
+        let calls = 128
+        let before = openDescriptors()
+        let codes = await within {
+            var codes: [Int32?] = []
+            for _ in 0..<calls { codes.append(try? await ProcessCommandRunner().run("/usr/bin/true", [], deadline: .seconds(120)).exitCode) }
+            return codes
+        }
+        #expect(codes == Array(repeating: 0, count: calls))
+        try? await Task.sleep(for: .milliseconds(200))
+        let grown = openDescriptors() - before
+        #expect(grown < calls, "\(grown) more descriptors open after \(calls) finished calls")
     }
 
     @Test func missingProgramIsALaunchFailure() async {
