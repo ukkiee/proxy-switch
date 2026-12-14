@@ -1,0 +1,204 @@
+import Foundation
+
+public struct HTTPHeaderField: Equatable, Sendable {
+    public var name: String
+    public var value: String
+
+    public init(name: String, value: String) {
+        self.name = name
+        self.value = value
+    }
+}
+
+public struct RuleRef: Equatable, Sendable {
+    public let index: Int
+    public let id: String
+    public let name: String?
+}
+
+/// What happens to one request.
+public enum Decision: Equatable, Sendable {
+    /// No enabled rule matched: the request goes to the real server unchanged.
+    case noMatch
+    /// A passthrough rule matched first: the real server, on purpose, so the
+    /// log can name the rule. Host, Origin and Referer stay as sent; the plan
+    /// carries only the rule's own request headers.
+    case passthrough(RuleRef, HeaderPlan)
+    case forward(Forwarding)
+    /// This regex rule could not tell whether the URL matches. Rules below it
+    /// are not tried: the first match is unknown, so the request goes nowhere.
+    case undecidable(RuleRef, Undecidable)
+}
+
+public enum Undecidable: Equatable, Sendable {
+    /// Longer than `RuleBook.regexInputLimit`, so not run at all.
+    case tooLong
+    /// Ran past `RuleBook.regexTimeBudget` and was stopped.
+    case timedOut
+}
+
+public struct Forwarding: Equatable, Sendable {
+    public let rule: RuleRef
+    public let destination: Destination
+    public let headers: HeaderPlan
+}
+
+public struct Destination: Equatable, Sendable {
+    /// http or https, or ws or wss for a WebSocket request.
+    public let scheme: Scheme
+    public let host: String
+    public let port: Int
+    /// Percent-encoded, after any prefix was taken off.
+    public let path: String
+    public let query: String?
+
+    public var authority: String { ProxySwitchCore.authority(host: host, port: port, scheme: scheme) }
+
+    /// The http or https origin, what Origin is rewritten to. A WebSocket's
+    /// Origin is its page's, so ws maps to http and wss to https.
+    public var origin: String {
+        let web: Scheme = scheme.isSecure ? .https : .http
+        return web.rawValue + "://" + ProxySwitchCore.authority(host: host, port: port, scheme: web)
+    }
+
+    public var url: String {
+        var text = scheme.rawValue + "://" + authority + path
+        if let query { text += "?" + query }
+        return text
+    }
+}
+
+public struct HeaderPlan: Equatable, Sendable {
+    public enum HostHeader: Equatable, Sendable {
+        case keepOriginal
+        case set(String)
+    }
+
+    public let host: HostHeader
+    /// The origin Origin and Referer are rewritten to; nil leaves both alone.
+    public let originRewrite: String?
+    /// The request's own origin (a WebSocket's as http or https). Only an
+    /// Origin or Referer from it is rewritten: one from another site stays, so
+    /// the target's origin check still turns a cross-site request down.
+    public let requestOrigin: String?
+    /// Set on the request, replacing any header of the same name.
+    public let set: [HTTPHeaderField]
+    /// Leave out every X-Forwarded-* the request carried. True for a forward
+    /// target; a passthrough goes to the real server as sent.
+    public let dropsForwardingHeaders: Bool
+
+    init(host: HostHeader, originRewrite: String?, requestOrigin: String? = nil, set: [HTTPHeaderField], dropsForwardingHeaders: Bool = false) {
+        self.host = host
+        self.originRewrite = originRewrite
+        self.requestOrigin = requestOrigin
+        self.set = set
+        self.dropsForwardingHeaders = dropsForwardingHeaders
+    }
+
+    /// The forwarded request's headers. Origin and Referer are rewritten only
+    /// when the request carries them and they come from `requestOrigin`; an
+    /// opaque "null" Origin stays. No
+    /// X-Forwarded-* reaches a forward target, made here or carried in: Next.js
+    /// turns a Server Action down when X-Forwarded-Host and Origin disagree.
+    public func apply(to original: [HTTPHeaderField]) -> [HTTPHeaderField] {
+        let replaced = Set(set.map { $0.name.lowercased() })
+        var out: [HTTPHeaderField] = []
+        var sawHost = false
+        for field in original {
+            let lower = field.name.lowercased()
+            if replaced.contains(lower) { continue }
+            if dropsForwardingHeaders, RuleBook.isForwardingHeader(lower) { continue }
+            switch lower {
+            case "host":
+                sawHost = true
+                if case .set(let value) = host { out.append(HTTPHeaderField(name: field.name, value: value)) } else { out.append(field) }
+            case "origin":
+                if let originRewrite, isFromRequestOrigin(field.value) {
+                    out.append(HTTPHeaderField(name: field.name, value: originRewrite))
+                } else {
+                    out.append(field)
+                }
+            case "referer":
+                if let originRewrite, isFromRequestOrigin(field.value), let rewritten = Self.referer(field.value, origin: originRewrite) {
+                    out.append(HTTPHeaderField(name: field.name, value: rewritten))
+                } else {
+                    out.append(field)
+                }
+            default:
+                out.append(field)
+            }
+        }
+        if !sawHost, case .set(let value) = host { out.insert(HTTPHeaderField(name: "Host", value: value), at: 0) }
+        return out + set
+    }
+
+    private func isFromRequestOrigin(_ value: String) -> Bool {
+        guard let requestOrigin, let origin = webOrigin(of: value) else { return false }
+        return origin == requestOrigin
+    }
+
+    /// The Referer with only its origin swapped; path and query stay. nil
+    /// when it does not read as an absolute URL, which then stays as sent.
+    static func referer(_ value: String, origin: String) -> String? {
+        guard let parts = URLComponents(string: value), parts.scheme != nil, parts.percentEncodedHost != nil else { return nil }
+        var text = origin + parts.percentEncodedPath
+        if let query = parts.percentEncodedQuery { text += "?" + query }
+        return text
+    }
+}
+
+extension RuleBook {
+    /// Enabled rules top to bottom; the first that matches decides.
+    public func decide(_ url: RequestURL) -> Decision {
+        for rule in compiled where rule.rule.enabled {
+            let ref = RuleRef(index: rule.index, id: rule.rule.id, name: rule.rule.name)
+            switch rule.matcher.match(url) {
+            case .miss: continue
+            case .tooLong: return .undecidable(ref, .tooLong)
+            case .timedOut: return .undecidable(ref, .timedOut)
+            case .match: break
+            }
+            let path = rule.stripPrefix.map { strip($0, from: url.path) } ?? url.path
+            let destination: Destination
+            switch rule.target {
+            case .passthrough:
+                return .passthrough(ref, HeaderPlan(host: .keepOriginal, originRewrite: nil, set: rule.headers))
+            case .local(let port):
+                destination = Destination(scheme: .of(secure: false, webSocket: url.scheme.isWebSocket), host: "localhost", port: port, path: path, query: url.query)
+            case .remote(let secure, let host, let port):
+                destination = Destination(scheme: .of(secure: secure, webSocket: url.scheme.isWebSocket), host: host, port: port, path: path, query: url.query)
+            }
+            let web: Scheme = url.scheme.isSecure ? .https : .http
+            let plan = HeaderPlan(
+                host: rule.rule.keepHost ? .keepOriginal : .set(destination.authority),
+                originRewrite: rule.rule.rewriteOrigin ? destination.origin : nil,
+                requestOrigin: web.rawValue + "://" + ProxySwitchCore.authority(host: url.host, port: url.port, scheme: web),
+                set: rule.headers,
+                dropsForwardingHeaders: true
+            )
+            return .forward(Forwarding(rule: ref, destination: destination, headers: plan))
+        }
+        return .noMatch
+    }
+}
+
+/// scheme://host[:port] of an http or https URL or origin, written the way
+/// `Destination.origin` writes one (lowercase, default port left out). nil for
+/// anything else, the opaque "null" included.
+func webOrigin(of text: String) -> String? {
+    guard let parts = URLComponents(string: text), let schemeText = parts.scheme?.lowercased(),
+          let scheme = Scheme(rawValue: schemeText), !scheme.isWebSocket,
+          let encoded = parts.encodedHost, let host = asciiHost(encoded)
+    else { return nil }
+    let port = parts.port ?? scheme.defaultPort
+    return scheme.rawValue + "://" + authority(host: host, port: port, scheme: scheme)
+}
+
+/// Takes `prefix` off the front of `path` once, only at a segment boundary;
+/// nothing left is "/". A path not under the prefix (a regex rule can match
+/// one) is forwarded as it is.
+func strip(_ prefix: String, from path: String) -> String {
+    guard pathIsUnder(path, prefix: prefix) else { return path }
+    let rest = String(decoding: path.utf8.dropFirst(prefix.utf8.count), as: UTF8.self)
+    return rest.isEmpty ? "/" : rest
+}

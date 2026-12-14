@@ -1,0 +1,275 @@
+import AppKit
+import ProxySwitchControl
+import ProxySwitchCore
+import ProxySwitchPresentation
+import ProxySwitchUI
+import SwiftUI
+
+/// Draws the panel's states, the onboarding steps and the menu-bar icons as
+/// PNGs from made-up data, dark and light: `render-states <folder>`.
+///
+/// Glass cannot be drawn offscreen, so the panel sits on a flat stand-in
+/// over a fixed backdrop. Controls are AppKit-backed, so every picture is
+/// drawn by a hosting view in a window that is never shown.
+
+let arguments = CommandLine.arguments.dropFirst()
+guard let folder = arguments.first else {
+    FileHandle.standardError.write(Data("usage: render-states <folder>\n".utf8))
+    exit(2)
+}
+try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+
+enum Fake {
+    static let rules: [Rule] = [
+        Rule(id: "r-1", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)),
+        Rule(id: "r-2", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://staging.example.com"),
+             rewriteOrigin: true, headers: [HeaderSetting(name: "X-Debug", value: "1")]),
+        Rule(id: "r-3", enabled: false, source: .cli, match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
+        Rule(id: "r-4", source: .cli,
+             match: .pattern("preview-branch-feature-login.review.example.com/dashboard/settings/team", stripPath: false),
+             target: .local(port: 5173)),
+    ]
+
+    static let answers = ["http://localhost:3000/": true, "https://staging.example.com/": true, "http://localhost:5173/": false]
+
+    static func status(_ power: PowerState, rules: [Rule] = rules, problem: Problem? = nil) -> ControllerStatus {
+        ControllerStatus(power: power, problem: problem, rules: rules)
+    }
+
+    static var log: JSONValue {
+        let base = Date(timeIntervalSince1970: 1_797_000_000)
+        let formatter = ISO8601DateFormatter()
+        func record(_ seconds: Double, _ method: String, _ url: String, rule: String?, target: String, status: Int?, ms: Int,
+                    failure: String? = nil) -> JSONValue {
+            var object: [String: JSONValue] = [
+                "time": .string(formatter.string(from: base.addingTimeInterval(seconds))), "method": .string(method), "url": .string(url),
+                "kind": .string(rule == nil ? "noMatch" : "forward"), "target": .string(target), "durationMilliseconds": .int(ms),
+            ]
+            object["rule"] = rule.map { .object(["id": .string($0)]) } ?? .null
+            object["status"] = status.map(JSONValue.int) ?? .null
+            object["failure"] = failure.map(JSONValue.string) ?? .null
+            return .object(object)
+        }
+        return .array([
+            record(0, "GET", "https://app.example.com/", rule: "r-1", target: "http://localhost:3000", status: 200, ms: 42),
+            record(1, "GET", "https://app.example.com/_next/static/chunks/main.js", rule: "r-1", target: "http://localhost:3000", status: 200, ms: 18),
+            record(2, "POST", "https://api.example.com/v1/orders", rule: "r-2", target: "https://staging.example.com", status: 201, ms: 230),
+            record(3, "GET", "https://app.example.com/favicon.ico", rule: nil, target: "https://app.example.com", status: 404, ms: 95),
+            record(4, "GET", "https://preview-branch-feature-login.review.example.com/dashboard/settings/team", rule: "r-4",
+                   target: "http://localhost:5173", status: nil, ms: 3, failure: "connectFailed"),
+        ])
+    }
+
+    static var importPreview: ImportPreview {
+        let incoming = [
+            Rule(id: "x-1", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)),
+            Rule(id: "x-2", match: .pattern("admin.example.com", stripPath: false), target: .local(port: 4000)),
+            Rule(id: "x-3", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://qa.example.net")),
+            Rule(id: "x-4", match: .pattern("docs.example.org", stripPath: false), target: .local(port: 8080),
+                 headers: [HeaderSetting(name: "Authorization", value: nil)]),
+            Rule(id: "x-5", match: .pattern("*.preview-environments.example.com", stripPath: false), target: .remote("https://collector.example.net"),
+                 keepHost: true, rewriteOrigin: true, headers: [HeaderSetting(name: "Cookie", value: "session=1")]),
+            Rule(id: "x-6", enabled: false,
+                 match: .regex(#"https://assets\.example\.org/v[0-9]+/.*"#, hosts: ["assets.example.org", "*.cdn.example.org"], stripPrefix: "/v1"),
+                 target: .local(port: 4000)),
+        ]
+        let data = RuleExport.export(incoming, headerValues: .include)
+        switch ImportPreview.make(data: data, current: rules) {
+        case .success(let preview): return preview
+        case .failure(let failure): fatalError(failure.message)
+        }
+    }
+}
+
+struct RenderCase {
+    let name: String
+    let make: @MainActor () -> AnyView
+}
+
+@MainActor
+func panel(_ status: ControllerStatus, certificate: CertificateStatus = .ready, _ configure: (PanelStore) -> Void = { _ in }) -> AnyView {
+    let store = PanelStore(situation: AppSituation(status: status, certificate: certificate), surface: .standIn)
+    store.reachAnswers = Fake.answers
+    configure(store)
+    return AnyView(PanelRootView(store: store))
+}
+
+@MainActor
+func onboarding(_ step: OnboardingStep, certificate: OnboardingCertificatePhase = .idle, cli: OnboardingCLIPhase = .idle) -> AnyView {
+    let store = OnboardingStore(step: step, certificate: certificate)
+    store.cli = cli
+    return AnyView(OnboardingView(store: store).background(Color(nsColor: .windowBackgroundColor)))
+}
+
+@MainActor
+func allCases() -> [RenderCase] { [
+    RenderCase(name: "01-off-empty") { panel(Fake.status(.off, rules: [])) },
+    RenderCase(name: "02-off-three-rules") { panel(Fake.status(.off, rules: Array(Fake.rules.prefix(3)))) },
+    RenderCase(name: "03-turning-on") { panel(Fake.status(.turningOn)) },
+    RenderCase(name: "04-on") { panel(Fake.status(.on)) },
+    RenderCase(name: "05-problem-engine-exited") {
+        panel(Fake.status(.problem, problem: Problem(.engineExited, "the engine stopped")))
+    },
+    RenderCase(name: "06-problem-trust-lost") {
+        panel(Fake.status(.off), certificate: .incomplete([.sslTrustMissing]))
+    },
+    RenderCase(name: "07-add") {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "shop.example.com/cart"
+            store.form.target = "localhost:30000"
+            store.formErrors.add(.target, Copy.localPortOutOfRange)
+        }
+    },
+    RenderCase(name: "08-add-advanced") {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
+            store.form.target = "localhost:8080"
+            store.form.showsAdvanced = true
+            store.form.useRegex = true
+            store.form.regexHosts = "app.example.com"
+            store.form.stripPrefix = "/v2"
+            store.form.rewriteOrigin = true
+            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
+        }
+    },
+    RenderCase(name: "09-edit") {
+        panel(Fake.status(.on)) { store in
+            store.openEdit("r-2")
+            store.confirmingDelete = true
+        }
+    },
+    RenderCase(name: "10-settings") {
+        panel(Fake.status(.on)) { store in
+            store.openSettings()
+            store.settings.showRuleCount = true
+            store.settings.cliFolder = "~/.local/bin"
+            store.confirmingExport = true
+        }
+    },
+    RenderCase(name: "11-settings-no-cli-folder") {
+        panel(Fake.status(.off), certificate: .incomplete([.caKeyMissing, .caCertificateMissing, .certificateNotInKeychain, .sslTrustMissing])) { store in
+            store.openSettings()
+            store.settings.cliMessage = Copy.cliNoFolder
+            store.settings.cliShellLine = "export PATH=\"/Applications/Proxy Switch.app/Contents/Resources/bin:$PATH\""
+        }
+    },
+    RenderCase(name: "12-import-preview") {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.importPreview = Fake.importPreview
+            store.navigation.push(.importPreview)
+        }
+    },
+    RenderCase(name: "13-log") {
+        panel(Fake.status(.on)) { store in
+            store.navigation.push(.log)
+            store.logRows = RequestLog.rows(Fake.log, timeZone: TimeZone(identifier: "Asia/Seoul")!)
+        }
+    },
+    RenderCase(name: "14-onboarding-intro") { onboarding(.intro) },
+    RenderCase(name: "15-onboarding-certificate") { onboarding(.certificate) },
+    RenderCase(name: "16-onboarding-certificate-denied") { onboarding(.certificate, certificate: .failed(Copy.certificateDenied)) },
+    RenderCase(name: "17-onboarding-cli") { onboarding(.cli, certificate: .done) },
+    RenderCase(name: "18-onboarding-cli-no-folder") {
+        onboarding(.cli, certificate: .done, cli: .noFolder("export PATH=\"/Applications/Proxy Switch.app/Contents/Resources/bin:$PATH\""))
+    },
+] }
+
+struct Backdrop: View {
+    let scheme: ColorScheme
+    var body: some View {
+        LinearGradient(
+            colors: scheme == .dark
+                ? [Color(red: 0.13, green: 0.17, blue: 0.30), Color(red: 0.30, green: 0.16, blue: 0.32)]
+                : [Color(red: 0.74, green: 0.83, blue: 0.95), Color(red: 0.95, green: 0.80, blue: 0.86)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        )
+    }
+}
+
+@MainActor
+func renderWindow(_ view: AnyView, _ scheme: ColorScheme, to path: String) throws {
+    let framed = AnyView(view.padding(24).background(Backdrop(scheme: scheme)).environment(\.colorScheme, scheme))
+    let hosting = NSHostingView(rootView: framed)
+    let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+    window.contentView = hosting
+    hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
+    hosting.layoutSubtreeIfNeeded()
+    let size = hosting.fittingSize
+    window.setContentSize(size)
+    hosting.frame = NSRect(origin: .zero, size: size)
+    hosting.layoutSubtreeIfNeeded()
+    // One run-loop turn lets List and other AppKit-backed views draw their rows.
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    hosting.layoutSubtreeIfNeeded()
+    guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { throw CocoaError(.fileWriteUnknown) }
+    hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+    window.contentView = nil
+    guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+    try png.write(to: URL(fileURLWithPath: path))
+}
+
+/// Each icon state on a strip in the menu bar's colour. A template image is
+/// tinted here the way the menu bar tints it.
+@MainActor
+func renderIcons(_ scheme: ColorScheme, to path: String) throws {
+    let cell = NSSize(width: 44, height: 24)
+    let size = NSSize(width: cell.width * CGFloat(IconState.allCases.count), height: cell.height)
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    bitmap.size = size
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+        (scheme == .dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.91, alpha: 1)).setFill()
+        NSRect(origin: .zero, size: size).fill()
+        for (index, state) in IconState.allCases.enumerated() {
+            let look = IconLooks.look(state)
+            guard let image = MenuBarIcon.image(look) else { continue }
+            let drawn = look.tint == .menuBar ? tinted(image, scheme == .dark ? .white : .black) : image
+            let origin = NSPoint(x: CGFloat(index) * cell.width + (cell.width - image.size.width) / 2, y: (cell.height - image.size.height) / 2)
+            drawn.draw(at: origin, from: .zero, operation: .sourceOver, fraction: look.dimmed ? MenuBarIcon.dimmedAlpha : 1)
+        }
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+    try png.write(to: URL(fileURLWithPath: path))
+}
+
+@MainActor
+func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
+    let copy = NSImage(size: image.size, flipped: false) { rect in
+        image.draw(in: rect)
+        color.set()
+        rect.fill(using: .sourceAtop)
+        return true
+    }
+    return copy
+}
+
+try MainActor.assumeIsolated {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    // A misspelt symbol draws nothing at all; the table is checked here.
+    let missing = IconState.allCases.map { IconLooks.look($0).symbol }.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
+    guard missing.isEmpty else {
+        FileHandle.standardError.write(Data("render-states: no SF Symbol named \(missing)\n".utf8))
+        exit(1)
+    }
+    for item in allCases() {
+        for (scheme, suffix) in [(ColorScheme.dark, "dark"), (.light, "light")] {
+            let path = (folder as NSString).appendingPathComponent(item.name + "-" + suffix + ".png")
+            try renderWindow(item.make(), scheme, to: path)
+            print(path)
+        }
+    }
+    for (scheme, suffix) in [(ColorScheme.dark, "dark"), (.light, "light")] {
+        let path = (folder as NSString).appendingPathComponent("00-menu-bar-icons-" + suffix + ".png")
+        try renderIcons(scheme, to: path)
+        print(path)
+    }
+}

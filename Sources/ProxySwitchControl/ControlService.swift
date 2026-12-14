@@ -1,0 +1,192 @@
+import Foundation
+import ProxySwitchCore
+
+/// Turns socket requests into Controller calls. Each command reads exactly
+/// its arguments; any other key is refused.
+public struct ControlService: Sendable {
+    public let controller: Controller
+
+    public init(controller: Controller) {
+        self.controller = controller
+    }
+
+    public static let commands: [String] = [
+        "status", "on", "off", "restore", "map", "unmap", "rules.list", "rules.enable", "rules.disable", "rules.move", "rules.set",
+        "log", "doctor", "export", "import",
+    ]
+
+    public func handle(_ request: ControlRequest) async -> ControlResponse {
+        do {
+            return .success(try await dispatch(request))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func dispatch(_ request: ControlRequest) async throws(ControlError) -> JSONValue {
+        var arguments = ArgumentReader(request.arguments)
+        switch request.command {
+        case "status":
+            try arguments.finish()
+            return await controller.status().json
+        case "on":
+            let path = try arguments.string("projectPath")
+            let contents = try arguments.string("projectContents")
+            let allowRemote = try arguments.bool("allowRemote") ?? false
+            let allowHeaders = try arguments.bool("allowHeaders") ?? false
+            try arguments.finish()
+            var project: ProjectRules?
+            switch (path, contents) {
+            case (nil, nil): break
+            case (let path?, let contents?):
+                let rules = try Self.projectRules(path: path, contents: contents)
+                try Self.checkConsent(rules, allowRemote: allowRemote, allowHeaders: allowHeaders)
+                project = rules
+            default: throw ControlError(.usage, "projectPath and projectContents go together")
+            }
+            let status = try await controller.turnOn(project: project).get()
+            var result = status.json
+            // The project rules in force, also when an earlier `on --config` set them.
+            if let active = status.projectRules, case .object(var object) = result {
+                object["projectScopes"] = .array(active.rules.map(RuleScopeText.json))
+                result = .object(object)
+            }
+            return result
+        case "off":
+            try arguments.finish()
+            let summary = try await controller.turnOff().get()
+            return .object(["restore": summary.json, "status": await controller.status().json])
+        case "restore":
+            try arguments.finish()
+            let summary = try await controller.restore().get()
+            guard summary.isComplete else { throw Self.restoreFailure(summary) }
+            return .object(["restore": summary.json])
+        case "map":
+            var map = MapRequest(pattern: try arguments.requiredString("pattern"), target: try arguments.requiredString("target"))
+            map.name = try arguments.string("name")
+            map.regex = try arguments.bool("regex") ?? false
+            map.hosts = try arguments.strings("hosts") ?? []
+            map.strip = try arguments.bool("strip") ?? false
+            map.stripPrefix = try arguments.string("stripPrefix")
+            map.keepHost = try arguments.bool("keepHost") ?? false
+            map.rewriteOrigin = try arguments.bool("rewriteOrigin") ?? false
+            map.headers = try (arguments.strings("headers") ?? []).map(Self.header)
+            try arguments.finish()
+            let (rule, outcome, status) = try await controller.map(map).get()
+            return .object(["outcome": .string(outcome.rawValue), "rule": JSONValue(encoding: rule), "status": status.json])
+        case "unmap":
+            let reference = try arguments.requiredString("rule")
+            try arguments.finish()
+            let removed = try await controller.unmap(reference).get()
+            return .object(["removed": JSONValue(encoding: removed), "status": await controller.status().json])
+        case "rules.list":
+            try arguments.finish()
+            let status = await controller.status()
+            return .object(["rules": .array(status.rules.map { JSONValue(encoding: $0) }),
+                            "projectRules": status.json["projectRules"] ?? .null])
+        case "rules.enable", "rules.disable":
+            let reference = try arguments.requiredString("rule")
+            try arguments.finish()
+            return .object(["rule": JSONValue(encoding: try await controller.setEnabled(reference, request.command == "rules.enable").get())])
+        case "rules.move":
+            let reference = try arguments.requiredString("rule")
+            guard let position = try arguments.int("position") else { throw ControlError(.usage, "position is required") }
+            try arguments.finish()
+            return .object(["rules": .array(try await controller.move(reference, to: position).get().map { JSONValue(encoding: $0) })])
+        case "rules.set":
+            let reference = try arguments.requiredString("rule")
+            var change = RuleUpdate()
+            change.target = try arguments.string("target")
+            if let name = try arguments.string("name") { change.name = .some(name) }
+            if try arguments.bool("clearName") == true {
+                guard change.name == nil else { throw ControlError(.usage, "name and clearName together") }
+                change.name = .some(nil)
+            }
+            change.strip = try arguments.bool("strip")
+            change.keepHost = try arguments.bool("keepHost")
+            change.rewriteOrigin = try arguments.bool("rewriteOrigin")
+            if let headers = try arguments.strings("headers") { change.headers = try headers.map(Self.header) }
+            if try arguments.bool("clearHeaders") == true {
+                guard change.headers == nil else { throw ControlError(.usage, "headers and clearHeaders together") }
+                change.headers = []
+            }
+            try arguments.finish()
+            guard change != RuleUpdate() else { throw ControlError(.usage, "rules set needs at least one change") }
+            return .object(["rule": JSONValue(encoding: try await controller.update(reference, change).get())])
+        case "log":
+            try arguments.finish()
+            return .object(["requests": try await controller.recentRequests().get()])
+        case "doctor":
+            try arguments.finish()
+            return await controller.doctor()
+        case "export":
+            let omit = try arguments.bool("omitHeaderValues") ?? false
+            try arguments.finish()
+            let (data, carries) = await controller.exportRules(omitHeaderValues: omit)
+            return .object(["file": .string(String(decoding: data, as: UTF8.self)), "carriesHeaderValues": .bool(carries && !omit)])
+        case "import":
+            let contents = try arguments.requiredString("contents")
+            let replace = try arguments.bool("replace") ?? false
+            let apply = try arguments.bool("apply") ?? false
+            try arguments.finish()
+            let plan = try await controller.importRules(Data(contents.utf8), replace: replace, apply: apply).get()
+            return .object([
+                "applied": .bool(apply),
+                "added": .array(plan.additions.map(RuleScopeText.json)),
+                "duplicates": .array(plan.duplicates.map(RuleScopeText.json)),
+                "conflicts": .array(plan.conflicts.map {
+                    .object(["incoming": RuleScopeText.json($0.incoming), "existing": RuleScopeText.json($0.existing), "reason": .string("\($0.reason)")])
+                }),
+                "needHeaderValues": .array(plan.needHeaderValues.map(JSONValue.string)),
+                "removed": .array(plan.removed.map(RuleScopeText.json)),
+            ])
+        default:
+            throw ControlError(.usage, "unknown command", detail: .object(["command": .string(request.command),
+                                                                          "known": .array(Self.commands.map(JSONValue.string))]))
+        }
+    }
+
+    static func restoreFailure(_ summary: RestoreSummary) -> ControlError {
+        let message = summary.outcome == .unavailable ? "the system proxy record or the service list could not be read; nothing was put back"
+            : "some network services still hold Proxy Switch settings"
+        return ControlError(.restoreIncomplete, message, detail: summary.json)
+    }
+
+    /// "Name=value"; the name is everything before the first "=".
+    static func header(_ text: String) throws(ControlError) -> HeaderSetting {
+        guard let equals = text.firstIndex(of: "="), equals != text.startIndex else {
+            throw ControlError(.usage, "a header is Name=value", detail: .string(text))
+        }
+        return HeaderSetting(name: String(text[..<equals]), value: String(text[text.index(after: equals)...]))
+    }
+
+    /// A rules file from a repository can send this Mac's requests, cookies
+    /// included, to another server, or add headers to them. Either needs its
+    /// own allowance; rules for local targets and the real server do not.
+    static func checkConsent(_ project: ProjectRules, allowRemote: Bool, allowHeaders: Bool) throws(ControlError) {
+        let scopes = project.rules.map(RuleScope.init)
+        let remote = allowRemote ? [] : scopes.filter(\.sendsToOtherRemote)
+        let headed = allowHeaders ? [] : scopes.filter { !$0.headerNames.isEmpty }
+        guard remote.isEmpty, headed.isEmpty else {
+            var flags: [String] = []
+            if !remote.isEmpty { flags.append("--allow-remote") }
+            if !headed.isEmpty { flags.append("--allow-headers") }
+            throw ControlError(.projectNeedsApproval, "the project rules need " + flags.joined(separator: " and "), detail: .object([
+                "otherRemote": .array(remote.map(RuleScopeText.json)),
+                "headers": .array(headed.map(RuleScopeText.json)),
+            ]))
+        }
+    }
+
+    /// A project rules file: the settings format, read and checked, never written.
+    static func projectRules(path: String, contents: String) throws(ControlError) -> ProjectRules {
+        do throws(ConfigFileError) {
+            let file = try ConfigFile.parse(Data(contents.utf8))
+            let problems = RuleBook.problems(in: file)
+            guard problems.isEmpty else { throw ConfigFileError.invalidRules(problems) }
+            return ProjectRules(path: path, rules: file.rules)
+        } catch {
+            throw ControlError(.invalidRule, "the project rules file does not read or pass the checks", detail: .string("\(error)"))
+        }
+    }
+}

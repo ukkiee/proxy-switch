@@ -1,0 +1,68 @@
+import Foundation
+
+/// What one rule takes over and where it sends it, in the terms a person
+/// judges a received rule by: the hosts it intercepts, the target, the
+/// headers it sets and the options that change the request. The app's import
+/// preview and `pxs import` / `pxs on --config` all read this one summary.
+public struct RuleScope: Equatable, Sendable {
+    public struct Host: Equatable, Sendable {
+        /// As written in the rule, "*." included for a wildcard.
+        public let text: String
+        public let isWildcard: Bool
+
+        public init(text: String, isWildcard: Bool) {
+            self.text = text
+            self.isWildcard = isWildcard
+        }
+    }
+
+    public let id: String
+    public let name: String?
+    /// The hosts sent to the engine and opened with its certificate: a
+    /// pattern's host, or a regex rule's `hosts`.
+    public let hosts: [Host]
+    /// The pattern or regex as written.
+    public let match: String
+    public let isRegex: Bool
+    public let target: RuleTarget
+    /// Header names only; values never leave the rule through this.
+    public let headerNames: [String]
+    public let keepHost: Bool
+    public let rewriteOrigin: Bool
+    /// The path taken off the front before forwarding, if any.
+    public let stripPath: String?
+    public let enabled: Bool
+
+    /// A target that is neither this Mac nor the real server: requests, with
+    /// the browser's cookies, go to someone else's server.
+    public var sendsToOtherRemote: Bool {
+        if case .remote = target { return true }
+        return false
+    }
+
+    public init(_ rule: Rule) {
+        id = rule.id
+        name = rule.name
+        enabled = rule.enabled
+        target = rule.target
+        keepHost = rule.keepHost
+        rewriteOrigin = rule.rewriteOrigin
+        headerNames = rule.headers.map(\.name)
+        switch rule.match {
+        case .pattern(let text, let strip):
+            match = text
+            isRegex = false
+            let parsed = try? SimplePattern(parsing: text)
+            hosts = [parsed.map { Host(text: $0.host.text, isWildcard: $0.host.isWildcard) } ?? Host(text: text, isWildcard: text.hasPrefix("*."))]
+            stripPath = strip ? parsed?.path : nil
+        case .regex(let source, let hostTexts, let prefix):
+            match = source
+            isRegex = true
+            hosts = hostTexts.map { text in
+                let parsed = try? HostPattern(parsing: text)
+                return Host(text: parsed?.text ?? text, isWildcard: parsed?.isWildcard ?? text.hasPrefix("*."))
+            }
+            stripPath = prefix
+        }
+    }
+}

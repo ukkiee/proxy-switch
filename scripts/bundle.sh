@@ -1,0 +1,84 @@
+#!/bin/bash
+# Builds "Proxy Switch.app" (arm64 + x86_64, ad-hoc signed) inside this
+# repository, in dist/ (ignored by git). It never installs anywhere.
+#
+#   scripts/bundle.sh
+#
+# Run from anywhere; it builds the package this script belongs to.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+name="Proxy Switch"
+version="${VERSION:-0.1.0}"
+out="$root/dist"
+cd "$root"
+
+# The bundle ID has one source, ControlConstants.appBundleID, which pxs opens
+# the app by. Exactly one such line must be there.
+id_lines="$(grep -E '^[[:space:]]*public static let appBundleID = "[^"]+"$' Sources/ProxySwitchControl/Paths.swift || true)"
+if [ "$(printf '%s\n' "$id_lines" | grep -c .)" != "1" ]; then
+    echo "error: expected one appBundleID line in Sources/ProxySwitchControl/Paths.swift" >&2
+    exit 1
+fi
+bundle_id="$(printf '%s\n' "$id_lines" | sed -E 's/.*"([^"]+)"$/\1/')"
+
+arches=(--arch arm64 --arch x86_64)
+swift build -c release "${arches[@]}" --product ProxySwitchApp
+swift build -c release "${arches[@]}" --product pxs
+bin="$(swift build -c release "${arches[@]}" --show-bin-path)"
+
+app="$out/$name.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bin"
+cp "$bin/ProxySwitchApp" "$app/Contents/MacOS/ProxySwitchApp"
+# pxs is both the CLI and the engine the app starts. pxs-smoke-host is a
+# test tool and never goes in.
+cp "$bin/pxs" "$app/Contents/MacOS/pxs"
+# For people with no writable PATH folder: the app shows a PATH line to here.
+ln -s ../../MacOS/pxs "$app/Contents/Resources/bin/pxs"
+ln -s ../../MacOS/pxs "$app/Contents/Resources/bin/proxy-switch"
+
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>ko</string>
+    <key>CFBundleExecutable</key><string>ProxySwitchApp</string>
+    <key>CFBundleIdentifier</key><string>$bundle_id</string>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundleDisplayName</key><string>$name</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+</dict>
+</plist>
+PLIST
+plutil -lint "$app/Contents/Info.plist"
+
+# The app reads its own ID at launch; the built binary must carry the same string.
+if ! grep -qF "$bundle_id" "$app/Contents/MacOS/ProxySwitchApp"; then
+    echo "error: $bundle_id not found in the app binary" >&2
+    exit 1
+fi
+
+# Debug and local symbols out: the bundle must stay small (design target 30 MB).
+strip -S -x "$app/Contents/MacOS/ProxySwitchApp" "$app/Contents/MacOS/pxs"
+
+# Ad-hoc: there is no Developer ID. The nested pxs is signed before the app,
+# whose signature seals it.
+codesign --force --sign - --timestamp=none "$app/Contents/MacOS/pxs"
+codesign --force --sign - --timestamp=none "$app"
+codesign --verify --deep --strict "$app"
+
+echo "bundle: $app"
+echo "bundle id: $bundle_id"
+echo "bundle size (bytes): $(du -sk "$app" | awk '{print $1 * 1024}')"
+for exe in ProxySwitchApp pxs; do
+    echo "$exe: $(stat -f %z "$app/Contents/MacOS/$exe") bytes, archs: $(lipo -archs "$app/Contents/MacOS/$exe")"
+done

@@ -1,0 +1,271 @@
+import Foundation
+
+/// One problem with one rule, found by the checks every save and load makes.
+public struct RuleProblem: Equatable, Sendable {
+    public let index: Int
+    public let id: String
+    public let reason: Reason
+
+    public init(index: Int, id: String, reason: Reason) {
+        self.index = index
+        self.id = id
+        self.reason = reason
+    }
+
+    public enum Reason: Equatable, Sendable {
+        case idEmpty
+        case idDuplicate
+        /// Blank, longer than `RuleBook.nameLimit` characters, or holding a control character.
+        case nameInvalid
+        case nameDuplicate
+        case pattern(PatternError)
+        case regexDoesNotCompile
+        case regexHostsEmpty
+        case regexHost(String, PatternError)
+        /// `stripPath` on a pattern with no path: nothing to take off.
+        case stripPathWithoutPath
+        /// Not "/" followed by a path that does not end in "/" and has no "?", "#" or "*".
+        case stripPrefixInvalid
+        case localPortOutOfRange
+        case remoteURLInvalid
+        case headerNameInvalid(String)
+        /// A header that controls the transfer itself (`RuleBook.transportHeaders`),
+        /// or an X-Forwarded-* header (`RuleBook.isForwardingHeader`).
+        case headerForbidden(String)
+        case headerDuplicate(String)
+        /// CR, LF or NUL in a value would split the request.
+        case headerValueInvalid(String)
+        /// An enabled rule with a header whose value an export left out.
+        case headerValueMissing(String)
+    }
+}
+
+public struct RuleProblems: Error, Equatable, Sendable {
+    public let problems: [RuleProblem]
+}
+
+/// Checked, parsed rules, ready to match. Building one runs every check, so a
+/// pattern or regex that does not parse is a save-time error and never reaches
+/// a request.
+public struct RuleBook: Sendable {
+    public let config: ConfigFile
+    let compiled: [CompiledRule]
+
+    public static let nameLimit = 80
+
+    /// The longest `matchText` a regex rule is run against, in UTF-8 bytes.
+    /// ICU has no time limit, and the cost of a backtracking pattern grows with
+    /// the input, so a longer URL is not run at all. It is not a miss either:
+    /// the rule might match, so `decide` stops there with `.undecidable`.
+    public static let regexInputLimit = 8 * 1024
+
+    /// The longest one regex rule may run on one URL. The match runs on the
+    /// engine's event loop, so a pattern that backtracks without end would
+    /// stall every connection there; past this it stops, and `decide` stops
+    /// with `.undecidable` as for a URL over the limit.
+    public static let regexTimeBudget: Duration = .milliseconds(50)
+
+    /// Header names a rule may not set: they belong to the engine's framing of
+    /// the request, and a wrong one breaks the connection rather than the page.
+    public static let transportHeaders: Set<String> = [
+        "host", "content-length", "connection", "transfer-encoding", "upgrade",
+        "keep-alive", "proxy-connection", "te", "trailer",
+    ]
+
+    /// X-Forwarded-*: never sent to a forward target. With Origin rewritten,
+    /// X-Forwarded-Host makes Next.js turn a Server Action down.
+    public static func isForwardingHeader(_ name: String) -> Bool {
+        name.lowercased().hasPrefix("x-forwarded-")
+    }
+
+    public init(_ config: ConfigFile) throws(RuleProblems) {
+        let (compiled, problems) = Self.compileAll(config.rules, allowingMissingHeaderValues: false)
+        guard problems.isEmpty else { throw RuleProblems(problems: problems) }
+        self.config = config
+        self.compiled = compiled
+    }
+
+    public static func problems(in config: ConfigFile) -> [RuleProblem] {
+        compileAll(config.rules, allowingMissingHeaderValues: false).1
+    }
+
+    static func compileAll(_ rules: [Rule], allowingMissingHeaderValues: Bool) -> ([CompiledRule], [RuleProblem]) {
+        var compiled: [CompiledRule] = []
+        var problems: [RuleProblem] = []
+        var ids = Set<String>()
+        var names = Set<String>()
+        for (index, rule) in rules.enumerated() {
+            var (one, reasons) = compile(rule, at: index, allowingMissingHeaderValues: allowingMissingHeaderValues)
+            if !rule.id.isEmpty, !ids.insert(rule.id).inserted { reasons.append(.idDuplicate) }
+            if let name = rule.name, !names.insert(name).inserted { reasons.append(.nameDuplicate) }
+            if let one, reasons.isEmpty { compiled.append(one) }
+            problems += reasons.map { RuleProblem(index: index, id: rule.id, reason: $0) }
+        }
+        return (compiled, problems)
+    }
+
+    static func compile(_ rule: Rule, at index: Int, allowingMissingHeaderValues: Bool) -> (CompiledRule?, [RuleProblem.Reason]) {
+        var reasons: [RuleProblem.Reason] = []
+        if rule.id.isEmpty { reasons.append(.idEmpty) }
+        if let name = rule.name, !isValidName(name) { reasons.append(.nameInvalid) }
+
+        var matcher: Matcher?
+        var matchKey = ""
+        var pacHosts: [HostPattern] = []
+        var strip: String?
+        switch rule.match {
+        case .pattern(let text, let stripPath):
+            do throws(PatternError) {
+                let pattern = try SimplePattern(parsing: text)
+                matcher = .pattern(pattern)
+                matchKey = "pattern " + pattern.text
+                pacHosts = [pattern.host]
+                if stripPath {
+                    if let path = pattern.path { strip = path } else { reasons.append(.stripPathWithoutPath) }
+                }
+            } catch {
+                reasons.append(.pattern(error))
+            }
+        case .regex(let source, let hosts, let stripPrefix):
+            matchKey = "regex " + source
+            // The source must compile on its own first: wrapped, "a)|(b" would.
+            if (try? NSRegularExpression(pattern: source)) != nil,
+               let whole = try? NSRegularExpression(pattern: "\\A(?:" + source + ")\\z") {
+                matcher = .regex(UncheckedRegex(whole))
+            } else {
+                reasons.append(.regexDoesNotCompile)
+            }
+            if hosts.isEmpty { reasons.append(.regexHostsEmpty) }
+            for host in hosts {
+                do throws(PatternError) { pacHosts.append(try HostPattern(parsing: host)) } catch { reasons.append(.regexHost(host, error)) }
+            }
+            if let stripPrefix {
+                if isValidStripPrefix(stripPrefix) { strip = stripPrefix } else { reasons.append(.stripPrefixInvalid) }
+            }
+        }
+
+        var target: CompiledTarget?
+        switch rule.target {
+        case .local(let port):
+            if (1...65535).contains(port) { target = .local(port: port) } else { reasons.append(.localPortOutOfRange) }
+        case .remote(let text):
+            if let remote = remoteTarget(text) { target = remote } else { reasons.append(.remoteURLInvalid) }
+        case .passthrough:
+            target = .passthrough
+        }
+
+        var seen = Set<String>()
+        for header in rule.headers {
+            let lower = header.name.lowercased()
+            guard isToken(header.name) else {
+                reasons.append(.headerNameInvalid(header.name))
+                continue
+            }
+            if transportHeaders.contains(lower) || isForwardingHeader(lower) { reasons.append(.headerForbidden(header.name)) }
+            if !seen.insert(lower).inserted { reasons.append(.headerDuplicate(header.name)) }
+            if let value = header.value {
+                if value.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" }) {
+                    reasons.append(.headerValueInvalid(header.name))
+                }
+            } else if rule.enabled, !allowingMissingHeaderValues {
+                reasons.append(.headerValueMissing(header.name))
+            }
+        }
+
+        guard reasons.isEmpty, let matcher, let target else { return (nil, reasons) }
+        let fields = rule.headers.compactMap { header in header.value.map { HTTPHeaderField(name: header.name, value: $0) } }
+        return (CompiledRule(index: index, rule: rule, matcher: matcher, matchKey: matchKey, pacHosts: pacHosts, stripPrefix: strip, target: target, headers: fields), [])
+    }
+
+    static func isValidName(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && name.count <= nameLimit
+            && !name.unicodeScalars.contains { $0.properties.generalCategory == .control }
+    }
+
+    static func isValidStripPrefix(_ prefix: String) -> Bool {
+        prefix.hasPrefix("/") && prefix.count > 1 && !prefix.hasSuffix("/")
+            && !prefix.contains(where: { "?#* ".contains($0) || $0.isNewline })
+    }
+
+    /// An http or https origin: no user info, path, query or fragment.
+    static func remoteTarget(_ text: String) -> CompiledTarget? {
+        guard let parts = URLComponents(string: text),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let encoded = parts.encodedHost, let host = asciiHost(encoded), HostPattern.isHostName(host),
+              parts.user == nil, parts.password == nil,
+              parts.percentEncodedQuery == nil, parts.percentEncodedFragment == nil,
+              parts.percentEncodedPath.isEmpty || parts.percentEncodedPath == "/"
+        else { return nil }
+        let secure = scheme == "https"
+        let port = parts.port ?? (secure ? 443 : 80)
+        guard (1...65535).contains(port) else { return nil }
+        return .remote(secure: secure, host: host, port: port)
+    }
+
+    /// RFC 9110 token characters.
+    static func isToken(_ name: String) -> Bool {
+        !name.isEmpty && name.unicodeScalars.allSatisfy { tokenScalars.contains($0) }
+    }
+}
+
+private let tokenScalars = Set("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".unicodeScalars)
+
+/// NSRegularExpression is immutable once made and documented safe to share
+/// between threads.
+struct UncheckedRegex: @unchecked Sendable {
+    let regex: NSRegularExpression
+    init(_ regex: NSRegularExpression) { self.regex = regex }
+}
+
+enum Matcher: Sendable {
+    case pattern(SimplePattern)
+    case regex(UncheckedRegex)
+
+    enum Outcome {
+        case match, miss, tooLong, timedOut
+    }
+
+    func match(_ url: RequestURL) -> Outcome {
+        switch self {
+        case .pattern(let pattern):
+            return pattern.matches(url) ? .match : .miss
+        case .regex(let wrapped):
+            let text = url.matchText
+            guard text.utf8.count <= RuleBook.regexInputLimit else { return .tooLong }
+            // reportProgress has ICU call the block every so often while it
+            // works, not only on a match, so the clock is read mid-match too.
+            let clock = ContinuousClock()
+            let deadline = clock.now + RuleBook.regexTimeBudget
+            var outcome = Outcome.miss
+            wrapped.regex.enumerateMatches(in: text, options: [.reportProgress], range: NSRange(text.startIndex..., in: text)) { result, _, stop in
+                if result != nil {
+                    outcome = .match
+                    stop.pointee = true
+                } else if clock.now > deadline {
+                    outcome = .timedOut
+                    stop.pointee = true
+                }
+            }
+            return outcome
+        }
+    }
+}
+
+enum CompiledTarget: Equatable, Sendable {
+    case local(port: Int)
+    case remote(secure: Bool, host: String, port: Int)
+    case passthrough
+}
+
+struct CompiledRule: Sendable {
+    let index: Int
+    let rule: Rule
+    let matcher: Matcher
+    /// The match in one written form, for telling imported rules apart.
+    let matchKey: String
+    let pacHosts: [HostPattern]
+    let stripPrefix: String?
+    let target: CompiledTarget
+    let headers: [HTTPHeaderField]
+}

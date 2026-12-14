@@ -1,0 +1,565 @@
+import Foundation
+import NIOCore
+import NIOHTTP1
+import NIOPosix
+import NIOSSL
+import NIOTLS
+import ProxySwitchCore
+
+/// Where an upstream connection goes.
+enum Endpoint {
+    /// Tried in order; the first that connects is used.
+    case addresses([SocketAddress])
+    /// Resolved by NIO, which tries the name's addresses itself.
+    case name(host: String, port: Int)
+
+    struct NoAddress: Error {}
+
+    /// A local target listens on IPv6, IPv4, or both: Vite's default is ::1 only.
+    static func local(port: Int) -> Endpoint {
+        .addresses(["::1", "127.0.0.1"].compactMap { try? SocketAddress(ipAddress: $0, port: port) })
+    }
+
+    static func realServer(host: String, port: Int, options: EngineOptions) -> Endpoint {
+        if let resolve = options.realServerAddresses { return .addresses(resolve(host, port)) }
+        return .name(host: host, port: port)
+    }
+
+    /// What the error page lists as tried.
+    var tried: [String] {
+        switch self {
+        case .addresses(let list): list.compactMap(\.ipAddress)
+        case .name: []
+        }
+    }
+
+    func connect(on eventLoop: EventLoop, timeout: TimeAmount, autoRead: Bool = true,
+                 initializer: @escaping (Channel) -> EventLoopFuture<Void>) -> EventLoopFuture<Channel> {
+        func bootstrap() -> ClientBootstrap {
+            ClientBootstrap(group: eventLoop)
+                .connectTimeout(timeout)
+                .channelOption(ChannelOptions.socketOption(.tcp_nodelay), value: 1)
+                .channelOption(ChannelOptions.autoRead, value: autoRead)
+                .channelInitializer(initializer)
+        }
+        switch self {
+        case .name(let host, let port):
+            return bootstrap().connect(host: host, port: port)
+        case .addresses(let list):
+            guard let first = list.first else { return eventLoop.makeFailedFuture(NoAddress()) }
+            var attempt = bootstrap().connect(to: first)
+            for address in list.dropFirst() {
+                attempt = attempt.flatMapError { _ in bootstrap().connect(to: address) }
+            }
+            return attempt
+        }
+    }
+}
+
+/// Everything decided about one proxied request before connecting.
+struct UpstreamPlan {
+    let endpoint: Endpoint
+    let timeout: TimeAmount
+    let tls: (context: NIOSSLContext, serverName: String?)?
+    let head: HTTPRequestHead
+    let isUpgrade: Bool
+    let isLocal: Bool
+    let kind: RequestRecord.Kind
+    let rule: RequestRecord.RuleName?
+    /// scheme://authority of where it goes, for the log and the error page.
+    let target: String
+    let logURL: String
+
+    enum Routing {
+        case upstream(UpstreamPlan)
+        /// Nowhere to send it (`Decision.undecidable`); the caller answers it.
+        case undecidable(RuleRef, Undecidable)
+    }
+
+    static func route(_ clientHead: HTTPRequestHead, url: RequestURL, rules: RuleBook, options: EngineOptions,
+                      upstreamTLS: NIOSSLContext) -> Routing {
+        let upgrade = url.scheme.isWebSocket
+        var fields = requestFieldsWithoutHopByHop(clientHead.headers, keepUpgrade: upgrade)
+        var scheme = url.scheme
+        var host = url.host
+        var port = url.port
+        var path = url.path
+        var query = url.query
+        var kind = RequestRecord.Kind.noMatch
+        var rule: RequestRecord.RuleName?
+        var local = false
+        switch rules.decide(url) {
+        case .forward(let forwarding):
+            let destination = forwarding.destination
+            fields = forwarding.headers.apply(to: fields)
+            (scheme, host, port, path, query) = (destination.scheme, destination.host, destination.port, destination.path, destination.query)
+            kind = .forward
+            rule = RequestRecord.RuleName(id: forwarding.rule.id, name: forwarding.rule.name)
+            // Core names every local target "localhost"; a remote "localhost"
+            // target is the same machine and gets the same two tries.
+            local = destination.host == "localhost"
+        case .passthrough(let ref, let plan):
+            fields = plan.apply(to: fields)
+            kind = .passthrough
+            rule = RequestRecord.RuleName(id: ref.id, name: ref.name)
+        case .noMatch:
+            break
+        case .undecidable(let ref, let why):
+            return .undecidable(ref, why)
+        }
+        if !fields.contains(where: { $0.name.lowercased() == "host" }) {
+            fields.insert(HTTPHeaderField(name: "Host", value: url.authority), at: 0)
+        }
+        if let framing = bodyFraming(clientHead.headers) { fields.append(framing) }
+        // One upstream connection per request: nothing to pool or to reuse wrongly.
+        fields.append(HTTPHeaderField(name: "Connection", value: upgrade ? "Upgrade" : "close"))
+        var uri = path
+        if let query { uri += "?" + query }
+        let head = HTTPRequestHead(version: .http1_1, method: clientHead.method, uri: uri,
+                                   headers: HTTPHeaders(fields.map { ($0.name, $0.value) }))
+        let authority = RequestURL(scheme: scheme, host: host, port: port)?.authority ?? host
+        let endpoint = local ? Endpoint.local(port: port) : Endpoint.realServer(host: host, port: port, options: options)
+        let isIP = (try? SocketAddress(ipAddress: host, port: port)) != nil
+        return .upstream(UpstreamPlan(
+            endpoint: endpoint,
+            timeout: local ? options.localConnectTimeout : options.remoteConnectTimeout,
+            tls: scheme.isSecure ? (upstreamTLS, isIP ? nil : host) : nil,
+            head: head,
+            isUpgrade: upgrade,
+            isLocal: local,
+            kind: kind,
+            rule: rule,
+            target: scheme.rawValue + "://" + authority,
+            logURL: ProxySwitchEngine.logURL(url)
+        ))
+    }
+}
+
+/// Hop-by-hop request headers (RFC 9110 7.6.1), those the Connection header
+/// names, and the body framing, which `bodyFraming` writes anew.
+func requestFieldsWithoutHopByHop(_ headers: HTTPHeaders, keepUpgrade: Bool) -> [HTTPHeaderField] {
+    var drop: Set<String> = ["connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer", "upgrade"]
+    for token in headers[canonicalForm: "connection"] { drop.insert(token.lowercased()) }
+    drop.remove("host")
+    drop.formUnion(["content-length", "transfer-encoding"])
+    if keepUpgrade { drop.remove("upgrade") }
+    return headers.compactMap { drop.contains($0.name.lowercased()) ? nil : HTTPHeaderField(name: $0.name, value: $0.value) }
+}
+
+/// The framing the front decoder read the body with, as one header for the
+/// target: a Transfer-Encoding means it read chunks, else Content-Length, else
+/// no body. Only a plain "chunked" gets here (`hasOnlyChunkedCoding`): the
+/// decoder takes the chunks off and leaves any other coding in the bytes.
+/// The client's own text is never copied: NIO's encoder frames a GET as
+/// chunked only when the value is exactly "chunked".
+func bodyFraming(_ headers: HTTPHeaders) -> HTTPHeaderField? {
+    if headers.contains(name: "transfer-encoding") { return HTTPHeaderField(name: "Transfer-Encoding", value: "chunked") }
+    if let length = headers.first(name: "content-length") { return HTTPHeaderField(name: "Content-Length", value: length) }
+    return nil
+}
+
+/// True with no Transfer-Encoding or with exactly one coding, chunked. Any
+/// other list ("gzip, chunked") would reach the target as decoded chunks of
+/// still-encoded bytes under a header that no longer names the coding.
+func hasOnlyChunkedCoding(_ headers: HTTPHeaders) -> Bool {
+    let codings = headers[canonicalForm: "transfer-encoding"]
+    return codings.isEmpty || codings.map { $0.lowercased() } == ["chunked"]
+}
+
+func responseHeadersWithoutHopByHop(_ headers: HTTPHeaders, keepAlive: Bool) -> HTTPHeaders {
+    var drop: Set<String> = ["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "te", "trailer", "upgrade"]
+    for token in headers[canonicalForm: "connection"] { drop.insert(token.lowercased()) }
+    drop.subtract(["content-length", "transfer-encoding"])
+    var out = HTTPHeaders(headers.compactMap { drop.contains($0.name.lowercased()) ? nil : ($0.name, $0.value) })
+    if !keepAlive { out.add(name: "Connection", value: "close") }
+    return out
+}
+
+/// One request sent upstream and its response streamed back. Response parts
+/// are flushed as they arrive (SSE); when the client cannot take more, the
+/// upstream is not read until it can, and the same holds the other way for a
+/// request body.
+final class ProxyExchange: Exchange {
+    private weak var front: FrontHandler?
+    private let plan: UpstreamPlan
+    private let clientHead: HTTPRequestHead
+    private let started: DispatchTime
+    private let startedAt = Date()
+    private let log: RequestLog
+    private var upstream: Channel?
+    private var upstreamHandler: UpstreamHandler?
+    private var pending: [HTTPClientRequestPart] = []
+    private var responseStarted = false
+    private var upgraded = false
+    private var done = false
+    private var status: Int?
+    /// False for an https target until its TLS handshake is done: NIOSSL keeps
+    /// writes made before then in memory, out of reach of `isWritable`.
+    private var upstreamReady: Bool
+    private var requestSent = false
+    private var keepClient: Bool
+    private var handshakeTimer: Scheduled<Void>?
+    private var responseTimer: Scheduled<Void>?
+    private var informationalCount = 0
+
+    struct TLSTimeout: Error {}
+    struct NoResponse: Error {}
+    struct TooManyInformational: Error {}
+
+    init(front: FrontHandler, plan: UpstreamPlan, clientHead: HTTPRequestHead, started: DispatchTime) {
+        self.front = front
+        self.plan = plan
+        self.clientHead = clientHead
+        self.started = started
+        self.log = front.proxy.log
+        self.upstreamReady = plan.tls == nil
+        // A WebSocket request's decoder stopped at its end; unless it upgrades,
+        // the connection cannot carry another request.
+        self.keepClient = clientHead.isKeepAlive && !plan.isUpgrade
+    }
+
+    private var options: EngineOptions? { front?.proxy.options }
+
+    private var isHEAD: Bool { clientHead.method == .HEAD }
+
+    override var holdsClientReads: Bool {
+        guard let upstream, upstreamReady else { return true }
+        return !upstream.isWritable
+    }
+
+    func connect(on eventLoop: EventLoop) {
+        pending.append(.head(plan.head))
+        let tls = plan.tls
+        plan.endpoint.connect(on: eventLoop, timeout: plan.timeout) { [weak self] channel in
+            let handler = UpstreamHandler(exchange: self)
+            do {
+                let operations = channel.pipeline.syncOperations
+                if let tls {
+                    try operations.addHandler(try NIOSSLClientHandler(context: tls.context, serverHostname: tls.serverName))
+                }
+                try operations.addHandler(HTTPRequestEncoder(), name: HandlerName.requestEncoder)
+                try operations.addHandler(ByteToMessageHandler(HTTPResponseDecoder(leftOverBytesStrategy: .forwardBytes, informationalResponseStrategy: .forward, limitConfiguration: .init()), maximumBufferSize: nil),
+                                          name: HandlerName.responseDecoder)
+                try operations.addHandler(handler)
+                return channel.eventLoop.makeSucceededVoidFuture()
+            } catch {
+                return channel.eventLoop.makeFailedFuture(error)
+            }
+        }.whenComplete { [weak self] result in
+            guard let self, !self.done else {
+                if case .success(let channel) = result { channel.close(promise: nil) }
+                return
+            }
+            switch result {
+            case .success(let channel): self.connected(channel)
+            case .failure(let error): self.fail(error, connecting: true)
+            }
+        }
+    }
+
+    private func connected(_ channel: Channel) {
+        upstream = channel
+        upstreamHandler = try? channel.pipeline.syncOperations.handler(type: UpstreamHandler.self)
+        for part in pending {
+            if case .end = part { requestSent = true }
+            channel.write(part, promise: nil)
+        }
+        pending.removeAll()
+        channel.flush()
+        if !upstreamReady, let timeout = options?.tlsHandshakeTimeout {
+            handshakeTimer = channel.eventLoop.scheduleTask(in: timeout) { [weak self] in
+                guard let self, !self.upstreamReady else { return }
+                self.fail(TLSTimeout(), connecting: false)
+            }
+        }
+        startResponseTimerIfDue()
+        front?.resumeReads()
+    }
+
+    func upstreamHandshakeDone() {
+        upstreamReady = true
+        handshakeTimer?.cancel()
+        handshakeTimer = nil
+        front?.resumeReads()
+    }
+
+    /// Runs from the whole request being handed to the target until its
+    /// response head; a target still reading a long upload is not timed.
+    private func startResponseTimerIfDue() {
+        guard requestSent, !responseStarted, responseTimer == nil, let upstream, let timeout = options?.responseHeadTimeout else { return }
+        responseTimer = upstream.eventLoop.scheduleTask(in: timeout) { [weak self] in
+            guard let self, !self.responseStarted else { return }
+            self.fail(NoResponse(), connecting: false)
+        }
+    }
+
+    private func stopTimers() {
+        handshakeTimer?.cancel()
+        responseTimer?.cancel()
+        handshakeTimer = nil
+        responseTimer = nil
+    }
+
+    override func clientPart(_ part: HTTPServerRequestPart) {
+        let out: HTTPClientRequestPart
+        switch part {
+        case .head: return
+        case .body(let bytes): out = .body(.byteBuffer(bytes))
+        case .end(let trailers): out = .end(trailers)
+        }
+        guard let upstream else {
+            pending.append(out)
+            return
+        }
+        upstream.writeAndFlush(out, promise: nil)
+        if case .end = out {
+            requestSent = true
+            startResponseTimerIfDue()
+        }
+    }
+
+    override func clientWritable() {
+        upstreamHandler?.resume()
+    }
+
+    override func clientStalled() -> Bool {
+        guard !done, let front else { return false }
+        done = true
+        stopTimers()
+        if !responseStarted { status = Int(HTTPResponseStatus.requestTimeout.code) }
+        record(failure: .requestBodyTimeout)
+        upstream?.close(promise: nil)
+        if responseStarted {
+            front.closeAfterWrites()
+        } else {
+            front.sendSimple(status: .requestTimeout, body: "request body timed out\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+        }
+        return true
+    }
+
+    func upstreamWritable() {
+        front?.resumeReads()
+    }
+
+    override func cancel() {
+        guard !done else { return }
+        done = true
+        stopTimers()
+        record(failure: .clientClosed)
+        upstream?.close(promise: nil)
+    }
+
+    // MARK: Response
+
+    func responseHead(_ head: HTTPResponseHead) {
+        guard !done, let front else { return }
+        let code = head.status.code
+        if (100..<200).contains(code), code != 101 {
+            informationalCount += 1
+            if informationalCount > (options?.maxInformationalResponses ?? 0) {
+                fail(TooManyInformational(), connecting: false)
+                return
+            }
+            // "100 Continue" and the like: the client may be holding its body
+            // back for it. HTTP/1.0 clients do not know 1xx (RFC 9110 15.2).
+            guard clientHead.version.major == 1, clientHead.version.minor >= 1 else { return }
+            front.write(.head(HTTPResponseHead(version: .http1_1, status: head.status,
+                                               headers: responseHeadersWithoutHopByHop(head.headers, keepAlive: true))), flush: true)
+            return
+        }
+        status = Int(code)
+        responseStarted = true
+        responseTimer?.cancel()
+        responseTimer = nil
+        var out = head
+        out.version = .http1_1
+        if plan.isUpgrade, head.status == .switchingProtocols {
+            upgraded = true
+        } else {
+            out.headers = responseHeadersWithoutHopByHop(head.headers, keepAlive: keepClient)
+        }
+        front.write(.head(out), flush: true)
+    }
+
+    func responseBody(_ bytes: ByteBuffer) {
+        guard !done, !upgraded, !isHEAD, let front else { return }
+        front.write(.body(.byteBuffer(bytes)), flush: true)
+        if !front.clientIsWritable { upstreamHandler?.pause() }
+    }
+
+    func responseEnd(_ trailers: HTTPHeaders?) {
+        guard !done, let front else { return }
+        if upgraded {
+            splice()
+            return
+        }
+        // A HEAD response has no body; its end would add a chunk terminator.
+        if !isHEAD { front.write(.end(trailers), flush: true) }
+        finish(failure: nil)
+    }
+
+    func upstreamFailed(_ error: Error?) {
+        fail(error, connecting: false)
+    }
+
+    private func fail(_ error: Error?, connecting: Bool) {
+        guard !done, let front else { return }
+        stopTimers()
+        guard !responseStarted else {
+            done = true
+            record(failure: .upstreamClosed)
+            upstream?.close(promise: nil)
+            front.closeAfterWrites()
+            return
+        }
+        let page: String
+        let failure: RequestFailure
+        var answer = HTTPResponseStatus.badGateway
+        if connecting {
+            page = ErrorPage.cannotConnect(to: plan.target, tried: plan.endpoint.tried, local: plan.isLocal)
+            failure = .connectFailed
+        } else if error is TLSTimeout {
+            page = ErrorPage.tlsTimedOut(plan.target)
+            failure = .tlsTimeout
+        } else if error is NoResponse {
+            page = ErrorPage.noResponse(plan.target, waitedMilliseconds: (options?.responseHeadTimeout.nanoseconds ?? 0) / 1_000_000)
+            failure = .noResponse
+            answer = .gatewayTimeout
+        } else if error is TooManyInformational {
+            page = ErrorPage.badUpstream(plan.target)
+            failure = .tooManyInformational
+        } else if error is NIOSSLError || error is BoringSSLError {
+            page = ErrorPage.certificateRejected(for: plan.target)
+            failure = .tlsFailed
+        } else {
+            page = ErrorPage.badUpstream(plan.target)
+            failure = error == nil ? .closedWithoutResponse : .badResponse
+        }
+        done = true
+        status = Int(answer.code)
+        record(failure: failure)
+        upstream?.close(promise: nil)
+        front.sendSimple(status: answer, body: page, contentType: "text/html; charset=utf-8", keepAlive: keepClient)
+    }
+
+    private func finish(failure: RequestFailure?) {
+        done = true
+        stopTimers()
+        record(failure: failure)
+        upstream?.close(promise: nil)
+        front?.finishExchange(keepAlive: keepClient)
+    }
+
+    private func record(failure: RequestFailure?) {
+        log.append(RequestRecord(time: startedAt, method: clientHead.method.rawValue, url: plan.logURL, kind: plan.kind, rule: plan.rule,
+                                 target: plan.target, status: status, durationMilliseconds: milliseconds(since: started), failure: failure?.rawValue))
+    }
+
+    /// After a 101 both connections carry raw bytes. Relays go in first and
+    /// the encoders come out before the decoders: removing a decoder hands its
+    /// buffered bytes to the relay, which writes them to the other side, and
+    /// those writes must not meet an HTTP encoder.
+    private func splice() {
+        done = true
+        stopTimers()
+        record(failure: nil)
+        guard let front, let frontContext = front.context, let upstream, let upstreamHandler else {
+            upstream?.close(promise: nil)
+            front?.closeAfterWrites()
+            return
+        }
+        let client = frontContext.channel
+        do {
+            let clientOps = client.pipeline.syncOperations
+            let upstreamOps = upstream.pipeline.syncOperations
+            let clientEncoder = try clientOps.context(name: HandlerName.responseEncoder)
+            let clientDecoder = try clientOps.context(name: HandlerName.requestDecoder)
+            let upstreamEncoder = try upstreamOps.context(name: HandlerName.requestEncoder)
+            let upstreamDecoder = try upstreamOps.context(name: HandlerName.responseDecoder)
+            let upstreamContext = try upstreamOps.context(handler: upstreamHandler)
+            let relays = RelayHandler.pair(client, upstream)
+            try clientOps.addHandler(relays.onFirst)
+            try upstreamOps.addHandler(relays.onSecond)
+            client.pipeline.syncOperations.removeHandler(context: frontContext, promise: nil)
+            upstream.pipeline.syncOperations.removeHandler(context: upstreamContext, promise: nil)
+            client.pipeline.syncOperations.removeHandler(context: clientEncoder, promise: nil)
+            upstream.pipeline.syncOperations.removeHandler(context: upstreamEncoder, promise: nil)
+            client.pipeline.syncOperations.removeHandler(context: clientDecoder, promise: nil)
+            upstream.pipeline.syncOperations.removeHandler(context: upstreamDecoder, promise: nil)
+        } catch {
+            client.close(promise: nil)
+            upstream.close(promise: nil)
+            return
+        }
+        client.read()
+        upstream.read()
+    }
+}
+
+/// The HTTP end of an upstream connection; passes what arrives to its exchange.
+final class UpstreamHandler: ChannelDuplexHandler, RemovableChannelHandler {
+    typealias InboundIn = HTTPClientResponsePart
+    typealias OutboundIn = HTTPClientRequestPart
+    typealias OutboundOut = HTTPClientRequestPart
+
+    private weak var exchange: ProxyExchange?
+    private var context: ChannelHandlerContext?
+    private var paused = false
+    private var readPending = false
+
+    init(exchange: ProxyExchange?) {
+        self.exchange = exchange
+    }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        self.context = context
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) {
+        self.context = nil
+    }
+
+    func pause() {
+        paused = true
+    }
+
+    func resume() {
+        paused = false
+        if readPending, let context {
+            readPending = false
+            context.read()
+        }
+    }
+
+    func read(context: ChannelHandlerContext) {
+        if paused { readPending = true } else { context.read() }
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        switch unwrapInboundIn(data) {
+        case .head(let head): exchange?.responseHead(head)
+        case .body(let bytes): exchange?.responseBody(bytes)
+        case .end(let trailers): exchange?.responseEnd(trailers)
+        }
+    }
+
+    func channelWritabilityChanged(context: ChannelHandlerContext) {
+        if context.channel.isWritable { exchange?.upstreamWritable() }
+        context.fireChannelWritabilityChanged()
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if case .handshakeCompleted? = event as? TLSUserEvent { exchange?.upstreamHandshakeDone() }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        exchange?.upstreamFailed(nil)
+        context.fireChannelInactive()
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        exchange?.upstreamFailed(error)
+        context.close(promise: nil)
+    }
+}

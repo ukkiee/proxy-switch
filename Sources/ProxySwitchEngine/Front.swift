@@ -1,0 +1,625 @@
+import Foundation
+import NIOCore
+import NIOHTTP1
+import NIOSSL
+import ProxySwitchCore
+
+/// Handler names the pipeline swaps rely on.
+enum HandlerName {
+    static let responseEncoder = "response-encoder"
+    static let requestDecoder = "request-decoder"
+    static let requestEncoder = "request-encoder"
+    static let responseDecoder = "response-decoder"
+}
+
+/// How a front connection reads its requests.
+enum FrontMode {
+    /// The engine's own port: absolute-form proxy requests, CONNECT, and the
+    /// engine's own paths (PAC, admin). `reserved`: a connection past the
+    /// limit, which serves one request to the engine's own paths only.
+    case listener(reserved: Bool)
+    /// Inside a CONNECT to a rule host; origin-form requests for that host.
+    case tunnel(host: String, port: Int, secure: Bool)
+}
+
+/// The first handler on a connection. A TLS record as the first byte means a
+/// ClientHello: on the listener nobody should send one (a PAC URL tried over
+/// https), so the connection closes without an answer; inside a CONNECT it is
+/// the client starting TLS, so it gets the rule host's certificate.
+final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
+    typealias InboundIn = ByteBuffer
+
+    enum Mode {
+        case listener(reserved: Bool)
+        case tunnel(host: String, port: Int, tls: NIOSSLContext)
+    }
+
+    private let proxy: ProxyContext
+    private let mode: Mode
+    /// A connection that never sends a byte is closed after
+    /// `EngineOptions.firstRequestTimeout`; `FrontHandler` takes over from the first byte.
+    private var silence: Scheduled<Void>?
+
+    init(proxy: ProxyContext, mode: Mode) {
+        self.proxy = proxy
+        self.mode = mode
+    }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        let channel = context.channel
+        silence = context.eventLoop.scheduleTask(in: proxy.options.firstRequestTimeout) { channel.close(promise: nil) }
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) {
+        silence?.cancel()
+        silence = nil
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let buffer = unwrapInboundIn(data)
+        guard let first = buffer.getInteger(at: buffer.readerIndex, as: UInt8.self) else { return }
+        let startsTLS = first == 0x16
+        var handlers: [ChannelHandler] = []
+        let frontMode: FrontMode
+        switch mode {
+        case .listener(let reserved):
+            guard !startsTLS else {
+                context.close(promise: nil)
+                return
+            }
+            frontMode = .listener(reserved: reserved)
+        case .tunnel(let host, let port, let tls):
+            if startsTLS { handlers.append(NIOSSLServerHandler(context: tls)) }
+            frontMode = .tunnel(host: host, port: port, secure: startsTLS)
+        }
+        do {
+            let operations = context.pipeline.syncOperations
+            try operations.addHandlers(handlers + [], position: .after(self))
+            let anchor: ChannelHandler = handlers.last ?? self
+            try operations.addHandler(HTTPResponseEncoder(), name: HandlerName.responseEncoder, position: .after(anchor))
+            let encoder = try operations.handler(type: HTTPResponseEncoder.self)
+            try operations.addHandler(
+                ByteToMessageHandler(HTTPRequestDecoder(leftOverBytesStrategy: .forwardBytes, informationalResponseStrategy: .drop, limitConfiguration: .init()), maximumBufferSize: nil),
+                name: HandlerName.requestDecoder, position: .after(encoder)
+            )
+            let decoder = try operations.context(name: HandlerName.requestDecoder).handler
+            try operations.addHandler(FrontHandler(proxy: proxy, mode: frontMode), position: .after(decoder))
+        } catch {
+            context.close(promise: nil)
+            return
+        }
+        context.fireChannelRead(data)
+        context.pipeline.syncOperations.removeHandler(context: context, promise: nil)
+    }
+}
+
+/// One request's work, from its head to the end of its response.
+class Exchange {
+    /// The front stops reading while this is true.
+    var holdsClientReads: Bool { false }
+    func clientPart(_ part: HTTPServerRequestPart) {}
+    func clientEnded() {}
+    func clientWritable() {}
+    func cancel() {}
+    /// The request body stopped arriving. True when the exchange answered and
+    /// ended itself; false leaves the answer to the front.
+    func clientStalled() -> Bool { false }
+}
+
+/// Answers from the engine itself, sent once the request has been read whole.
+final class LocalExchange: Exchange {
+    private let reply: () -> Void
+    init(reply: @escaping () -> Void) { self.reply = reply }
+    override func clientEnded() { reply() }
+}
+
+/// Reads requests from a client and runs each one. Requests on one connection
+/// run one at a time; a request that arrives early waits in `queue`, and the
+/// socket is not read again until the current response is done.
+final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
+    typealias InboundIn = HTTPServerRequestPart
+    typealias OutboundIn = HTTPServerResponsePart
+    typealias OutboundOut = HTTPServerResponsePart
+
+    let proxy: ProxyContext
+    let mode: FrontMode
+    private(set) var context: ChannelHandlerContext?
+    private var exchange: Exchange?
+    private var receiving = false
+    private var queue: [HTTPServerRequestPart] = []
+    private var readPending = false
+    private var closing = false
+    private var draining = false
+    /// Whether the request being answered is a HEAD: no answer to it has a body.
+    private var answeringHEAD = false
+    /// Closes the connection while no request is in progress.
+    private var idleTimer: Scheduled<Void>?
+    /// Runs while a request body is being read; reset by each part.
+    private var bodyTimer: Scheduled<Void>?
+    /// When the timer above runs out; kept to know what is left on a pause.
+    private var bodyDeadline: NIODeadline?
+    /// Set while reads are held back: the body deadline's time left, which
+    /// starts running again once reads resume.
+    private var bodyTimeLeft: TimeAmount?
+    /// The last response write, so a close waits until it is out.
+    private var lastWrite: EventLoopFuture<Void>?
+
+    init(proxy: ProxyContext, mode: FrontMode) {
+        self.proxy = proxy
+        self.mode = mode
+    }
+
+    func handlerAdded(context: ChannelHandlerContext) {
+        self.context = context
+        armIdleTimer(proxy.options.firstRequestTimeout)
+    }
+
+    func handlerRemoved(context: ChannelHandlerContext) {
+        disarmIdleTimer()
+        disarmBodyTimer()
+        self.context = nil
+    }
+
+    /// Only between requests: once a head is in, the exchange owns the
+    /// deadlines, and a streamed response (SSE) is never cut for being quiet.
+    private func armIdleTimer(_ timeout: TimeAmount) {
+        idleTimer?.cancel()
+        guard let context else { return }
+        idleTimer = context.eventLoop.scheduleTask(in: timeout) { [weak self] in
+            guard let self, self.exchange == nil, !self.receiving, !self.closing, let context = self.context else { return }
+            context.close(promise: nil)
+        }
+    }
+
+    private func disarmIdleTimer() {
+        idleTimer?.cancel()
+        idleTimer = nil
+    }
+
+    private func armBodyTimer() {
+        if bodyTimeLeft != nil {
+            bodyTimeLeft = proxy.options.requestBodyIdleTimeout
+            return
+        }
+        startBodyTimer(proxy.options.requestBodyIdleTimeout)
+    }
+
+    private func startBodyTimer(_ timeout: TimeAmount) {
+        bodyTimer?.cancel()
+        guard let context else { return }
+        bodyDeadline = .now() + timeout
+        bodyTimer = context.eventLoop.scheduleTask(in: timeout) { [weak self] in self?.bodyTimerFired() }
+    }
+
+    private func disarmBodyTimer() {
+        bodyTimer?.cancel()
+        bodyTimer = nil
+        bodyDeadline = nil
+        bodyTimeLeft = nil
+    }
+
+    /// A quiet client counts only while the engine is reading: a body held
+    /// back by a slow target or its TLS handshake is not the client's doing,
+    /// so holding reads stops the clock and resuming them starts it again.
+    private func pauseBodyClock() {
+        guard bodyTimeLeft == nil, let timer = bodyTimer, let deadline = bodyDeadline else { return }
+        timer.cancel()
+        bodyTimer = nil
+        bodyDeadline = nil
+        bodyTimeLeft = max(deadline - .now(), .zero)
+    }
+
+    private func resumeBodyClock() {
+        guard let left = bodyTimeLeft else { return }
+        bodyTimeLeft = nil
+        startBodyTimer(left)
+    }
+
+    private func bodyTimerFired() {
+        bodyTimer = nil
+        bodyDeadline = nil
+        guard receiving, !closing, context != nil else { return }
+        if exchange?.clientStalled() == true { return }
+        exchange = nil
+        sendSimple(status: .requestTimeout, body: "request body timed out\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+    }
+
+    // MARK: Reading
+
+    private var holdsReads: Bool {
+        guard let exchange else { return false }
+        return !receiving || exchange.holdsClientReads
+    }
+
+    func read(context: ChannelHandlerContext) {
+        if holdsReads {
+            readPending = true
+            pauseBodyClock()
+        } else {
+            context.read()
+        }
+    }
+
+    func resumeReads() {
+        guard readPending, !holdsReads, let context else { return }
+        readPending = false
+        resumeBodyClock()
+        context.read()
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let part = unwrapInboundIn(data)
+        if closing { return }
+        if (exchange != nil && !receiving) || !queue.isEmpty {
+            queue.append(part)
+            return
+        }
+        handle(part)
+    }
+
+    private func handle(_ part: HTTPServerRequestPart) {
+        if receiving, let exchange {
+            if case .end = part {
+                disarmBodyTimer()
+            } else {
+                armBodyTimer()
+            }
+            exchange.clientPart(part)
+            if case .end = part {
+                receiving = false
+                exchange.clientEnded()
+            }
+            return
+        }
+        guard case .head(let head) = part else { return }
+        disarmIdleTimer()
+        receiving = true
+        answeringHEAD = head.method == .HEAD
+        begin(head)
+        if receiving, !closing { armBodyTimer() }
+    }
+
+    func channelWritabilityChanged(context: ChannelHandlerContext) {
+        if context.channel.isWritable { exchange?.clientWritable() }
+        context.fireChannelWritabilityChanged()
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        disarmIdleTimer()
+        disarmBodyTimer()
+        exchange?.cancel()
+        exchange = nil
+        queue.removeAll()
+        context.fireChannelInactive()
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        // A request that does not parse gets a 400 when nothing was answered yet;
+        // anything else (a TLS alert, a reset) only ends the connection.
+        if error is HTTPParserError, exchange == nil || receiving, !closing {
+            exchange?.cancel()
+            exchange = nil
+            sendSimple(status: .badRequest, body: "bad request\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+            return
+        }
+        exchange?.cancel()
+        exchange = nil
+        context.close(promise: nil)
+    }
+
+    // MARK: Writing
+
+    func write(_ part: HTTPServerResponsePart, flush: Bool) {
+        guard let context else { return }
+        lastWrite = flush ? context.writeAndFlush(wrapOutboundOut(part)) : context.write(wrapOutboundOut(part))
+    }
+
+    /// Ends the connection once what was written is out.
+    func closeAfterWrites() {
+        guard let context else { return }
+        closing = true
+        queue.removeAll()
+        let channel = context.channel
+        context.flush()
+        (lastWrite ?? context.eventLoop.makeSucceededVoidFuture()).whenComplete { _ in channel.close(promise: nil) }
+    }
+
+    var clientIsWritable: Bool { context?.channel.isWritable ?? false }
+
+    /// A whole response with a length; ends the exchange. The length is the
+    /// body's even for a HEAD, which gets the head alone.
+    func sendSimple(status: HTTPResponseStatus, body: String, contentType: String, keepAlive: Bool) {
+        guard let context else { return }
+        var headers = HTTPHeaders()
+        headers.add(name: "Content-Type", value: contentType)
+        headers.add(name: "Content-Length", value: String(body.utf8.count))
+        headers.add(name: "Cache-Control", value: "no-store")
+        if !keepAlive { headers.add(name: "Connection", value: "close") }
+        write(.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), flush: false)
+        if !answeringHEAD { write(.body(.byteBuffer(context.channel.allocator.buffer(string: body))), flush: false) }
+        write(.end(nil), flush: true)
+        finishExchange(keepAlive: keepAlive)
+    }
+
+    /// The response is out. Closes when either side asked to, or when the
+    /// request body was still arriving (its rest cannot be told apart from a
+    /// next request); otherwise starts what queued up.
+    func finishExchange(keepAlive: Bool) {
+        exchange = nil
+        answeringHEAD = false
+        guard context != nil else { return }
+        if !keepAlive || receiving || isReserved {
+            closeAfterWrites()
+            return
+        }
+        drainQueue()
+    }
+
+    /// Runs what queued up while a response was pending: the next request's
+    /// head, and its body and end too while that request is being received.
+    /// A request answered from inside the loop finishes into it, not into a
+    /// second loop.
+    private func drainQueue() {
+        guard !draining else { return }
+        draining = true
+        defer { draining = false }
+        while !closing, !queue.isEmpty, exchange == nil || receiving {
+            handle(queue.removeFirst())
+        }
+        if exchange == nil, !closing { armIdleTimer(proxy.options.keepAliveIdleTimeout) }
+        resumeReads()
+    }
+
+    // MARK: Requests
+
+    private var isReserved: Bool {
+        if case .listener(reserved: true) = mode { return true }
+        return false
+    }
+
+    /// The requests a reserved connection may carry: the PAC file and admin
+    /// paths (origin-form), and the reach check (absolute-form, the verify path).
+    private func isEngineOwn(_ head: HTTPRequestHead) -> Bool {
+        guard head.method != .CONNECT else { return false }
+        if head.uri.hasPrefix("/") { return true }
+        return RequestURL(string: head.uri)?.path == proxy.identity.verifyPath
+    }
+
+    private func begin(_ head: HTTPRequestHead) {
+        switch mode {
+        case .listener(let reserved):
+            if reserved, !isEngineOwn(head) {
+                closing = true
+                queue.removeAll()
+                context?.close(promise: nil)
+                return
+            }
+            if head.method == .CONNECT {
+                beginConnect(head)
+            } else if head.uri.hasPrefix("/") {
+                beginEngineRequest(head)
+            } else if let url = RequestURL(string: head.uri), url.scheme == .http {
+                guard proxy.rules.routes(host: url.host) else {
+                    refuse(method: head.method.rawValue, url: logURL(url))
+                    return
+                }
+                beginProxy(head, url: isWebSocketUpgrade(head) ? url.withScheme(.ws) : url)
+            } else {
+                exchange = LocalExchange { [unowned self] in
+                    self.sendSimple(status: .badRequest, body: "not a proxy request\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+                }
+            }
+        case .tunnel(let host, let port, let secure):
+            let (path, query) = splitOriginForm(head.uri)
+            let scheme: Scheme = isWebSocketUpgrade(head) ? (secure ? .wss : .ws) : (secure ? .https : .http)
+            guard head.method != .CONNECT, head.uri.hasPrefix("/"),
+                  let url = RequestURL(scheme: scheme, host: host, port: port, path: path, query: query)
+            else {
+                exchange = LocalExchange { [unowned self] in
+                    self.sendSimple(status: .badRequest, body: "bad request\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+                }
+                return
+            }
+            beginProxy(head, url: url)
+        }
+    }
+
+    /// The PAC file and the admin paths, on the engine's own port only.
+    private func beginEngineRequest(_ head: HTTPRequestHead) {
+        let identity = proxy.identity
+        let (path, _) = splitOriginForm(head.uri)
+        let keepAlive = head.isKeepAlive
+        exchange = LocalExchange { [unowned self] in
+            switch (head.method, path) {
+            case (.GET, identity.pacPath), (.HEAD, identity.pacPath):
+                let port = self.context?.channel.localAddress?.port ?? 0
+                self.sendSimple(status: .ok, body: self.pacScript(port: port), contentType: "application/x-ns-proxy-autoconfig",
+                                keepAlive: keepAlive)
+            case (.GET, identity.requestsPath):
+                self.sendJSON(.ok, AdminJSON.requests(self.proxy.log.records()), keepAlive: keepAlive)
+            case (.POST, identity.reloadPath):
+                // Reading the file and compiling regexes would stall every
+                // connection on this event loop; the answer comes back to it.
+                guard let loop = self.context?.eventLoop else { return }
+                let proxy = self.proxy
+                DispatchQueue.global().async {
+                    let result = proxy.reload()
+                    loop.execute { [weak self] in
+                        guard let self else { return }
+                        switch result {
+                        case .success(let book):
+                            self.sendJSON(.ok, AdminJSON.reloaded(ruleCount: book.config.rules.count), keepAlive: keepAlive)
+                        case .failure(let failure):
+                            self.sendJSON(.unprocessableEntity, AdminJSON.reloadFailed(failure), keepAlive: keepAlive)
+                        }
+                    }
+                }
+            case (_, identity.requestsPath), (_, identity.reloadPath):
+                self.sendSimple(status: .methodNotAllowed, body: "method not allowed\n", contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
+            default:
+                self.sendSimple(status: .notFound, body: "not found\n", contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
+            }
+        }
+    }
+
+    /// With no rule to route, the PAC file still loads and sends everything DIRECT.
+    private func pacScript(port: Int) -> String {
+        if case .script(let script)? = try? proxy.rules.pac(proxyPort: port) { return script }
+        return "function FindProxyForURL(url, host) {\n  return \"DIRECT\";\n}\n"
+    }
+
+    private func sendJSON(_ status: HTTPResponseStatus, _ body: Data, keepAlive: Bool) {
+        sendSimple(status: status, body: String(decoding: body, as: UTF8.self), contentType: "application/json", keepAlive: keepAlive)
+    }
+
+    private func beginProxy(_ head: HTTPRequestHead, url: RequestURL) {
+        let started = DispatchTime.now()
+        if url.path == proxy.identity.verifyPath {
+            let keepAlive = head.isKeepAlive
+            exchange = LocalExchange { [unowned self] in
+                self.sendJSON(.ok, AdminJSON.verified(engineID: self.proxy.identity.engineID), keepAlive: keepAlive)
+                self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: logURL(url), kind: .engine, rule: nil,
+                                                    target: nil, status: 200, durationMilliseconds: milliseconds(since: started), failure: nil))
+            }
+            return
+        }
+        guard let context else { return }
+        let plan: UpstreamPlan
+        switch UpstreamPlan.route(head, url: url, rules: proxy.rules, options: proxy.options, upstreamTLS: proxy.upstreamTLS) {
+        case .upstream(let routed):
+            plan = routed
+        case .undecidable(let ref, let why):
+            // A WebSocket request's decoder stopped at its end; the connection cannot carry another.
+            let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
+            let rule = ref.name ?? ref.id
+            let (status, page, failure): (HTTPResponseStatus, String, RequestFailure) = switch why {
+            case .tooLong: (.uriTooLong, ErrorPage.urlTooLongForRegex(rule: rule, limit: RuleBook.regexInputLimit), .urlTooLongForRegex)
+            case .timedOut: (.internalServerError, ErrorPage.regexTimedOut(rule: rule), .regexTimedOut)
+            }
+            exchange = LocalExchange { [unowned self] in
+                self.sendSimple(status: status, body: page, contentType: "text/html; charset=utf-8", keepAlive: keepAlive)
+                self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: logURL(url), kind: .undecidable,
+                                                    rule: RequestRecord.RuleName(id: ref.id, name: ref.name), target: nil, status: Int(status.code),
+                                                    durationMilliseconds: milliseconds(since: started), failure: failure.rawValue))
+            }
+            return
+        }
+        guard hasOnlyChunkedCoding(head.headers) else {
+            exchange = LocalExchange { [unowned self] in
+                self.sendSimple(status: .notImplemented, body: "only the chunked transfer coding is supported\n",
+                                contentType: "text/plain; charset=utf-8", keepAlive: false)
+                self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: plan.logURL, kind: plan.kind, rule: plan.rule,
+                                                    target: plan.target, status: 501, durationMilliseconds: milliseconds(since: started),
+                                                    failure: RequestFailure.unsupportedTransferCoding.rawValue))
+            }
+            return
+        }
+        let proxied = ProxyExchange(front: self, plan: plan, clientHead: head, started: started)
+        exchange = proxied
+        proxied.connect(on: context.eventLoop)
+    }
+
+    // MARK: CONNECT
+
+    private func beginConnect(_ head: HTTPRequestHead) {
+        guard let (host, port) = connectAuthority(head.uri) else {
+            exchange = LocalExchange { [unowned self] in
+                self.sendSimple(status: .badRequest, body: "bad CONNECT target\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+            }
+            return
+        }
+        guard !host.contains(":"), proxy.rules.routes(host: host) else {
+            refuse(method: "CONNECT", url: "\(host.contains(":") ? "[" + host + "]" : host):\(port)")
+            return
+        }
+        exchange = LocalExchange { [unowned self] in self.intercept(host: host, port: port) }
+    }
+
+    /// A host the rules do not route. The port is open to every local account
+    /// and process, so it is never a tunnel or proxy to anywhere else.
+    private func refuse(method: String, url: String) {
+        let started = DispatchTime.now()
+        exchange = LocalExchange { [unowned self] in
+            self.sendSimple(status: .forbidden, body: "this proxy serves only its rule hosts\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+            self.proxy.log.append(RequestRecord(time: Date(), method: method, url: url, kind: .refused, rule: nil, target: nil,
+                                                status: 403, durationMilliseconds: milliseconds(since: started), failure: nil))
+        }
+    }
+
+    /// A rule host: answer the CONNECT and look at the first bytes inside.
+    private func intercept(host: String, port: Int) {
+        let tls: NIOSSLContext
+        do {
+            tls = try proxy.issuer.serverContext(for: host)
+        } catch {
+            sendSimple(status: .badGateway, body: "could not make a certificate for \(host)\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+            return
+        }
+        switchToBytes(adding: FirstByteRouter(proxy: proxy, mode: .tunnel(host: host, port: port, tls: tls)))
+    }
+
+    /// Takes the HTTP handlers off this connection, puts `handler` in their
+    /// place, and answers the CONNECT in raw bytes. The encoder goes first: a
+    /// raw write through it would not be an HTTP part. The decoder goes last
+    /// and hands `handler` any bytes it read past the CONNECT.
+    private func switchToBytes(adding handler: ChannelHandler) {
+        guard let context else { return }
+        let channel = context.channel
+        let pipeline = context.pipeline
+        exchange = nil
+        do {
+            let operations = pipeline.syncOperations
+            try operations.addHandler(handler)
+            let encoder = try operations.context(name: HandlerName.responseEncoder)
+            let decoder = try operations.context(name: HandlerName.requestDecoder)
+            pipeline.syncOperations.removeHandler(context: encoder, promise: nil)
+            pipeline.syncOperations.removeHandler(context: context, promise: nil)
+            pipeline.syncOperations.removeHandler(context: decoder, promise: nil)
+        } catch {
+            channel.close(promise: nil)
+            return
+        }
+        channel.writeAndFlush(channel.allocator.buffer(string: "HTTP/1.1 200 Connection Established\r\n\r\n"), promise: nil)
+        channel.read()
+    }
+}
+
+// MARK: Helpers
+
+func isWebSocketUpgrade(_ head: HTTPRequestHead) -> Bool {
+    head.headers[canonicalForm: "upgrade"].contains { $0.lowercased() == "websocket" }
+        && head.headers[canonicalForm: "connection"].contains { $0.lowercased() == "upgrade" }
+}
+
+/// origin-form is path, then "?" and the query (RFC 9112 3.2.1).
+func splitOriginForm(_ uri: String) -> (path: String, query: String?) {
+    guard let mark = uri.firstIndex(of: "?") else { return (uri, nil) }
+    return (String(uri[..<mark]), String(uri[uri.index(after: mark)...]))
+}
+
+/// host:port of a CONNECT (authority-form), read with URLComponents, the host
+/// in `asciiHost` form. An IPv6 literal comes back without its brackets.
+func connectAuthority(_ uri: String) -> (host: String, port: Int)? {
+    guard let parts = URLComponents(string: "//" + uri),
+          let encoded = parts.encodedHost, let host = asciiHost(encoded),
+          let port = parts.port, (1...65535).contains(port),
+          parts.user == nil, parts.password == nil, parts.percentEncodedPath.isEmpty,
+          parts.percentEncodedQuery == nil, parts.percentEncodedFragment == nil
+    else { return nil }
+    return (host, port)
+}
+
+func milliseconds(since start: DispatchTime) -> Int {
+    Int((DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000)
+}
+
+/// scheme://host[:port]path; the query stays out of the log.
+func logURL(_ url: RequestURL) -> String {
+    url.scheme.rawValue + "://" + url.authority + url.path
+}
+
+extension RequestURL {
+    func withScheme(_ scheme: Scheme) -> RequestURL {
+        RequestURL(scheme: scheme, host: host, port: port, path: path, query: query) ?? self
+    }
+}

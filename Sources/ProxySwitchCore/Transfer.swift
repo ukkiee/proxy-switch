@@ -1,0 +1,144 @@
+import Foundation
+
+public enum HeaderValues: Sendable {
+    case include
+    /// Names stay, values become null: the receiver fills them in.
+    case omit
+}
+
+public enum RuleExport {
+    /// Whether any rule carries a header value, the cue to warn before an
+    /// export and offer `HeaderValues.omit`.
+    public static func carriesHeaderValues(_ rules: [Rule]) -> Bool {
+        rules.contains { $0.headers.contains { $0.value != nil } }
+    }
+
+    /// The rules alone, in the settings file format, so import and `--config`
+    /// read it with the same parser. Certificates and keys never live in this
+    /// file, so nothing else has to be left out.
+    public static func export(_ rules: [Rule], headerValues: HeaderValues) -> Data {
+        var rules = rules
+        if headerValues == .omit {
+            for index in rules.indices {
+                rules[index].headers = rules[index].headers.map { HeaderSetting(name: $0.name, value: nil) }
+            }
+        }
+        return ConfigFile(rules: rules).encoded()
+    }
+}
+
+public enum ImportMode: Sendable {
+    /// Added after the current rules; duplicates skipped, conflicts held back.
+    case append
+    /// `--replace`: the imported rules become the whole list.
+    case replace
+}
+
+public struct ImportConflict: Equatable, Sendable {
+    public enum Reason: Equatable, Sendable {
+        /// Same pattern or regex, different target, options or headers.
+        case sameMatchDifferentRule
+        /// A different rule already uses this name.
+        case nameTaken
+    }
+
+    public let incoming: Rule
+    public let existing: Rule
+    public let reason: Reason
+}
+
+/// The preview shown before an import, and the list it leads to.
+public struct ImportPlan: Equatable, Sendable {
+    public let mode: ImportMode
+    /// As they will be added: a clashing id replaced, and switched off when an
+    /// export left a header value out.
+    public let additions: [Rule]
+    /// Already there with the same match, target, options and headers. Name,
+    /// id and on/off are not compared.
+    public let duplicates: [Rule]
+    /// Not added; the person decides.
+    public let conflicts: [ImportConflict]
+    /// Ids of additions switched off for want of header values.
+    public let needHeaderValues: [String]
+    /// What `--replace` takes away: every current rule.
+    public let removed: [Rule]
+    public let result: [Rule]
+
+    /// Reads `data` with the settings file parser and the same rule checks,
+    /// except that header values may be missing. `newID` names an addition
+    /// whose id a current rule already has.
+    public static func make(importing data: Data, into existing: [Rule], mode: ImportMode, newID: () -> String) throws(ConfigFileError) -> ImportPlan {
+        let incoming = try ConfigFile.parse(data).rules
+        let (compiledIncoming, problems) = RuleBook.compileAll(incoming, allowingMissingHeaderValues: true)
+        guard problems.isEmpty else { throw .invalidRules(problems) }
+
+        if mode == .replace {
+            let additions = incoming.map(switchedOffWithoutValues)
+            return ImportPlan(mode: mode, additions: additions, duplicates: [], conflicts: [],
+                              needHeaderValues: additions.filter(lacksValues).map(\.id), removed: existing, result: additions)
+        }
+
+        // The current list passed its checks when it was saved; a rule that does
+        // not compile now cannot be compared and is left out of the comparison.
+        var kept = RuleBook.compileAll(existing, allowingMissingHeaderValues: true).0
+        var ids = Set(existing.map(\.id))
+        var names = Set(existing.compactMap(\.name))
+        var additions: [Rule] = []
+        var duplicates: [Rule] = []
+        var conflicts: [ImportConflict] = []
+        for candidate in compiledIncoming {
+            if kept.contains(where: { sameRule($0, candidate) }) {
+                duplicates.append(candidate.rule)
+                continue
+            }
+            if let clash = kept.first(where: { $0.matchKey == candidate.matchKey }) {
+                conflicts.append(ImportConflict(incoming: candidate.rule, existing: clash.rule, reason: .sameMatchDifferentRule))
+                continue
+            }
+            if let name = candidate.rule.name, names.contains(name), let holder = kept.first(where: { $0.rule.name == name }) {
+                conflicts.append(ImportConflict(incoming: candidate.rule, existing: holder.rule, reason: .nameTaken))
+                continue
+            }
+            var rule = switchedOffWithoutValues(candidate.rule)
+            while ids.contains(rule.id) { rule.id = newID() }
+            ids.insert(rule.id)
+            if let name = rule.name { names.insert(name) }
+            additions.append(rule)
+            // Compared from here on as it will be in the list: a later conflict
+            // must name this id and on/off, not the file's.
+            kept.append(CompiledRule(index: candidate.index, rule: rule, matcher: candidate.matcher, matchKey: candidate.matchKey,
+                                     pacHosts: candidate.pacHosts, stripPrefix: candidate.stripPrefix, target: candidate.target,
+                                     headers: candidate.headers))
+        }
+        return ImportPlan(mode: mode, additions: additions, duplicates: duplicates, conflicts: conflicts,
+                          needHeaderValues: additions.filter(lacksValues).map(\.id), removed: [], result: existing + additions)
+    }
+}
+
+private func lacksValues(_ rule: Rule) -> Bool {
+    rule.headers.contains { $0.value == nil }
+}
+
+private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
+    var rule = rule
+    if lacksValues(rule) { rule.enabled = false }
+    return rule
+}
+
+/// Same match, target, path stripping, PAC hosts, Host and Origin options and
+/// headers. A header the incoming rule has no value for matches any value.
+private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool {
+    guard current.matchKey == incoming.matchKey,
+          current.target == incoming.target,
+          current.stripPrefix == incoming.stripPrefix,
+          Set(current.pacHosts) == Set(incoming.pacHosts),
+          current.rule.keepHost == incoming.rule.keepHost,
+          current.rule.rewriteOrigin == incoming.rule.rewriteOrigin,
+          current.rule.headers.count == incoming.rule.headers.count
+    else { return false }
+    return incoming.rule.headers.allSatisfy { header in
+        current.rule.headers.contains { other in
+            other.name.lowercased() == header.name.lowercased() && (header.value == nil || header.value == other.value)
+        }
+    }
+}

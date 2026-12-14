@@ -1,0 +1,371 @@
+import Foundation
+import ProxySwitchCore
+@testable import ProxySwitchControl
+
+/// A value behind a lock, for fakes shared with tasks.
+final class Shared<Value>: @unchecked Sendable {
+    private var value: Value
+    private let lock = NSLock()
+    init(_ value: Value) { self.value = value }
+    func with<R>(_ body: (inout Value) throws -> R) rethrows -> R {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(&value)
+    }
+    var get: Value { with { $0 } }
+}
+
+/// Ordered record of what the fakes saw, across fakes.
+final class EventLog: Sendable {
+    private let events = Shared<[String]>([])
+    func add(_ event: String) { events.with { $0.append(event) } }
+    var all: [String] { events.get }
+}
+
+final class FakeFileSystem: FileSystem, Sendable {
+    let files = Shared<[String: Data]>([:])
+    let log: EventLog
+    /// A write fails when its path starts with one of these, so a temporary
+    /// file named after its target fails too.
+    let failWrites = Shared<Set<String>>([])
+
+    init(log: EventLog = EventLog()) { self.log = log }
+
+    func read(_ path: String) throws(FileReadFailure) -> Data {
+        guard let data = files.with({ $0[path] }) else { throw .notFound }
+        return data
+    }
+
+    func write(_ data: Data, to path: String) throws(FileWriteFailure) {
+        if failWrites.get.contains(where: { path.hasPrefix($0) }) { throw FileWriteFailure(path: path, code: EACCES) }
+        files.with { $0[path] = data }
+        log.add("write \((path as NSString).lastPathComponent)")
+    }
+
+    func rename(_ path: String, to destination: String) throws(FileWriteFailure) {
+        let moved = files.with { files -> Bool in
+            guard let data = files.removeValue(forKey: path) else { return false }
+            files[destination] = data
+            return true
+        }
+        guard moved else { throw FileWriteFailure(path: path, code: ENOENT) }
+        log.add("rename \((destination as NSString).lastPathComponent)")
+    }
+
+    func remove(_ path: String) {
+        files.with { $0[path] = nil }
+        log.add("remove \((path as NSString).lastPathComponent)")
+    }
+
+    func createDirectory(_ path: String) throws(FileWriteFailure) {}
+
+    func put(_ path: String, _ text: String) { files.with { $0[path] = Data(text.utf8) } }
+    func text(_ path: String) -> String? { files.with { $0[path] }.map { String(decoding: $0, as: UTF8.self) } }
+}
+
+/// networksetup over an in-memory set of services.
+final class FakeNetworkSetup: CommandRunner, Sendable {
+    struct Service {
+        var name: String
+        var disabled: Bool
+        var value: AutoProxy
+        /// Stored values print as "URL: " plus blanks when empty, like the real tool after a reset.
+        var blankURLText = false
+    }
+
+    let services: Shared<[Service]>
+    let log: EventLog
+    /// "<flag> <service>" pairs that fail with exit 4.
+    let failing = Shared<Set<String>>([])
+    /// Replaces the output of a whole "<flag> <service>" (or "<flag>") call.
+    let overrides = Shared<[String: String]>([:])
+    /// Whole calls ("<flag> <service> <value>") that run past the deadline, as a hung networksetup does.
+    let hanging = Shared<Set<String>>([])
+    /// "<flag> <service>" pairs that do not return for an hour, as a runner without a deadline would.
+    let stalling = Shared<Set<String>>([])
+    let calls = Shared<[[String]]>([])
+
+    init(_ services: [Service], log: EventLog = EventLog()) {
+        self.services = Shared(services)
+        self.log = log
+    }
+
+    static func standard(log: EventLog = EventLog()) -> FakeNetworkSetup {
+        FakeNetworkSetup([
+            Service(name: "Ethernet", disabled: false, value: AutoProxy(url: nil, enabled: false)),
+            Service(name: "Wi-Fi", disabled: false, value: AutoProxy(url: nil, enabled: false), blankURLText: true),
+            Service(name: "Corp PAC", disabled: false, value: AutoProxy(url: "http://pac.corp.example/proxy.pac", enabled: true)),
+            Service(name: "VPN A", disabled: false, value: AutoProxy(url: nil, enabled: false)),
+            Service(name: "VPN B", disabled: true, value: AutoProxy(url: "http://old.example/p.pac", enabled: false)),
+        ], log: log)
+    }
+
+    func value(_ name: String) -> AutoProxy? { services.with { $0.first { $0.name == name }?.value } }
+    func set(_ name: String, _ value: AutoProxy) { services.with { list in if let i = list.firstIndex(where: { $0.name == name }) { list[i].value = value } } }
+    var writes: [[String]] { calls.get.filter { $0.first?.hasPrefix("-set") == true } }
+
+    func run(_ executable: String, _ arguments: [String], deadline: Duration) async throws(CommandFailure) -> CommandOutput {
+        calls.with { $0.append(arguments) }
+        guard executable == NetworkSetup.executable else { throw .launchFailed("unexpected executable") }
+        let key = arguments.count > 1 ? "\(arguments[0]) \(arguments[1])" : arguments[0]
+        if stalling.get.contains(key) { try? await Task.sleep(for: .seconds(3600)) }
+        if hanging.get.contains(arguments.joined(separator: " ")) {
+            if arguments.first?.hasPrefix("-set") == true { log.add("networksetup \(key) timed out") }
+            throw .timedOut(executable: executable, arguments: arguments, deadline: deadline)
+        }
+        if arguments.first?.hasPrefix("-set") == true { log.add("networksetup \(key)") }
+        if failing.get.contains(key) { return CommandOutput(exitCode: 4, stdout: "** Error: The parameters were not valid.") }
+        if let text = overrides.get[key] { return CommandOutput(exitCode: 0, stdout: text) }
+        switch arguments[0] {
+        case "-listallnetworkservices":
+            let lines = services.get.map { ($0.disabled ? "*" : "") + $0.name }
+            return CommandOutput(exitCode: 0, stdout: ([NetworkSetupOutput.disabledNote] + lines).joined(separator: "\n") + "\n")
+        case "-getautoproxyurl":
+            guard let service = services.get.first(where: { $0.name == arguments[1] }) else {
+                return CommandOutput(exitCode: 4, stdout: "** Error: The parameters were not valid.")
+            }
+            let url = service.value.url ?? (service.blankURLText ? " " : "(null)")
+            return CommandOutput(exitCode: 0, stdout: "URL: \(url)\nEnabled: \(service.value.enabled ? "Yes" : "No")\n")
+        case "-setautoproxyurl":
+            services.with { list in
+                if let i = list.firstIndex(where: { $0.name == arguments[1] }) { list[i].value = AutoProxy(url: arguments[2], enabled: true) }
+            }
+            return CommandOutput(exitCode: 0, stdout: "")
+        case "-setautoproxystate":
+            services.with { list in
+                if let i = list.firstIndex(where: { $0.name == arguments[1] }) { list[i].value.enabled = arguments[2] == "on" }
+            }
+            return CommandOutput(exitCode: 0, stdout: "")
+        default:
+            return CommandOutput(exitCode: 4, stdout: "** Error: unknown")
+        }
+    }
+}
+
+/// Time moves only when someone sleeps; each sleep also waits 1/1000 of its
+/// length for real, so a sleeping timeout loses a race to work already done.
+final class ScaledClock: ControlClock, Sendable {
+    let elapsed = Shared<Duration>(.zero)
+    func now() -> Duration { elapsed.get }
+    func sleep(for duration: Duration) async throws {
+        elapsed.with { $0 += duration }
+        try await Task.sleep(for: duration / 1000)
+    }
+}
+
+final class FakeProcess: RunningProcess, Sendable {
+    let pid: Int32
+    private let lines: Shared<AsyncStream<String>.Iterator?>
+    private let feed: AsyncStream<String>.Continuation
+    private let end = Shared<(ProcessEnd?, [CheckedContinuation<ProcessEnd, Never>])>((nil, []))
+    let stderr: String
+    let terminated = Shared(false)
+
+    init(pid: Int32, stderr: String = "") {
+        self.pid = pid
+        self.stderr = stderr
+        let (stream, continuation) = AsyncStream<String>.makeStream()
+        lines = Shared(stream.makeAsyncIterator())
+        feed = continuation
+    }
+
+    func say(_ line: String) { feed.yield(line) }
+
+    func finish(_ how: ProcessEnd) {
+        feed.finish()
+        let waiters = end.with { state -> [CheckedContinuation<ProcessEnd, Never>] in
+            guard state.0 == nil else { return [] }
+            state.0 = how
+            defer { state.1 = [] }
+            return state.1
+        }
+        for waiter in waiters { waiter.resume(returning: how) }
+    }
+
+    func nextLine() async -> String? {
+        guard var iterator = lines.with({ value in defer { value = nil }; return value }) else { return nil }
+        let line = await iterator.next()
+        lines.with { $0 = iterator }
+        return line
+    }
+
+    func wait() async -> ProcessEnd {
+        await withCheckedContinuation { continuation in
+            let done: ProcessEnd? = end.with { state in
+                if let finished = state.0 { return finished }
+                state.1.append(continuation)
+                return nil
+            }
+            if let done { continuation.resume(returning: done) }
+        }
+    }
+
+    var hasEnded: Bool { end.with { $0.0 != nil } }
+    func errorOutput() -> String { stderr }
+
+    func terminate() {
+        terminated.with { $0 = true }
+        finish(.exited(0))
+    }
+}
+
+/// Launches FakeProcesses that print a ready line, unless told otherwise.
+final class FakeLauncher: ProcessLauncher, Sendable {
+    enum Next: Sendable {
+        case ready
+        case exitBeforeReady(ProcessEnd, stderr: String)
+        case silent
+        case garbage(String)
+    }
+
+    let launched = Shared<[(arguments: [String], process: FakeProcess, ready: EngineReady?)]>([])
+    let plan = Shared<[Next]>([])
+    private let counter = Shared(0)
+
+    func launch(_ executable: String, _ arguments: [String]) throws(LaunchFailure) -> any RunningProcess {
+        let number = counter.with { $0 += 1; return $0 }
+        let next = plan.with { $0.isEmpty ? Next.ready : $0.removeFirst() }
+        let port = 50_000 + number
+        let token = String(format: "%032x", number)
+        let id = String(format: "e%031x", number)
+        switch next {
+        case .ready:
+            let process = FakeProcess(pid: Int32(9000 + number))
+            let ready = EngineReady(pid: process.pid, port: port, pacURL: "http://127.0.0.1:\(port)/\(token).pac", engineID: id,
+                                    verifyPath: "/.well-known/proxy-switch/" + id, requestsURL: "http://127.0.0.1:\(port)/admin/requests",
+                                    reloadURL: "http://127.0.0.1:\(port)/admin/reload")
+            process.say(String(decoding: try! JSONEncoder().encode(ready), as: UTF8.self))
+            launched.with { $0.append((arguments, process, ready)) }
+            return process
+        case .exitBeforeReady(let end, let stderr):
+            let process = FakeProcess(pid: Int32(9000 + number), stderr: stderr)
+            process.finish(end)
+            launched.with { $0.append((arguments, process, nil)) }
+            return process
+        case .silent:
+            let process = FakeProcess(pid: Int32(9000 + number))
+            launched.with { $0.append((arguments, process, nil)) }
+            return process
+        case .garbage(let line):
+            let process = FakeProcess(pid: Int32(9000 + number))
+            process.say(line)
+            launched.with { $0.append((arguments, process, nil)) }
+            return process
+        }
+    }
+
+    var last: (arguments: [String], process: FakeProcess, ready: EngineReady?)? { launched.get.last }
+    var count: Int { launched.get.count }
+}
+
+/// HTTP as the system would route it: a request through the system proxy
+/// reaches an engine only while a service holds that engine's PAC URL, on.
+final class FakeHTTP: HTTPClient, Sendable {
+    let network: FakeNetworkSetup
+    let launcher: FakeLauncher
+    let reachable = Shared(true)
+    let requests = Shared<[HTTPRequest]>([])
+    let reloadStatus = Shared(200)
+
+    init(network: FakeNetworkSetup, launcher: FakeLauncher) {
+        self.network = network
+        self.launcher = launcher
+    }
+
+    var reloads: Int { requests.get.filter { $0.method == "POST" }.count }
+
+    func send(_ request: HTTPRequest) async -> Result<HTTPReply, HTTPFailure> {
+        requests.with { $0.append(request) }
+        switch request.route {
+        case .direct:
+            if request.method == "POST" { return .success(HTTPReply(status: reloadStatus.get, body: Data(#"{"reloaded":true}"#.utf8))) }
+            if request.url.path.hasSuffix("/requests") { return .success(HTTPReply(status: 200, body: Data(#"{"requests":[]}"#.utf8))) }
+            return .failure(HTTPFailure(detail: "connection refused"))
+        case .systemProxy:
+            guard reachable.get else { return .failure(HTTPFailure(detail: "timed out")) }
+            let urls = Set(network.services.get.filter { $0.value.enabled }.compactMap(\.value.url))
+            guard let engine = launcher.launched.get.first(where: { $0.ready.map { urls.contains($0.pacURL) } == true && !$0.process.hasEnded }),
+                  let ready = engine.ready, request.url.path == ready.verifyPath
+            else { return .failure(HTTPFailure(detail: "could not resolve host")) }
+            return .success(HTTPReply(status: 200, body: Data(#"{"app":"Proxy Switch","engineID":"\#(ready.engineID)"}"#.utf8)))
+        }
+    }
+}
+
+struct FakeTrust: TrustReader {
+    let answer: TrustLookup
+    func lookup(certificateDER: Data) -> TrustLookup { answer }
+}
+
+final class FakeWatcher: FileWatcher, Sendable {
+    let callback = Shared<(@Sendable () -> Void)?>(nil)
+    func watch(directory: String, file: String, onChange: @escaping @Sendable () -> Void) -> any FileWatch {
+        callback.with { $0 = onChange }
+        return NoWatch()
+    }
+    func fire() { callback.get?() }
+    struct NoWatch: FileWatch { func cancel() {} }
+}
+
+/// A real self-signed CA certificate, valid until 2126: the inspector parses
+/// it for its expiry date as it does the one `pxs ca create` writes.
+let testCertificatePEM = """
+-----BEGIN CERTIFICATE-----
+MIIBhDCCASqgAwIBAgIUHE5CcWwP4pybwTcrtRRSvpK5TvIwCgYIKoZIzj0EAwIw
+JzElMCMGA1UEAwwcUHJveHkgU3dpdGNoIFRlc3QgRml4dHVyZSBDQTAgFw0yNjEy
+MTQxMDQ0NTlaGA8yMTI2MTEyMDEwNDQ1OVowJzElMCMGA1UEAwwcUHJveHkgU3dp
+dGNoIFRlc3QgRml4dHVyZSBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABHr5
+BqvZWMeFzZWBA6Y6JO6u8poyW+JMgC5/395nWbJfRnJ/vgc/TCL1hJkoUkB6m2aZ
+npl6YKMtE29a0Qsfm8ijMjAwMB0GA1UdDgQWBBSSjE1em9++gOhWGnDjFHfocPp1
+zTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIEzkyeb+0oSF5skN
+3FMXFjSXrz22hYP6QCwNaHMkrbZfAiEAj6SszmOmTTvwlt7cc/OnE3LWUaoOhJUI
++6FHNai4Ezg=
+-----END CERTIFICATE-----
+"""
+
+/// A Controller over fakes, CA files in place and trusted.
+struct Rig {
+    let paths = ControlPaths(directory: "/fake/Proxy Switch")
+    let log = EventLog()
+    let fs: FakeFileSystem
+    let network: FakeNetworkSetup
+    let launcher = FakeLauncher()
+    let http: FakeHTTP
+    let clock = ScaledClock()
+    let watcher = FakeWatcher()
+    let controller: Controller
+
+    init(trust: TrustLookup = .trustedForSSL, rules: [Rule] = [], caFiles: Bool = true, networkMonitor: (any NetworkChangeMonitor)? = nil) {
+        fs = FakeFileSystem(log: log)
+        network = FakeNetworkSetup.standard(log: log)
+        http = FakeHTTP(network: network, launcher: launcher)
+        if caFiles {
+            fs.put(paths.caKey, "key")
+            fs.put(paths.caCertificate, testCertificatePEM)
+        }
+        if !rules.isEmpty {
+            let settings = paths.settings
+            fs.files.with { $0[settings] = ConfigFile(rules: rules).encoded() }
+        }
+        let ids = Shared(0)
+        let environment = ControllerEnvironment(
+            paths: paths, fileSystem: fs, commands: network, launcher: launcher, engineExecutable: "/fake/pxs",
+            http: http, clock: clock, trust: FakeTrust(answer: trust), watcher: watcher, parentPID: 4242,
+            newID: { "id-\(ids.with { $0 += 1; return $0 })" }, reachLabel: { "probe" }, networkMonitor: networkMonitor)
+        controller = Controller(environment: environment)
+    }
+
+    var pacURLsInSystem: Set<String> {
+        Set(network.services.get.filter { $0.value.enabled }.compactMap(\.value.url).filter(OwnedPACURL.matches))
+    }
+}
+
+func localRule(_ id: String, _ pattern: String, port: Int = 3000, name: String? = nil, enabled: Bool = true) -> Rule {
+    Rule(id: id, name: name, enabled: enabled, match: .pattern(pattern, stripPath: false), target: .local(port: port))
+}
+
+func mapRequest(_ pattern: String, _ target: String, name: String? = nil) -> MapRequest {
+    var request = MapRequest(pattern: pattern, target: target)
+    request.name = name
+    return request
+}

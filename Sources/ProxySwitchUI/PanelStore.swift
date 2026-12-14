@@ -1,0 +1,176 @@
+import Foundation
+import Observation
+import ProxySwitchControl
+import ProxySwitchCore
+import ProxySwitchPresentation
+
+/// What the panel's buttons ask the app to do. The app implements it; the
+/// render tool leaves it out, so nothing runs while pictures are drawn.
+@MainActor
+public protocol PanelActions: AnyObject {
+    func setPower(_ on: Bool)
+    func setRuleEnabled(_ id: String, _ enabled: Bool)
+    func moveRule(_ id: String, toPosition position: Int)
+    func saveForm()
+    func deleteRule(_ id: String)
+    func refreshLog()
+    func setLaunchAtLogin(_ on: Bool)
+    func setShowRuleCount(_ on: Bool)
+    func chooseImportFile()
+    func confirmImport()
+    func export(omitHeaderValues: Bool)
+    func removeCertificate()
+    func openOnboarding()
+    func installCLI()
+    func uninstallCLI()
+    func copy(_ text: String)
+    func quit()
+}
+
+public enum PanelSurface: Sendable {
+    /// The real panel.
+    case glass
+    /// For offscreen pictures, where a glass effect draws nothing.
+    case standIn
+}
+
+public struct SettingsState: Equatable, Sendable {
+    public var launchAtLogin = false
+    public var launchNeedsApproval = false
+    public var showRuleCount = false
+    public var cliFolder: String?
+    public var cliMessage: String?
+    public var cliShellLine: String?
+    public var exportMessage: String?
+    public var certificateMessage: String?
+    /// A CA file is left, so removal still has something to do, also when
+    /// the certificate is not ready.
+    public var certificateRemovable = false
+
+    public init() {}
+}
+
+/// Everything the panel draws, in one observable place.
+@MainActor
+@Observable
+public final class PanelStore {
+    public var situation: AppSituation
+    public var navigation = PanelNavigation()
+    public var reachAnswers: [String: Bool] = [:]
+    public var form = RuleForm()
+    public var formErrors = FormErrors()
+    public var formFailure: String?
+    public var actionFailure: String?
+    public var busy = false
+    public var settings = SettingsState()
+    public var importPreview: ImportPreview?
+    public var importFailure: String?
+    public var logRows: [RequestRow] = []
+    public var confirmingDelete = false
+    public var confirmingExport = false
+    public var confirmingCertificateRemoval = false
+    public let surface: PanelSurface
+    public weak var actions: (any PanelActions)?
+
+    public init(situation: AppSituation, surface: PanelSurface = .glass) {
+        self.situation = situation
+        self.surface = surface
+    }
+
+    public var header: HeaderModel { HeaderModel(situation) }
+    public var rows: [RuleRow] { RuleRows.rows(situation.status.rules, answers: reachAnswers) }
+
+    public var editingRule: Rule? {
+        guard case .edit(let id) = navigation.screen else { return nil }
+        return situation.status.rules.first { $0.id == id }
+    }
+
+    public func openAdd() {
+        form = RuleForm()
+        clearFormMessages()
+        navigation.push(.add)
+    }
+
+    public func openEdit(_ id: String) {
+        guard let rule = situation.status.rules.first(where: { $0.id == id }) else { return }
+        form = RuleForm(rule: rule)
+        clearFormMessages()
+        navigation.push(.edit(ruleID: id))
+    }
+
+    public func openSettings() { navigation.push(.settings) }
+
+    public func openLog() {
+        navigation.push(.log)
+        actions?.refreshLog()
+    }
+
+    public func back() {
+        confirmingDelete = false
+        confirmingExport = false
+        confirmingCertificateRemoval = false
+        navigation.pop()
+    }
+
+    public func addHeaderRow() {
+        form.headers.append(HeaderField())
+    }
+
+    public func removeHeaderRow(_ id: UUID) {
+        form.headers.removeAll { $0.id == id }
+    }
+
+    /// For the empty state's example line.
+    public func openAddWithExample() {
+        form = RuleForm()
+        form.pattern = Copy.emptyExamplePattern
+        form.target = Copy.emptyExampleTarget
+        clearFormMessages()
+        navigation.push(.add)
+    }
+
+    private func clearFormMessages() {
+        formErrors = FormErrors()
+        formFailure = nil
+        confirmingDelete = false
+    }
+}
+
+public enum OnboardingCertificatePhase: Equatable, Sendable {
+    case idle
+    case working
+    case failed(String)
+    case done
+}
+
+public enum OnboardingCLIPhase: Equatable, Sendable {
+    case idle
+    case installed(String)
+    /// Some names were left alone or failed; the words say which.
+    case partial(String)
+    case noFolder(String)
+}
+
+@MainActor
+public protocol OnboardingActions: AnyObject {
+    func next()
+    func makeCertificate()
+    func installCLI()
+    func skipCLI()
+    func finish()
+    func copy(_ text: String)
+}
+
+@MainActor
+@Observable
+public final class OnboardingStore {
+    public var step: OnboardingStep
+    public var certificate: OnboardingCertificatePhase
+    public var cli: OnboardingCLIPhase = .idle
+    public weak var actions: (any OnboardingActions)?
+
+    public init(step: OnboardingStep, certificate: OnboardingCertificatePhase = .idle) {
+        self.step = step
+        self.certificate = certificate
+    }
+}

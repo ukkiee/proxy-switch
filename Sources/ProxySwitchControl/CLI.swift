@@ -1,0 +1,451 @@
+import Foundation
+import ProxySwitchCore
+
+/// `pxs` exit codes, one per failure an agent acts on differently. Kept
+/// clear of the engine's codes (`EngineExitCode`).
+public enum CLIExitCode: Int32, CaseIterable, Sendable {
+    case ok = 0
+    case usage = 40
+    case onboardingIncomplete = 41
+    case reachCheckFailed = 42
+    case ruleConflict = 43
+    case appUnreachable = 44
+    case notFound = 45
+    case nothingToRoute = 46
+    /// `on --config` with project rules that send requests to another
+    /// remote or set headers, without the flag that allows it.
+    case projectNeedsApproval = 47
+    /// `restore` left some network services on Proxy Switch settings.
+    case restoreIncomplete = 48
+    case failure = 49
+
+    public static func of(_ kind: ControlErrorKind) -> CLIExitCode {
+        switch kind {
+        case .usage, .invalidRule, .ambiguousRule, .protocolError: .usage
+        case .onboardingIncomplete, .certificateChanging: .onboardingIncomplete
+        case .reachCheckFailed: .reachCheckFailed
+        case .ruleConflict: .ruleConflict
+        case .appUnreachable, .ownerAlreadyRunning, .shuttingDown: .appUnreachable
+        case .restoreIncomplete: .restoreIncomplete
+        case .changedSincePreview: .ruleConflict
+        case .notFound: .notFound
+        case .nothingToRoute: .nothingToRoute
+        case .projectNeedsApproval: .projectNeedsApproval
+        case .engineFailed, .systemProxyFailed, .systemProxyTimedOut, .settingsWriteFailed, .settingsUnavailable, .internalFailure: .failure
+        }
+    }
+}
+
+public enum CLICommand: Equatable, Sendable {
+    /// Sent to the owner as it is.
+    case request(ControlRequest)
+    /// `on`, with the project rules file read here and sent as text.
+    case on(projectFile: String?, allowRemote: Bool, allowHeaders: Bool)
+    /// A preview unless `apply` (`--yes`).
+    case importRules(file: String, replace: Bool, apply: Bool)
+    /// Through the owner when one runs, else straight on the system settings.
+    case restore
+    /// The hidden `host --foreground`: the Controller and socket without the app.
+    case host(configDirectory: String?)
+    case help
+}
+
+public struct CLIInvocation: Equatable, Sendable {
+    public var command: CLICommand
+    public var json: Bool
+}
+
+public enum CLIParser {
+    public static let usage = """
+    usage: pxs map <pattern> <target> [--name N] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
+                   [--regex --host H ... [--strip-prefix /p]]
+           pxs unmap <pattern|name|id>
+           pxs on [--config <project rules file> [--allow-remote] [--allow-headers]] | pxs off | pxs status | pxs log | pxs doctor | pxs restore
+           pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
+           pxs rules set <rule> [--target T] [--name N | --no-name] [--strip | --no-strip] [--keep-host | --no-keep-host]
+                                [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
+           pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
+    import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
+    """
+
+    public static func parse(_ arguments: [String]) throws(ControlError) -> CLIInvocation {
+        let json = arguments.contains("--json")
+        let rest = arguments.filter { $0 != "--json" }
+        guard let command = rest.first else { return CLIInvocation(command: .help, json: json) }
+        let tail = Array(rest.dropFirst())
+        return CLIInvocation(command: try parseCommand(command, tail), json: json)
+    }
+
+    private static func parseCommand(_ name: String, _ tail: [String]) throws(ControlError) -> CLICommand {
+        switch name {
+        case "help", "--help", "-h":
+            _ = try Flags(tail, positional: 0)
+            return .help
+        case "status", "off", "log", "doctor":
+            _ = try Flags(tail, positional: 0)
+            return .request(ControlRequest(command: name))
+        case "restore":
+            _ = try Flags(tail, positional: 0)
+            return .restore
+        case "on":
+            let flags = try Flags(tail, positional: 0, values: ["--config"], switches: ["--allow-remote", "--allow-headers"])
+            let file = flags.value("--config")
+            let allowRemote = flags.has("--allow-remote")
+            let allowHeaders = flags.has("--allow-headers")
+            if file == nil, allowRemote || allowHeaders { throw ControlError(.usage, "--allow-remote and --allow-headers go with --config") }
+            return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders)
+        case "map":
+            let flags = try Flags(tail, positional: 2, values: ["--name", "--strip-prefix"], repeated: ["--header", "--host"],
+                                  switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex"])
+            var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
+            if let name = flags.value("--name") { arguments["name"] = .string(name) }
+            if let prefix = flags.value("--strip-prefix") { arguments["stripPrefix"] = .string(prefix) }
+            if flags.has("--strip") { arguments["strip"] = .bool(true) }
+            if flags.has("--keep-host") { arguments["keepHost"] = .bool(true) }
+            if flags.has("--rewrite-origin") { arguments["rewriteOrigin"] = .bool(true) }
+            if flags.has("--regex") { arguments["regex"] = .bool(true) }
+            if !flags.all("--header").isEmpty { arguments["headers"] = .array(flags.all("--header").map(JSONValue.string)) }
+            if !flags.all("--host").isEmpty { arguments["hosts"] = .array(flags.all("--host").map(JSONValue.string)) }
+            return .request(ControlRequest(command: "map", arguments: arguments))
+        case "unmap":
+            let flags = try Flags(tail, positional: 1)
+            return .request(ControlRequest(command: "unmap", arguments: ["rule": .string(flags.positionals[0])]))
+        case "rules":
+            return try parseRules(tail)
+        case "export":
+            let flags = try Flags(tail, positional: 0, switches: ["--omit-header-values"])
+            return .request(ControlRequest(command: "export", arguments: flags.has("--omit-header-values") ? ["omitHeaderValues": .bool(true)] : [:]))
+        case "import":
+            let flags = try Flags(tail, positional: 1, switches: ["--replace", "--yes"])
+            return .importRules(file: flags.positionals[0], replace: flags.has("--replace"), apply: flags.has("--yes"))
+        case "host":
+            let flags = try Flags(tail, positional: 0, values: ["--config-dir"], switches: ["--foreground"])
+            guard flags.has("--foreground") else { throw ControlError(.usage, "host runs only with --foreground") }
+            return .host(configDirectory: flags.value("--config-dir"))
+        default:
+            throw ControlError(.usage, "unknown command: \(name)")
+        }
+    }
+
+    private static func parseRules(_ tail: [String]) throws(ControlError) -> CLICommand {
+        guard let sub = tail.first else { throw ControlError(.usage, "rules needs list, enable, disable, move or set") }
+        let rest = Array(tail.dropFirst())
+        switch sub {
+        case "list":
+            _ = try Flags(rest, positional: 0)
+            return .request(ControlRequest(command: "rules.list"))
+        case "enable", "disable":
+            let flags = try Flags(rest, positional: 1)
+            return .request(ControlRequest(command: "rules." + sub, arguments: ["rule": .string(flags.positionals[0])]))
+        case "move":
+            let flags = try Flags(rest, positional: 2)
+            guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
+            return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
+        case "set":
+            let flags = try Flags(rest, positional: 1, values: ["--target", "--name"], repeated: ["--header"],
+                                  switches: ["--no-name", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
+                                             "--rewrite-origin", "--no-rewrite-origin", "--no-headers"])
+            var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0])]
+            if let target = flags.value("--target") { arguments["target"] = .string(target) }
+            if let name = flags.value("--name") { arguments["name"] = .string(name) }
+            if flags.has("--no-name") { arguments["clearName"] = .bool(true) }
+            for (on, off, key) in [("--strip", "--no-strip", "strip"), ("--keep-host", "--no-keep-host", "keepHost"),
+                                   ("--rewrite-origin", "--no-rewrite-origin", "rewriteOrigin")] {
+                if flags.has(on), flags.has(off) { throw ControlError(.usage, "\(on) and \(off) together") }
+                if flags.has(on) { arguments[key] = .bool(true) }
+                if flags.has(off) { arguments[key] = .bool(false) }
+            }
+            if !flags.all("--header").isEmpty { arguments["headers"] = .array(flags.all("--header").map(JSONValue.string)) }
+            if flags.has("--no-headers") { arguments["clearHeaders"] = .bool(true) }
+            return .request(ControlRequest(command: "rules.set", arguments: arguments))
+        default:
+            throw ControlError(.usage, "unknown rules subcommand: \(sub)")
+        }
+    }
+}
+
+/// Flags and positionals of one command; anything not declared is a usage error.
+struct Flags {
+    private(set) var positionals: [String] = []
+    private var values: [String: [String]] = [:]
+    private var switches: Set<String> = []
+
+    init(_ arguments: [String], positional: Int, values valueFlags: Set<String> = [], repeated: Set<String> = [],
+         switches switchFlags: Set<String> = []) throws(ControlError) {
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            if argument.hasPrefix("--") {
+                if switchFlags.contains(argument) {
+                    guard switches.insert(argument).inserted else { throw ControlError(.usage, "\(argument) given twice") }
+                    index += 1
+                    continue
+                }
+                guard valueFlags.contains(argument) || repeated.contains(argument) else {
+                    throw ControlError(.usage, "unknown option: \(argument)")
+                }
+                guard index + 1 < arguments.count else { throw ControlError(.usage, "\(argument) needs a value") }
+                if valueFlags.contains(argument), values[argument] != nil { throw ControlError(.usage, "\(argument) given twice") }
+                values[argument, default: []].append(arguments[index + 1])
+                index += 2
+                continue
+            }
+            positionals.append(argument)
+            index += 1
+        }
+        guard positionals.count == positional else {
+            throw ControlError(.usage, "expected \(positional) argument\(positional == 1 ? "" : "s"), got \(positionals.count)")
+        }
+    }
+
+    func value(_ flag: String) -> String? { values[flag]?.first }
+    func all(_ flag: String) -> [String] { values[flag] ?? [] }
+    func has(_ flag: String) -> Bool { switches.contains(flag) }
+}
+
+/// What the CLI reaches. `production` builds the real one.
+public struct CLIEnvironment: Sendable {
+    public var send: @Sendable (ControlRequest) -> Result<ControlResponse, ControlClient.Failure>
+    public var ownerIsListening: @Sendable () -> Bool
+    /// Opens the app without a window; false when it could not be opened.
+    public var launchApp: (@Sendable () async -> Bool)?
+    public var clock: any ControlClock
+    public var readFile: @Sendable (String) -> Result<Data, ControlError>
+    /// Without an owner: put back what the record says, on the real system settings.
+    public var restoreWithoutOwner: @Sendable () async -> Result<RestoreSummary, ControlError>
+    public var runHost: @Sendable (String?) async -> Int32
+    public var out: @Sendable (String) -> Void
+    public var err: @Sendable (String) -> Void
+
+    public init(send: @escaping @Sendable (ControlRequest) -> Result<ControlResponse, ControlClient.Failure>,
+                ownerIsListening: @escaping @Sendable () -> Bool, launchApp: (@Sendable () async -> Bool)?, clock: any ControlClock,
+                readFile: @escaping @Sendable (String) -> Result<Data, ControlError>,
+                restoreWithoutOwner: @escaping @Sendable () async -> Result<RestoreSummary, ControlError>,
+                runHost: @escaping @Sendable (String?) async -> Int32,
+                out: @escaping @Sendable (String) -> Void, err: @escaping @Sendable (String) -> Void) {
+        self.send = send
+        self.ownerIsListening = ownerIsListening
+        self.launchApp = launchApp
+        self.clock = clock
+        self.readFile = readFile
+        self.restoreWithoutOwner = restoreWithoutOwner
+        self.runHost = runHost
+        self.out = out
+        self.err = err
+    }
+}
+
+public enum PXSCLI {
+    public static func run(_ arguments: [String], environment: CLIEnvironment) async -> Int32 {
+        let invocation: CLIInvocation
+        do { invocation = try CLIParser.parse(arguments) } catch {
+            return fail(error, json: arguments.contains("--json"), environment, usage: true)
+        }
+        let json = invocation.json
+        let request: ControlRequest
+        switch invocation.command {
+        case .help:
+            environment.out(CLIParser.usage)
+            return CLIExitCode.ok.rawValue
+        case .host(let directory):
+            return await environment.runHost(directory)
+        case .restore:
+            if environment.ownerIsListening() {
+                request = ControlRequest(command: "restore")
+            } else {
+                switch await environment.restoreWithoutOwner() {
+                case .success(let summary):
+                    guard summary.isComplete else { return fail(ControlService.restoreFailure(summary), json: json, environment) }
+                    show(.object(["restore": summary.json, "owner": .bool(false)]), command: "restore", json: json, environment)
+                    return CLIExitCode.ok.rawValue
+                case .failure(let error):
+                    return fail(error, json: json, environment)
+                }
+            }
+        case .on(let file, let allowRemote, let allowHeaders):
+            var arguments: [String: JSONValue] = [:]
+            if let file {
+                switch environment.readFile(file) {
+                case .success(let data):
+                    arguments["projectPath"] = .string(file)
+                    arguments["projectContents"] = .string(String(decoding: data, as: UTF8.self))
+                    if allowRemote { arguments["allowRemote"] = .bool(true) }
+                    if allowHeaders { arguments["allowHeaders"] = .bool(true) }
+                case .failure(let error):
+                    return fail(error, json: json, environment)
+                }
+            }
+            request = ControlRequest(command: "on", arguments: arguments)
+        case .importRules(let file, let replace, let apply):
+            switch environment.readFile(file) {
+            case .success(let data):
+                var arguments: [String: JSONValue] = ["contents": .string(String(decoding: data, as: UTF8.self))]
+                if replace { arguments["replace"] = .bool(true) }
+                if apply { arguments["apply"] = .bool(true) }
+                request = ControlRequest(command: "import", arguments: arguments)
+            case .failure(let error):
+                return fail(error, json: json, environment)
+            }
+        case .request(let given):
+            request = given
+        }
+
+        if case .failure(let error) = await ensureOwner(environment) { return fail(error, json: json, environment) }
+        switch environment.send(request) {
+        case .failure(.noOwner):
+            return fail(ControlError(.appUnreachable, "the Proxy Switch app is not running"), json: json, environment)
+        case .failure(.failed(let reason)):
+            return fail(ControlError(.appUnreachable, "the app did not answer", detail: .string(reason)), json: json, environment)
+        case .success(.failure(let error)):
+            return fail(error, json: json, environment)
+        case .success(.success(let result)):
+            // A preview is said only when the owner said nothing was applied.
+            if request.command == "import", result["applied"]?.bool == nil {
+                return fail(ControlError(.protocolError, "the owner's import answer has no applied field; nothing can be said about what changed"),
+                            json: json, environment)
+            }
+            show(result, command: request.command, json: json, environment)
+            if request.command == "import", result["conflicts"]?.array?.isEmpty == false { return CLIExitCode.ruleConflict.rawValue }
+            return CLIExitCode.ok.rawValue
+        }
+    }
+
+    private static func ensureOwner(_ environment: CLIEnvironment) async -> Result<Void, ControlError> {
+        if environment.ownerIsListening() { return .success(()) }
+        guard let launch = environment.launchApp else {
+            return .failure(ControlError(.appUnreachable, "no owner on the socket, and opening the app is off for a custom settings folder"))
+        }
+        guard await launch() else {
+            return .failure(ControlError(.appUnreachable, "the Proxy Switch app could not be opened", detail: .string(ControlConstants.appBundleID)))
+        }
+        let start = environment.clock.now()
+        while environment.clock.now() - start < ControlConstants.appLaunchWait {
+            if environment.ownerIsListening() { return .success(()) }
+            try? await environment.clock.sleep(for: ControlConstants.appLaunchPoll)
+        }
+        return .failure(ControlError(.appUnreachable, "the app opened but its socket did not answer in time"))
+    }
+
+    private static func fail(_ error: ControlError, json: Bool, _ environment: CLIEnvironment, usage: Bool = false) -> Int32 {
+        if json {
+            environment.out(JSONValue.object(["error": JSONValue(encoding: error)]).pretty())
+        } else {
+            var text = "pxs: \(error.message)"
+            if error.kind == .restoreIncomplete, let detail = error.detail {
+                let remaining = (detail["remaining"]?.array ?? []).compactMap(\.string)
+                if !remaining.isEmpty { text += "\n  still on Proxy Switch settings: " + remaining.joined(separator: ", ") }
+                if let reason = detail["error"]?.string { text += "\n  " + reason }
+                text += "\n  run pxs restore again; if it keeps failing, check System Settings > Network > Proxies"
+            } else if error.kind == .projectNeedsApproval, let detail = error.detail {
+                for (key, label) in [("otherRemote", "sends to another server"), ("headers", "sets request headers")] {
+                    for scope in detail[key]?.array ?? [] { text += "\n  \(label): " + RuleScopeText.line(scope) }
+                }
+            } else if let detail = error.detail {
+                text += "\n  " + (detail.string ?? detail.line())
+            }
+            if usage { text += "\n" + CLIParser.usage }
+            environment.err(text)
+        }
+        return CLIExitCode.of(error.kind).rawValue
+    }
+
+    private static func show(_ result: JSONValue, command: String, json: Bool, _ environment: CLIEnvironment) {
+        if json {
+            environment.out(command == "export" ? (result["file"]?.string ?? "") : result.pretty())
+            return
+        }
+        switch command {
+        case "export":
+            environment.out(result["file"]?.string ?? "")
+            if result["carriesHeaderValues"]?.bool == true {
+                environment.err("pxs: the export holds header values; --omit-header-values leaves them out")
+            }
+        case "status", "off":
+            environment.out(statusLine(result["status"] ?? result))
+        case "on":
+            environment.out(statusLine(result))
+            for scope in result["projectScopes"]?.array ?? [] { environment.out("project: " + RuleScopeText.line(scope)) }
+        case "map":
+            environment.out("\(result["outcome"]?.string ?? "") \(ruleLine(result["rule"])) · " + statusLine(result["status"] ?? .null))
+        case "unmap":
+            environment.out("removed \(ruleLine(result["removed"])) · " + statusLine(result["status"] ?? .null))
+        case "rules.list":
+            let rules = result["rules"]?.array ?? []
+            environment.out(rules.isEmpty ? "no rules" : rules.enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" }.joined(separator: "\n"))
+        case "rules.enable", "rules.disable", "rules.set":
+            environment.out(ruleLine(result["rule"]))
+        case "rules.move":
+            environment.out((result["rules"]?.array ?? []).enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" }.joined(separator: "\n"))
+        case "log":
+            let requests = result["requests"]?.array ?? []
+            environment.out(requests.isEmpty ? "no requests" : requests.map { entry in
+                "\(entry["method"]?.string ?? "") \(entry["url"]?.string ?? "") → \(entry["status"]?.int.map(String.init) ?? "-") (\(entry["kind"]?.string ?? ""))"
+            }.joined(separator: "\n"))
+        case "import":
+            environment.out(importText(result))
+        case "restore":
+            let restored = (result["restore"]?["restored"]?.array ?? []).compactMap(\.string)
+            if result["restore"]?["outcome"]?.string == "nothingRecorded" {
+                environment.out("nothing to restore")
+            } else {
+                environment.out(restored.isEmpty ? "nothing left on Proxy Switch settings" : "put back: " + restored.joined(separator: ", "))
+            }
+        default:
+            environment.out(result.pretty())
+        }
+    }
+
+    /// Every rule the import adds, skips, holds back or removes, one line
+    /// each; a preview says that nothing changed and how to apply it.
+    static func importText(_ result: JSONValue) -> String {
+        let applied = result["applied"]?.bool == true
+        let list = { (key: String) in result[key]?.array ?? [] }
+        var lines: [String] = []
+        if !applied { lines.append("preview only, nothing changed; run again with --yes to apply") }
+        let verb = applied ? ("added", "skipped", "removed") : ("would add", "would skip", "would remove")
+        for scope in list("added") { lines.append("\(verb.0): " + RuleScopeText.line(scope)) }
+        for scope in list("duplicates") { lines.append("\(verb.1) (already there): " + RuleScopeText.line(scope)) }
+        for conflict in list("conflicts") {
+            lines.append("conflict (not added): " + RuleScopeText.line(conflict["incoming"] ?? .null)
+                + " · clashes with " + RuleScopeText.line(conflict["existing"] ?? .null))
+        }
+        for scope in list("removed") { lines.append("\(verb.2) (--replace): " + RuleScopeText.line(scope)) }
+        lines.append("\(applied ? "" : "preview: ")added \(list("added").count), skipped \(list("duplicates").count) duplicates, \(list("conflicts").count) conflicts")
+        return lines.joined(separator: "\n")
+    }
+
+    static func statusLine(_ status: JSONValue) -> String {
+        let power = status["power"]?.string ?? "unknown"
+        let rules = status["rules"]?.array ?? []
+        let enabled = rules.filter { $0["enabled"]?.bool == true }.count
+        var line = "\(power) · \(enabled)/\(rules.count) rules on"
+        if let hosts = status["engine"]?["hosts"]?.array, !hosts.isEmpty {
+            line += " · " + hosts.compactMap(\.string).joined(separator: ", ")
+        }
+        if let project = status["projectRules"], let path = project["path"]?.string {
+            let count = project["rules"]?.array?.count ?? 0
+            line += "\nproject \(path): \(count) rule\(count == 1 ? "" : "s") in force until off"
+        }
+        if let message = status["problem"]?["message"]?.string { line += "\nproblem: " + message }
+        if let issue = status["configIssue"]?["kind"]?.string { line += "\nsettings: " + issue }
+        return line
+    }
+
+    static func ruleLine(_ rule: JSONValue?) -> String {
+        guard let rule else { return "" }
+        let match: String
+        switch rule["match"]?["kind"]?.string {
+        case "regex": match = "regex " + (rule["match"]?["regex"]?.string ?? "")
+        default: match = rule["match"]?["pattern"]?.string ?? ""
+        }
+        let target: String
+        switch rule["target"]?["kind"]?.string {
+        case "local": target = "localhost:\(rule["target"]?["port"]?.int ?? 0)"
+        case "remote": target = rule["target"]?["url"]?.string ?? ""
+        default: target = "passthrough"
+        }
+        let state = rule["enabled"]?.bool == true ? "on" : "off"
+        let name = rule["name"]?.string.map { " [\($0)]" } ?? ""
+        return "\(match) → \(target) (\(state))\(name)"
+    }
+}

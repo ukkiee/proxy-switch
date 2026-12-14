@@ -1,0 +1,90 @@
+import Foundation
+import Synchronization
+
+/// One handled request, as the recent-requests list shows it. Only what the
+/// design lists: no header values, no bodies, and the URL without its query,
+/// which can carry tokens as readily as a header.
+public struct RequestRecord: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        /// A rule sent it to a local or remote target.
+        case forward
+        /// A passthrough rule kept it on the real server.
+        case passthrough
+        /// A rule host's request no rule matched; it went to the real server.
+        case noMatch
+        /// A CONNECT or plain proxy request for a host the rules do not route;
+        /// answered 403, never relayed.
+        case refused
+        /// The engine answered it itself (the reach check).
+        case engine
+        /// A regex rule could not be run on a URL this long; the engine
+        /// refused it rather than guess where it goes.
+        case undecidable
+    }
+
+    public struct RuleName: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String?
+    }
+
+    public let time: Date
+    public let method: String
+    /// scheme://host[:port]path
+    public let url: String
+    public let kind: Kind
+    public let rule: RuleName?
+    /// Where it went: the target's origin, or the real server's.
+    public let target: String?
+    /// The status the client got; nil when the connection ended without one.
+    public let status: Int?
+    public let durationMilliseconds: Int
+    /// A short reason when the exchange failed: a `RequestFailure` raw value.
+    public let failure: String?
+}
+
+/// Every `RequestRecord.failure` the engine writes. The app's request log
+/// has words for each; a test holds the two lists together.
+public enum RequestFailure: String, CaseIterable, Sendable {
+    case connectFailed
+    case tlsTimeout
+    case noResponse
+    case tlsFailed
+    case closedWithoutResponse
+    case badResponse
+    case clientClosed
+    case upstreamClosed
+    case tooManyInformational
+    case requestBodyTimeout
+    case urlTooLongForRegex
+    case regexTimedOut
+    /// A Transfer-Encoding other than just "chunked" (say "gzip, chunked"):
+    /// answered 501, never relayed.
+    case unsupportedTransferCoding
+}
+
+/// The newest `capacity` records, oldest dropped first.
+public final class RequestLog: Sendable {
+    public static let capacity = 100
+    private let state = Mutex<(records: [RequestRecord], next: Int)>(([], 0))
+
+    public init() {}
+
+    public func append(_ record: RequestRecord) {
+        state.withLock { state in
+            if state.records.count < Self.capacity {
+                state.records.append(record)
+            } else {
+                state.records[state.next] = record
+            }
+            state.next = (state.next + 1) % Self.capacity
+        }
+    }
+
+    /// Oldest first.
+    public func records() -> [RequestRecord] {
+        state.withLock { state in
+            guard state.records.count == Self.capacity else { return state.records }
+            return Array(state.records[state.next...] + state.records[..<state.next])
+        }
+    }
+}

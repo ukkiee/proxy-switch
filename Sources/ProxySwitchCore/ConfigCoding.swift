@@ -1,0 +1,214 @@
+import Foundation
+
+/// Why a settings or import file did not read. Each case says where, as a
+/// path like "rules[2].target.kind", so a caller can point at the spot.
+public enum ConfigFileError: Error, Equatable, Sendable {
+    case notJSON
+    case missingField(at: String)
+    case wrongType(at: String)
+    /// A field with a fixed set of values held another one.
+    case unknownValue(at: String, value: String)
+    case unsupportedVersion(Int)
+    /// It read, and some rules failed the checks a save makes.
+    case invalidRules([RuleProblem])
+}
+
+extension ConfigFile {
+    /// Reads the file strictly: a missing required field, a wrong type or a
+    /// value outside a field's fixed set is an error, never a default. Does not
+    /// run the rule checks; `ConfigStore` and `ImportPlan` do.
+    public static func parse(_ data: Data) throws(ConfigFileError) -> ConfigFile {
+        do {
+            let probe = try JSONDecoder().decode(VersionProbe.self, from: data)
+            guard probe.version == currentVersion else { throw ConfigFileError.unsupportedVersion(probe.version) }
+            return try JSONDecoder().decode(ConfigFile.self, from: data)
+        } catch let error as ConfigFileError {
+            throw error
+        } catch let error as DecodingError {
+            throw ConfigFileError(error)
+        } catch {
+            throw .notJSON
+        }
+    }
+
+    /// Pretty-printed with sorted keys, so a hand edit or a diff reads well.
+    public func encoded() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        // Strings, booleans and integers only: encoding cannot fail.
+        return try! encoder.encode(self)
+    }
+}
+
+private struct VersionProbe: Decodable {
+    let version: Int
+}
+
+extension ConfigFileError {
+    init(_ error: DecodingError) {
+        switch error {
+        case .keyNotFound(let key, let context):
+            self = .missingField(at: codingPathText(context.codingPath + [key]))
+        case .typeMismatch(_, let context), .valueNotFound(_, let context):
+            self = .wrongType(at: codingPathText(context.codingPath))
+        case .dataCorrupted(let context):
+            self = context.codingPath.isEmpty ? .notJSON : .wrongType(at: codingPathText(context.codingPath))
+        @unknown default:
+            self = .notJSON
+        }
+    }
+}
+
+func codingPathText(_ path: [any CodingKey]) -> String {
+    var text = ""
+    for key in path {
+        if let index = key.intValue {
+            text += "[\(index)]"
+        } else {
+            text += text.isEmpty ? key.stringValue : "." + key.stringValue
+        }
+    }
+    return text
+}
+
+/// A string field with a fixed set of values; anything else is rejected with
+/// where it was and what it held.
+private func decodeChoice<T: RawRepresentable, K: CodingKey>(_ type: T.Type, in container: KeyedDecodingContainer<K>, forKey key: K) throws -> T where T.RawValue == String {
+    let raw = try container.decode(String.self, forKey: key)
+    guard let value = T(rawValue: raw) else {
+        throw ConfigFileError.unknownValue(at: codingPathText(container.codingPath + [key]), value: raw)
+    }
+    return value
+}
+
+extension ConfigFile: Codable {
+    enum Keys: String, CodingKey { case version, rules }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        rules = try container.decode([Rule].self, forKey: .rules)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        try container.encode(Self.currentVersion, forKey: .version)
+        try container.encode(rules, forKey: .rules)
+    }
+}
+
+extension Rule: Codable {
+    enum Keys: String, CodingKey {
+        case id, name, enabled, source, match, target, keepHost, rewriteOrigin, headers
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+        source = container.contains(.source) ? try decodeChoice(RuleSource.self, in: container, forKey: .source) : .app
+        match = try container.decode(RuleMatch.self, forKey: .match)
+        target = try container.decode(RuleTarget.self, forKey: .target)
+        keepHost = try container.decodeIfPresent(Bool.self, forKey: .keepHost) ?? false
+        rewriteOrigin = try container.decodeIfPresent(Bool.self, forKey: .rewriteOrigin) ?? false
+        headers = try container.decodeIfPresent([HeaderSetting].self, forKey: .headers) ?? []
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        try container.encode(id, forKey: .id)
+        try container.encodeIfPresent(name, forKey: .name)
+        try container.encode(enabled, forKey: .enabled)
+        try container.encode(source, forKey: .source)
+        try container.encode(match, forKey: .match)
+        try container.encode(target, forKey: .target)
+        try container.encode(keepHost, forKey: .keepHost)
+        try container.encode(rewriteOrigin, forKey: .rewriteOrigin)
+        try container.encode(headers, forKey: .headers)
+    }
+}
+
+extension RuleMatch: Codable {
+    enum Kind: String { case pattern, regex }
+    enum Keys: String, CodingKey { case kind, pattern, stripPath, regex, hosts, stripPrefix }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        switch try decodeChoice(Kind.self, in: container, forKey: .kind) {
+        case .pattern:
+            self = .pattern(
+                try container.decode(String.self, forKey: .pattern),
+                stripPath: try container.decodeIfPresent(Bool.self, forKey: .stripPath) ?? false
+            )
+        case .regex:
+            self = .regex(
+                try container.decode(String.self, forKey: .regex),
+                hosts: try container.decode([String].self, forKey: .hosts),
+                stripPrefix: try container.decodeIfPresent(String.self, forKey: .stripPrefix)
+            )
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .pattern(let pattern, let stripPath):
+            try container.encode(Kind.pattern.rawValue, forKey: .kind)
+            try container.encode(pattern, forKey: .pattern)
+            try container.encode(stripPath, forKey: .stripPath)
+        case .regex(let regex, let hosts, let stripPrefix):
+            try container.encode(Kind.regex.rawValue, forKey: .kind)
+            try container.encode(regex, forKey: .regex)
+            try container.encode(hosts, forKey: .hosts)
+            try container.encodeIfPresent(stripPrefix, forKey: .stripPrefix)
+        }
+    }
+}
+
+extension RuleTarget: Codable {
+    enum Kind: String { case local, remote, passthrough }
+    enum Keys: String, CodingKey { case kind, port, url }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        switch try decodeChoice(Kind.self, in: container, forKey: .kind) {
+        case .local: self = .local(port: try container.decode(Int.self, forKey: .port))
+        case .remote: self = .remote(try container.decode(String.self, forKey: .url))
+        case .passthrough: self = .passthrough
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .local(let port):
+            try container.encode(Kind.local.rawValue, forKey: .kind)
+            try container.encode(port, forKey: .port)
+        case .remote(let url):
+            try container.encode(Kind.remote.rawValue, forKey: .kind)
+            try container.encode(url, forKey: .url)
+        case .passthrough:
+            try container.encode(Kind.passthrough.rawValue, forKey: .kind)
+        }
+    }
+}
+
+extension HeaderSetting: Codable {
+    enum Keys: String, CodingKey { case name, value }
+
+    /// "value" must be there; null is how an export without values says so.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        name = try container.decode(String.self, forKey: .name)
+        guard container.contains(.value) else {
+            throw ConfigFileError.missingField(at: codingPathText(container.codingPath + [Keys.value]))
+        }
+        value = try container.decodeNil(forKey: .value) ? nil : try container.decode(String.self, forKey: .value)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        try container.encode(name, forKey: .name)
+        if let value { try container.encode(value, forKey: .value) } else { try container.encodeNil(forKey: .value) }
+    }
+}

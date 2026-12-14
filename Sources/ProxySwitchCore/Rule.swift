@@ -1,0 +1,88 @@
+import Foundation
+
+/// One rule as stored. Strings stay as written; `RuleBook` parses and checks
+/// them once, and matching uses only what it checked.
+public struct Rule: Equatable, Sendable {
+    public var id: String
+    /// Optional; `pxs unmap` can name a rule by it, so names are unique.
+    public var name: String?
+    public var enabled: Bool
+    public var source: RuleSource
+    public var match: RuleMatch
+    public var target: RuleTarget
+    /// Forward the browser's Host instead of the target's. Vite answers 403
+    /// to a Host other than localhost, so off by default.
+    public var keepHost: Bool
+    /// Rewrite Origin and Referer to the target's origin. Off by default: a
+    /// cross-origin API rule would get CORS answers for the wrong origin.
+    public var rewriteOrigin: Bool
+    /// Request headers set on the forwarded request, replacing any of the same name.
+    public var headers: [HeaderSetting]
+
+    public init(
+        id: String,
+        name: String? = nil,
+        enabled: Bool = true,
+        source: RuleSource = .app,
+        match: RuleMatch,
+        target: RuleTarget,
+        keepHost: Bool = false,
+        rewriteOrigin: Bool = false,
+        headers: [HeaderSetting] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.enabled = enabled
+        self.source = source
+        self.match = match
+        self.target = target
+        self.keepHost = keepHost
+        self.rewriteOrigin = rewriteOrigin
+        self.headers = headers
+    }
+}
+
+/// Who added the rule. The panel marks CLI rules ("CLI로 추가됨").
+public enum RuleSource: String, Codable, Sendable, CaseIterable {
+    case app, cli
+}
+
+public enum RuleMatch: Equatable, Sendable {
+    /// A `SimplePattern`. `stripPath`: forward without the pattern's path,
+    /// taken once off the front.
+    case pattern(String, stripPath: Bool)
+    /// Matched against the whole URL (`RequestURL.matchText`). `hosts` are the
+    /// host patterns the PAC file sends here, since a regex names none it can
+    /// be read for. `stripPrefix` is written out for the same reason.
+    case regex(String, hosts: [String], stripPrefix: String?)
+}
+
+public enum RuleTarget: Equatable, Sendable {
+    /// http://localhost:<port>, ws for a WebSocket request.
+    case local(port: Int)
+    /// An http or https origin with no path, such as "https://staging.example.com".
+    case remote(String)
+    /// The real server, unchanged. Placed above a broader rule to make an exception.
+    case passthrough
+}
+
+public struct HeaderSetting: Equatable, Sendable {
+    public var name: String
+    /// nil when an export left values out. A rule holding one cannot be on.
+    public var value: String?
+
+    public init(name: String, value: String?) {
+        self.name = name
+        self.value = value
+    }
+}
+
+/// The settings file, and the export file, which is the same format.
+public struct ConfigFile: Equatable, Sendable {
+    public static let currentVersion = 1
+    public var rules: [Rule]
+
+    public init(rules: [Rule] = []) {
+        self.rules = rules
+    }
+}

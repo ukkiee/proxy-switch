@@ -1,0 +1,134 @@
+// swift-tools-version:6.4
+import PackageDescription
+
+// The engine is NIO channel handlers, written against Swift 5 checking: NIO's
+// handler protocols are not Sendable, and Swift 6 checking would push every
+// handler behind wrappers that only restate the event loop's own guarantee.
+let engineSettings: [SwiftSetting] = [.swiftLanguageMode(.v5)]
+
+let package = Package(
+    name: "ProxySwitch",
+    platforms: [.macOS(.v26)],
+    products: [
+        .library(name: "ProxySwitchCore", targets: ["ProxySwitchCore"]),
+        .library(name: "ProxySwitchEngine", targets: ["ProxySwitchEngine"]),
+        .library(name: "ProxySwitchControl", targets: ["ProxySwitchControl"]),
+        .executable(name: "pxs", targets: ["pxs"]),
+        .executable(name: "ProxySwitchApp", targets: ["ProxySwitchApp"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
+        .package(url: "https://github.com/apple/swift-nio-ssl.git", from: "2.38.1"),
+        .package(url: "https://github.com/apple/swift-certificates.git", from: "1.22.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "4.5.2"..<"5.0.0"),
+        .package(url: "https://github.com/apple/swift-asn1.git", from: "1.7.6"),
+    ],
+    targets: [
+        // No AppKit, SwiftUI, Network or NIO here: the file system arrives through
+        // the FileSystem protocol, so the whole target runs under swift test with fakes.
+        .target(name: "ProxySwitchCore"),
+        .target(
+            name: "ProxySwitchEngine",
+            dependencies: [
+                "ProxySwitchCore",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOTLS", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
+                .product(name: "X509", package: "swift-certificates"),
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "SwiftASN1", package: "swift-asn1"),
+            ],
+            swiftSettings: engineSettings
+        ),
+        // The app embeds this target: no NIO, AppKit or SwiftUI. Processes,
+        // commands, files, HTTP, time and the keychain arrive through protocols.
+        .target(
+            name: "ProxySwitchControl",
+            dependencies: ["ProxySwitchCore"]
+        ),
+        .executableTarget(
+            name: "pxs",
+            dependencies: ["ProxySwitchEngine", "ProxySwitchControl"],
+            swiftSettings: engineSettings
+        ),
+        // What the app shows, computed without AppKit or SwiftUI so it runs
+        // under swift test: icon states, status lines, rule rows, forms,
+        // onboarding steps, notifications, the import preview, pxs links.
+        .target(
+            name: "ProxySwitchPresentation",
+            dependencies: ["ProxySwitchControl", "ProxySwitchCore"]
+        ),
+        // The SwiftUI screens, drawn by the app and by render-states alike.
+        // No NIO: the engine runs as the bundled pxs.
+        .target(
+            name: "ProxySwitchUI",
+            dependencies: ["ProxySwitchPresentation", "ProxySwitchControl", "ProxySwitchCore"]
+        ),
+        // The app's wiring: menu-bar item, panel, onboarding window, keychain,
+        // notifications. Assembled by ProxySwitchApp for real and by the
+        // test-only proxy-switch-app-smoke with a temporary folder.
+        .target(
+            name: "ProxySwitchShell",
+            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchControl", "ProxySwitchCore"]
+        ),
+        .executableTarget(
+            name: "ProxySwitchApp",
+            dependencies: ["ProxySwitchShell", "ProxySwitchControl"]
+        ),
+        // Test-only: the app's real wiring on a temporary settings folder, an
+        // in-memory networksetup and a trust reader that says yes. Never bundled.
+        .executableTarget(
+            name: "proxy-switch-app-smoke",
+            dependencies: ["ProxySwitchShell", "ProxySwitchPresentation", "ProxySwitchControl", "ProxySwitchCore"],
+            path: "tests/ProxySwitchAppSmoke"
+        ),
+        // Draws the panel's states as PNGs from made-up data, for design review.
+        .executableTarget(
+            name: "render-states",
+            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchControl", "ProxySwitchCore"]
+        ),
+        // Test-only: `pxs host --foreground` assembled with a fake system
+        // proxy, for the socket and CLI smoke run. Never part of a bundle.
+        .executableTarget(
+            name: "pxs-smoke-host",
+            dependencies: ["ProxySwitchControl", "ProxySwitchCore"],
+            path: "tests/ProxySwitchControlTests/SmokeHost"
+        ),
+        .testTarget(
+            name: "ProxySwitchCoreTests",
+            dependencies: ["ProxySwitchCore"],
+            // Lowercase: on a case-insensitive disk Tests/ would
+            // open the same folder under a name git does not record.
+            path: "tests/ProxySwitchCoreTests"
+        ),
+        .testTarget(
+            name: "ProxySwitchEngineTests",
+            dependencies: [
+                "ProxySwitchEngine",
+                "ProxySwitchCore",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
+                .product(name: "X509", package: "swift-certificates"),
+                .product(name: "Crypto", package: "swift-crypto"),
+            ],
+            path: "tests/ProxySwitchEngineTests",
+            swiftSettings: engineSettings
+        ),
+        .testTarget(
+            name: "ProxySwitchControlTests",
+            // The engine is linked only to compare its exit codes and PAC path with this target's copies.
+            dependencies: ["ProxySwitchControl", "ProxySwitchCore", "ProxySwitchEngine"],
+            path: "tests/ProxySwitchControlTests",
+            exclude: ["SmokeHost"]
+        ),
+        .testTarget(
+            name: "ProxySwitchPresentationTests",
+            // The engine is linked only to hold the request log's words against its failure codes.
+            dependencies: ["ProxySwitchPresentation", "ProxySwitchControl", "ProxySwitchCore", "ProxySwitchEngine"],
+            path: "tests/ProxySwitchPresentationTests"
+        ),
+    ]
+)
