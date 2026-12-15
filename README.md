@@ -13,6 +13,7 @@ Turn it on and off from the menu bar, or use the bundled command-line tool, `pxs
 - **Local development:** open `app.example.com` in the browser and see what is running on `localhost:3000`.
 - **Change one path:** send only the requests for a chosen path to a staging server.
 - **Add request headers:** keep the server and address, and just add headers to the request.
+- **Call from another origin:** a page on `localhost` calls `api.example.com`, sent to a dev server, without CORS errors.
 
 Only the sites in your rules go through the proxy. All other traffic is left alone.
 
@@ -40,6 +41,8 @@ Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on.
 
 To keep sending requests to the original server and change only the headers, choose "Original" next to Target.
 
+Under Advanced, "Allow CORS" adds CORS headers to responses so the browser doesn't block requests from pages on another origin. It allows only requests from the sites in your rules and from localhost. Turn on "Disable caching" when your changes don't show up. It can't clear files the browser saved before you turned it on, so hard-reload once. Neither option applies to rules set to "Original".
+
 ## Command-line tool
 
 `pxs` adds rules and turns the proxy on and off from the terminal.
@@ -50,6 +53,8 @@ pxs on                        # turn on
 pxs status                    # show status
 pxs off                       # turn off
 ```
+
+`pxs map` and `pxs rules set` take `--cors` and `--cache-off` for the same two options, and `--response-header K=V` (repeat it for more) to add or replace a response header. Response headers are set only with `pxs`, and they don't apply to "Original" rules either.
 
 Run `pxs --help` for every command and option. All commands accept `--json`, which makes them easy to script or hand to an AI agent.
 

@@ -1,10 +1,9 @@
-# Proxy Switch v1 설계
+# Proxy Switch 설계
 
-https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메뉴바 앱과 CLI의 확정된 설계다. 구현은 이 문서를 따르고, 결정을 바꾸려면 "구현 전에 확인할 위험"과 `research/` 의 근거를 먼저 본다. 2026-12-14에 사용자와 하나씩 확정했고 코드는 아직 없다.
+https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메뉴바 앱과 CLI의 확정된 설계다. 구현은 이 문서를 따르고, 결정을 바꾸려면 "아직 확인하지 않은 위험"을 먼저 본다. 2026-12-14에 사용자와 하나씩 확정했고, 코드는 v1 기능과 v2(10장)까지 구현돼 있다.
 
 - 참고한 것: 이전에 만들던 Tauri 앱(핵심 기능만 가져옴)
 - 원칙: 가볍게. 번들 30MB 이하, 꺼 둔 동안 프로세스 하나
-- 근거: `research/README.md`
 
 ## 1. 제품과 범위
 
@@ -26,7 +25,7 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 ## 3. 시스템 연결
 
 - **PAC로 규칙 호스트만 가로챈다.** 엔진이 자기 포트에서 PAC를 내주고, 켤 때마다 URL을 바꾼다(브라우저의 PAC 캐시를 피하려는 것)
-- **VPN을 포함한 모든 네트워크 서비스에 같은 값을 쓴다.** 이 Mac에서는 VPN 서비스에 쓴 값만 적용됐다(`research/pac-measurement.md`)
+- **VPN을 포함한 모든 네트워크 서비스에 같은 값을 쓴다.** 이 Mac에서 실측해 보니 VPN 서비스에 쓴 값만 적용됐다
 - **Helper와 관리자 암호가 없다.** `networksetup` 을 사용자 권한으로 쓴다
 - **"켜짐"은 실제 통과 확인 뒤에만 표시한다.** 설정을 쓴 뒤 확인 요청이 엔진에 도착해야 한다
 - 안전장치: 켜기 전 원래 값을 기록한다. 지금 값이 우리가 쓴 값일 때만 되돌린다. 다음 실행과 `pxs restore` 에서 못 되돌린 설정을 찾는다
@@ -54,7 +53,6 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 - **Origin·Referer는 그대로 둔다(기본 끔).** 규칙별 스위치로 대상 주소로 바꾼다. 바꾸는 것은 그 요청 자신의 출처에서 온 값뿐이고, 다른 사이트의 Origin은 그대로 둔다(dev 서버의 출처 검사를 대신 통과시키지 않으려는 것). Next.js dev 서버는 Origin이 localhost가 아니면 HMR을 끊는다. 기본으로 바꾸지 않는 이유는 교차 출처 API 규칙에서 CORS 응답이 어긋나기 때문이다(추론, 실측 아님)
 - **`X-Forwarded-*` 는 보내지 않는다.** Origin을 바꾼 채 `X-Forwarded-Host` 를 보내면 Next.js Server Action이 500으로 막힌다
 - 요청 헤더 추가·교체는 규칙에 붙인다. Host, Content-Length, Connection 같은 전송 제어 헤더는 막는다
-- 근거: `research/PSR3-F-devhosts.report.md`
 
 ### 응답 헤더·CORS·캐시 끄기
 
@@ -65,7 +63,7 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 - **캐시 끄기(기본 끔):** 요청에서 `If-None-Match`·`If-Modified-Since` 를 빼고(If-Match·If-Range는 남김), 응답의 `Cache-Control`·`ETag`·`Last-Modified`·`Expires` 를 지우고 `Cache-Control: no-store` 를 쓴다. 켜기 전에 캐시된 운영 자원과 서비스 워커 캐시는 요청이 오지 않아 못 지운다(강력 새로고침으로 비움)
 - **응답 헤더 추가·교체는 `pxs` 로만 설정한다.** 같은 이름은 바꾸고, "지우기"는 없다. 전송 제어 헤더, `Content-Encoding`, `Set-Cookie`, `Location`, `Proxy-Authenticate`, `Access-Control-*` 전부는 거절한다(CORS는 프리셋으로만 연다. 주소 고치기는 「리다이렉트·쿠키 주소 고치기」 몫). 규칙당 32개, 값 4096바이트까지다(우리가 정한 한도). 캐시 끄기와 함께 Cache-Control·ETag·Last-Modified·Expires를 넣으면 거절한다
 - 저장 파일 버전은 1 그대로다. 세 필드(`cors`, `cacheOff`, `responseHeaders`)는 기본값이면 쓰지 않아 이 기능을 안 쓰는 파일은 바이트까지 같다. 옛 앱은 이 필드를 모르고 무시하므로, 옛 앱이 다시 저장하면 사라진다
-- 패널은 아직 이 셋의 칸이 없다(다음 작업)
+- 패널의 고급에는 CORS 허용과 캐시 끄기 칸이 있다. 응답 헤더는 칸 없이 `pxs` 로만 단다(8장)
 
 ### 실패 동작
 
@@ -94,7 +92,7 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 | 명령 | 하는 일 |
 |---|---|
 | `pxs map <패턴> <대상>` | 규칙을 추가하고 켠다. 통과 확인 뒤 반환 |
-| `pxs unmap <패턴 또는 이름>` | 그 규칙만 제거 |
+| `pxs unmap <패턴, 이름 또는 id>` | 그 규칙만 제거 |
 | `pxs on` / `pxs off` | 전체 켜기·끄기 |
 | `pxs status` | 켜짐 여부, 규칙, 문제 |
 | `pxs rules …` | 목록, 켜기·끄기, 순서, 옵션 |
@@ -163,18 +161,18 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 - **import 검사:** 기본 빌드 시스템은 선언하지 않은 타깃을 옆으로 import 해도 통과시킨다. `swift scripts/check-imports.swift` 가 `Package.swift` 의 의존과 각 파일의 import 를 대조해 어긋나면 실패한다
 - **언어:** 한국어와 영어 둘. 시스템 선호 언어의 첫 항목이 한국어면 한국어, 아니면 영어다(Core 의 `Language` 한 곳에서 판정). 문구는 .lproj 대신 코드 안에 한국어와 영어를 나란히 둔다(`Copy`, 엔진 오류 페이지). 번들의 `CFBundleLocalizations` 로 시스템 창도 같은 두 언어를 따른다. `pxs` 출력은 영어만 쓴다
 - 로그인 시 실행은 설정에서 켠다(기본 끔)
-- 측정값: 엔진 arm64 8.7MiB, 유니버설 19MB, 대기 메모리 3.3MB(`research/PSR2-D-swiftnio.report.md`)
+- 측정값(SwiftNIO 시제품): 엔진 arm64 8.7MiB, 유니버설 19MB, 대기 메모리 3.3MB
 
 ## 10. 추가 기능
 
 - **v1:** 최근 요청 기록. 최근 100개를 엔진 메모리에만 둔다. 주소, 규칙, 대상, 응답 코드, 걸린 시간만 남기고 본문과 헤더 값은 남기지 않는다
-- **v2:** 응답 헤더·CORS 프리셋, 캐시 끄기(4장 「응답 헤더·CORS·캐시 끄기」). 엔진과 `pxs` 까지 들어갔고 패널 칸은 다음 작업이다
+- **v2:** 응답 헤더·CORS 프리셋, 캐시 끄기(4장 「응답 헤더·CORS·캐시 끄기」). 엔진, `pxs`, 패널(CORS 허용·캐시 끄기)까지 들어갔다. 응답 헤더는 `pxs` 로만 단다
 - **2차 후보:** 모바일 기기 연결(포트 고정, 허용 기기, 안내 화면 필요), 로컬 포트 감지, 자동 끄기 타이머, 응답 지연·상태 코드 강제, 리다이렉트·쿠키 주소 고치기, 규칙 묶음 전환
 - **넣지 않음:** 파일로 응답 대체, 스크립팅, 중단점, 브라우저 전용 실행 모드
 
-## 구현 전에 확인할 위험
+## 아직 확인하지 않은 위험
 
-1. **사용자 범위 인증서 신뢰: Apple Silicon Mac(macOS 27)에서는 확인됨**(`research/trust-measurement.md`). 남은 것은 Intel Mac(macOS 26), Safari 실물, `security` 명령 대신 Security API로 등록할 때의 동작이다
+1. **사용자 범위 인증서 신뢰: Apple Silicon Mac(macOS 27)에서는 실측으로 확인됨.** 남은 것은 Intel Mac(macOS 26), Safari 실물, `security` 명령 대신 Security API로 등록할 때의 동작이다
 2. **VPN이 없는 상태와 다른 VPN 클라이언트에 연결된 상태의 PAC 동작.** VPN 클라이언트 하나가 켜진 상태만 쟀다
 3. **Intel Mac(macOS 26)에서** 유니버설 빌드 실행, 글래스 표시, `libswiftCompatibilitySpan.dylib` 필요 여부
 4. **실제 브라우저에서** HMR 메시지가 오가는지, 경로 접두사 아래 매핑, Origin을 유지한 API 규칙의 CORS
@@ -186,5 +184,4 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 
 - 메뉴바 아이콘 그림, 긴 패턴의 표시 방식(시안을 보고 정함)
 - 다른 사람에게 줄 때의 서명·공증·배포 방법
-- 설정 파일의 필드 이름과 종료 코드 번호
 - `/Applications` 에 있는 이전 프록시 앱과 동시에 켜면 시스템 프록시 설정을 서로 덮어쓴다. 새 앱을 쓰기 시작하면 지운다
