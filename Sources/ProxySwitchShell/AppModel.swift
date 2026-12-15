@@ -1,4 +1,5 @@
 import AppKit
+import ProxySwitchAdapters
 import ProxySwitchControl
 import ProxySwitchCore
 import ProxySwitchPresentation

@@ -1,6 +1,7 @@
 import Foundation
 import ProxySwitchCore
 import Testing
+@testable import ProxySwitchAdapters
 @testable import ProxySwitchControl
 
 /// The review's orders of events (findings 1, 2, 4, 5, 10, 11), through the

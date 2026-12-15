@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import ProxySwitchCore
 import Testing
+@testable import ProxySwitchAdapters
 @testable import ProxySwitchControl
 
 /// The owner lock outlives the Controller's shutdown, and `pxs restore`

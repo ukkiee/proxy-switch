@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+@testable import ProxySwitchAdapters
 @testable import ProxySwitchControl
 
 /// A fresh short folder: a socket path must fit in 104 bytes.

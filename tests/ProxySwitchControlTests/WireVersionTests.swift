@@ -1,6 +1,7 @@
 import Foundation
 import ProxySwitchCore
 import Testing
+@testable import ProxySwitchAdapters
 @testable import ProxySwitchControl
 
 /// Finding 6: both sides name the protocol version, and a different one is

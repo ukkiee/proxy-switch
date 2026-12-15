@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProxySwitchControl
 import Security
 import Synchronization
 

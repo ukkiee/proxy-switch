@@ -2,6 +2,7 @@ import Foundation
 import ProxySwitchCore
 import ProxySwitchEngine
 import Testing
+@testable import ProxySwitchAdapters
 @testable import ProxySwitchControl
 
 @Suite struct CertificateStatusTests {

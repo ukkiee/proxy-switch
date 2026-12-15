@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+@testable import ProxySwitchAdapters
 @testable import ProxySwitchControl
 
 /// The real ProcessCommandRunner on real programs. Each body runs against a

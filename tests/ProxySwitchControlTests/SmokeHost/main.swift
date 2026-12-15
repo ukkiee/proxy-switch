@@ -1,4 +1,5 @@
 import Foundation
+import ProxySwitchAdapters
 import ProxySwitchCLI
 import ProxySwitchControl
 import ProxySwitchCore

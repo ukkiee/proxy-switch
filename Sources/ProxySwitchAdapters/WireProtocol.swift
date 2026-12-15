@@ -1,4 +1,5 @@
 import Foundation
+import ProxySwitchControl
 
 /// One request line: `{"version":2,"command":"map","arguments":{...}}`.
 public struct ControlRequest: Equatable, Sendable, Codable {

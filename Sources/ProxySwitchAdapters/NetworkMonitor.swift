@@ -1,4 +1,5 @@
 import Foundation
+import ProxySwitchControl
 import SystemConfiguration
 
 /// SystemConfiguration's change notices for the keys that move when a

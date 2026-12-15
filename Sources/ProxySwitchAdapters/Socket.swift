@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProxySwitchControl
 import Synchronization
 
 public enum SocketError: Error, Equatable, Sendable {

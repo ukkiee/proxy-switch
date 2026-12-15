@@ -1,6 +1,7 @@
 import Foundation
 import ProxySwitchCore
 import Testing
+@testable import ProxySwitchAdapters
 @testable import ProxySwitchControl
 
 /// Orders of events around quitting, an engine whose owner died, and a

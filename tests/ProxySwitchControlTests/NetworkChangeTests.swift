@@ -1,6 +1,7 @@
 import Foundation
 import ProxySwitchCore
 import Testing
+@testable import ProxySwitchAdapters
 @testable import ProxySwitchControl
 
 final class FakeNetworkMonitor: NetworkChangeMonitor, Sendable {

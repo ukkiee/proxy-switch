@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProxySwitchAdapters
 import ProxySwitchControl
 
 extension ControlHost {

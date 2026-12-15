@@ -69,7 +69,7 @@ public enum JSONValue: Equatable, Sendable, Codable {
 }
 
 /// Every failure a request can end in. The CLI exit code comes from the kind
-/// (`CLIExitCode.for`).
+/// (`CLIExitCode.of` in ProxySwitchCLI).
 public enum ControlErrorKind: String, Codable, CaseIterable, Sendable {
     case usage
     case invalidRule
