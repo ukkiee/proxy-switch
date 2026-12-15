@@ -14,6 +14,10 @@ enum Endpoint {
     case name(host: String, port: Int)
 
     struct NoAddress: Error {}
+    /// The socket connected to itself: nothing listened on the address, and
+    /// the kernel picked the target port as the source port (TCP
+    /// simultaneous open). Possible on any port in the ephemeral range.
+    struct SelfConnected: Error {}
 
     /// A local target listens on IPv6, IPv4, or both: Vite's default is ::1 only.
     static func local(port: Int) -> Endpoint {
@@ -40,19 +44,72 @@ enum Endpoint {
                 .connectTimeout(timeout)
                 .channelOption(ChannelOptions.socketOption(.tcp_nodelay), value: 1)
                 .channelOption(ChannelOptions.autoRead, value: autoRead)
-                .channelInitializer(initializer)
+                .channelInitializer { channel in
+                    do {
+                        try channel.pipeline.syncOperations.addHandler(SelfConnectGuard())
+                    } catch {
+                        return channel.eventLoop.makeFailedFuture(error)
+                    }
+                    return initializer(channel)
+                }
         }
         switch self {
         case .name(let host, let port):
-            return bootstrap().connect(host: host, port: port)
+            return Self.rejectingSelfConnect(bootstrap().connect(host: host, port: port))
         case .addresses(let list):
             guard let first = list.first else { return eventLoop.makeFailedFuture(NoAddress()) }
-            var attempt = bootstrap().connect(to: first)
+            var attempt = Self.rejectingSelfConnect(bootstrap().connect(to: first))
             for address in list.dropFirst() {
-                attempt = attempt.flatMapError { _ in bootstrap().connect(to: address) }
+                attempt = attempt.flatMapError { _ in Self.rejectingSelfConnect(bootstrap().connect(to: address)) }
             }
             return attempt
         }
+    }
+
+    /// A self-connected socket would read back its own request as the
+    /// response, so it counts as a failed connect and the next address is
+    /// tried. Runs on the channel's loop as soon as the connect completes,
+    /// before the caller sees the channel.
+    private static func rejectingSelfConnect(_ connected: EventLoopFuture<Channel>) -> EventLoopFuture<Channel> {
+        connected.flatMapThrowing { channel in
+            let operations = channel.pipeline.syncOperations
+            let guardHandler = try operations.handler(type: SelfConnectGuard.self)
+            if let local = channel.localAddress, local == channel.remoteAddress {
+                guardHandler.rejected = true
+                channel.close(promise: nil)
+                throw SelfConnected()
+            }
+            operations.removeHandler(guardHandler, promise: nil)
+            return channel
+        }
+    }
+}
+
+/// First on an upstream channel until its connect is checked. Once the
+/// channel is rejected, its close and errors stop here: the handlers behind
+/// it would take them for the target closing and answer the client.
+private final class SelfConnectGuard: ChannelInboundHandler, RemovableChannelHandler {
+    typealias InboundIn = ByteBuffer
+    var rejected = false
+
+    func channelActive(context: ChannelHandlerContext) {
+        if !rejected { context.fireChannelActive() }
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        if !rejected { context.fireChannelRead(data) }
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        if !rejected { context.fireChannelInactive() }
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        if !rejected { context.fireErrorCaught(error) }
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if !rejected { context.fireUserInboundEventTriggered(event) }
     }
 }
 
