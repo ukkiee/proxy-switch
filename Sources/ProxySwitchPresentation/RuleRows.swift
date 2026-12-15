@@ -19,12 +19,21 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     public let enabled: Bool
     public let isCLI: Bool
     public let reach: ReachDot
+    /// Shown ahead of its save: the Controller has not answered yet.
+    public let saving: Bool
 }
 
 public enum RuleRows {
     /// `answers` is keyed by `TargetProbe.key`; a target not asked yet is unknown.
-    public static func rows(_ rules: [Rule], answers: [String: Bool]) -> [RuleRow] {
-        rules.map { rule in
+    /// `saving`: a rule on its way to the Controller, shown in the place it
+    /// will take (its old row when it replaces a rule, the end when new).
+    /// `removing`: a rule being deleted, already out of the list.
+    public static func rows(_ rules: [Rule], saving: Rule? = nil, removing: String? = nil, answers: [String: Bool]) -> [RuleRow] {
+        var shown = rules.filter { $0.id != removing }
+        if let saving {
+            if let index = shown.firstIndex(where: { $0.id == saving.id }) { shown[index] = saving } else { shown.append(saving) }
+        }
+        return shown.map { rule in
             let reach: ReachDot
             if let key = TargetProbe.key(rule.target) {
                 reach = answers[key].map { $0 ? .up : .down } ?? .unknown
@@ -36,7 +45,7 @@ public enum RuleRows {
             case .regex(let source, _, _): (source, true)
             }
             return RuleRow(id: rule.id, pattern: pattern, isRegex: isRegex, target: targetText(rule.target), enabled: rule.enabled,
-                           isCLI: rule.source == .cli, reach: reach)
+                           isCLI: rule.source == .cli, reach: reach, saving: rule.id == saving?.id)
         }
     }
 
@@ -82,19 +91,14 @@ public enum TargetProbe {
 public struct LocalTargetWatch: Equatable, Sendable {
     public static let staleAfter: TimeInterval = 60
 
-    private var downTargets: [String] = []
+    private var answers: [String: Bool] = [:]
     private var closedAt: Date?
 
     public init() {}
 
-    /// `answers`: keyed by `TargetProbe.key`. Only enabled local targets count.
-    public mutating func record(answers: [String: Bool], rules: [Rule]) {
-        var seen = Set<String>()
-        downTargets = rules.filter(\.enabled).compactMap { rule -> String? in
-            guard case .local(let port) = rule.target, let key = TargetProbe.key(rule.target), answers[key] == false else { return nil }
-            let name = "localhost:\(port)"
-            return seen.insert(name).inserted ? name : nil
-        }
+    /// `answers`: keyed by `TargetProbe.key`.
+    public mutating func record(answers: [String: Bool]) {
+        self.answers = answers
         closedAt = nil
     }
 
@@ -102,8 +106,15 @@ public struct LocalTargetWatch: Equatable, Sendable {
         closedAt = time
     }
 
-    public func down(at now: Date) -> [String] {
+    /// Only the enabled local targets of `rules` count, as they are now:
+    /// a rule switched off since the check no longer has a server to miss.
+    public func down(at now: Date, rules: [Rule]) -> [String] {
         if let closedAt, now.timeIntervalSince(closedAt) >= Self.staleAfter { return [] }
-        return downTargets
+        var seen = Set<String>()
+        return rules.filter(\.enabled).compactMap { rule -> String? in
+            guard case .local(let port) = rule.target, let key = TargetProbe.key(rule.target), answers[key] == false else { return nil }
+            let name = "localhost:\(port)"
+            return seen.insert(name).inserted ? name : nil
+        }
     }
 }

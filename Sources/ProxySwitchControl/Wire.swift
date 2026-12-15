@@ -76,7 +76,6 @@ public enum ControlErrorKind: String, Codable, CaseIterable, Sendable {
     case ambiguousRule
     case notFound
     case ruleConflict
-    case nothingToRoute
     /// Project rules send requests to another remote or set headers, and the
     /// request did not allow it.
     case projectNeedsApproval

@@ -54,7 +54,7 @@ final class OnboardingController: NSObject, OnboardingActions, NSWindowDelegate 
                               backing: .buffered, defer: false)
         window.title = Copy.onboardingWindowTitle
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: OnboardingView(store: store))
+        window.contentView = NSHostingView(rootView: OnboardingView(store: store).tint(BrandColor.color))
         window.delegate = self
         self.window = window
         return window

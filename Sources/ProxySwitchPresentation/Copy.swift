@@ -7,18 +7,12 @@ import ProxySwitchCore
 public enum Copy {
     public static let appName = "Proxy Switch"
 
-    // MARK: Status line
-
-    public static let statusOff = "꺼져 있어요"
-    public static let statusOffNoRules = "켜진 규칙이 없어요. 규칙을 하나 켜 주세요"
-    public static let statusTurningOn = "켜는 중이에요. 요청이 지나가는지 확인하고 있어요"
-    public static func statusOn(activeRules: Int) -> String { "켜져 있어요 · 규칙 \(activeRules)개가 동작 중이에요" }
-
     // MARK: Problems: what happened, then what to do
 
     public struct ProblemText: Equatable, Sendable {
         public let cause: String
-        public let action: String
+        /// What to do about it; nil when the cause says it all.
+        public let action: String?
     }
 
     /// One entry per `Problem.Kind`; the switch has no default so a new kind
@@ -71,9 +65,11 @@ public enum Copy {
     public static let powerSwitchLabel = "Proxy Switch 켜기"
     public static func ruleSwitchLabel(_ pattern: String) -> String { "\(pattern) 규칙 켜기" }
 
-    public static let trustLost = ProblemText(cause: "인증서 신뢰가 사라졌어요", action: "인증서를 다시 승인해 주세요")
+    public static let trustLost = ProblemText(cause: "인증서 신뢰가 사라졌어요", action: "인증서를 다시 설치해 주세요")
     public static func localServerDown(_ targets: [String]) -> ProblemText {
-        ProblemText(cause: "로컬 서버가 응답하지 않아요: " + targets.joined(separator: ", "), action: "개발 서버를 켜 주세요. 켜지면 알아서 풀려요")
+        // Which ones is told by the red dots on their rows.
+        ProblemText(cause: targets.count == 1 ? "\(targets[0]) 이 응답하지 않아요" : "서버 \(targets.count)곳이 응답하지 않아요",
+                    action: nil)
     }
     public static func projectRules(count: Int, path: String) -> String { "프로젝트 규칙 \(count)개가 끌 때까지 함께 동작해요 · \(path)" }
     public static let caExpired = ProblemText(cause: "인증서 기간이 끝났어요", action: "설정에서 인증서를 다시 만들어 주세요")
@@ -135,9 +131,8 @@ public enum Copy {
         case .ambiguousRule: "같은 패턴의 규칙이 여러 개예요"
         case .notFound: "그 규칙을 찾지 못했어요"
         case .ruleConflict: "같은 패턴에 다른 대상을 가진 규칙이 있어요"
-        case .nothingToRoute: "켜진 규칙이 없어요. 규칙을 하나 켜 주세요"
         case .projectNeedsApproval: "프로젝트 규칙이 다른 서버로 보내거나 헤더를 바꿔요. 허용 옵션을 붙여 다시 켜 주세요"
-        case .onboardingIncomplete: "인증서 설정을 먼저 마쳐 주세요"
+        case .onboardingIncomplete: "인증서를 먼저 설치해 주세요"
         case .reachCheckFailed: "요청이 프록시를 거치지 않아서 켜지 않았어요"
         case .engineFailed: "프록시를 시작하지 못했어요"
         case .systemProxyFailed: "네트워크 프록시 설정을 바꾸지 못했어요"
@@ -156,7 +151,6 @@ public enum Copy {
     // MARK: Main screen
 
     public static let emptyTitle = "아직 규칙이 없어요"
-    public static let emptyBody = "사이트로 가는 요청을 내 컴퓨터의 개발 서버로 보내 보세요."
     public static let emptyExamplePattern = "app.example.com"
     public static let emptyExampleTarget = "localhost:3000"
     public static let addRule = "규칙 추가"
@@ -185,15 +179,18 @@ public enum Copy {
     public static let targetPlaceholder = "localhost:3000"
     public static let targetHint = "포트, localhost:포트, https:// 주소, 또는 passthrough(실서버 유지)"
     public static let advanced = "고급"
-    public static let useRegex = "정규식으로 맞추기"
-    public static let regexHostsLabel = "가로챌 호스트"
+    public static let savingRule = "저장하는 중"
+    public static let moveUp = "위로 옮기기"
+    public static let moveDown = "아래로 옮기기"
+    public static let patternModeLabel = "패턴 종류"
+    public static let patternModeAddress = "주소"
+    public static let patternModeRegex = "정규식"
+    public static let regexHostsLabel = "적용할 사이트"
+    public static let regexHostsHint = "이 사이트로 가는 요청만 정규식으로 검사해요"
     public static let regexHostsPlaceholder = "app.example.com, *.example.com"
-    public static let stripPath = "패턴의 경로 떼고 보내기"
-    public static let stripPrefixLabel = "뗄 경로"
-    public static let stripPrefixPlaceholder = "/api"
-    public static let keepHost = "원래 Host 유지"
+    public static let keepHost = "Host 헤더를 원래 사이트 이름으로 보내기"
     public static let rewriteOrigin = "Origin·Referer 를 대상 주소로 바꾸기"
-    public static let rewriteOriginHint = "Next.js 개발 서버라면 켜세요"
+    public static let rewriteOriginHint = "대상 서버가 요청이나 HMR을 막을 때 켜세요"
     public static let headersLabel = "요청 헤더"
     public static let headerNamePlaceholder = "이름"
     public static let headerValuePlaceholder = "값"
@@ -201,7 +198,6 @@ public enum Copy {
     public static let save = "저장"
     public static let cancel = "취소"
     public static let delete = "규칙 삭제"
-    public static let deleteConfirm = "이 규칙을 지울까요?"
     public static let back = "뒤로"
     public static let ruleOn = "이 규칙 켜기"
 
@@ -228,9 +224,9 @@ public enum Copy {
     public static let nameInvalid = "이름이 너무 길거나 쓸 수 없는 글자가 있어요"
     public static let nameDuplicate = "같은 이름의 규칙이 이미 있어요"
     public static let regexDoesNotCompile = "정규식을 읽지 못했어요"
-    public static let regexHostsEmpty = "정규식 규칙은 가로챌 호스트를 하나 이상 적어야 해요"
-    public static let stripPathWithoutPath = "패턴에 뗄 경로가 없어요"
-    public static let stripPrefixInvalid = "뗄 경로는 / 로 시작하고 / 로 끝나지 않아야 해요"
+    public static let regexHostsEmpty = "정규식 규칙은 적용할 사이트를 하나 이상 적어야 해요"
+    public static let stripPathWithoutPath = "패턴에 빼고 보낼 경로가 없어요"
+    public static let stripPrefixInvalid = "경로 앞부분은 / 로 시작하고 / 로 끝나지 않아야 해요"
     public static let localPortOutOfRange = "포트는 1부터 65535 사이여야 해요"
     public static let remoteURLInvalid = "경로 없는 http(s) 주소를 적어 주세요. 예: https://staging.example.com"
     public static func headerNameInvalid(_ name: String) -> String { "헤더 이름을 쓸 수 없어요: \(name)" }
@@ -254,20 +250,20 @@ public enum Copy {
     public static let exportWithoutValues = "헤더 값 빼고 내보내기"
     public static let exportDone = "내보냈어요"
     public static let certificateSection = "인증서"
-    public static let certificateReady = "승인됐어요"
-    public static let certificateIncomplete = "설정이 끝나지 않았어요"
+    public static let certificateReady = "설치됐어요"
+    public static let certificateIncomplete = "설치가 끝나지 않았어요"
     public static func certificateUnreadable(_ reason: String) -> String { "상태를 읽지 못했어요: \(reason)" }
-    public static let certificateSetUp = "인증서 설정하기"
+    public static let certificateSetUp = "인증서 설치"
     public static let certificateRemove = "인증서 제거"
-    public static let certificateRemoveConfirm = "인증서를 지우면 https 사이트를 다시 연결하려면 온보딩을 다시 해야 해요. 켜져 있으면 먼저 꺼요."
-    public static let certificateRemoved = "인증서를 지웠어요"
-    public static func certificateRemoveFailed(_ reason: String) -> String { "인증서를 다 지우지 못했어요. 파일은 그대로 두었으니 다시 시도해 주세요: \(reason)" }
+    public static let certificateRemoveConfirm = "인증서를 제거하면 프록시가 꺼져요. 다시 켜려면 인증서를 새로 설치해야 해요."
+    public static let certificateRemoved = "인증서를 제거했어요"
+    public static func certificateRemoveFailed(_ reason: String) -> String { "인증서를 다 제거하지 못했어요. 파일은 그대로 두었으니 다시 시도해 주세요: \(reason)" }
     public static func certificateOldNotRemoved(_ detail: String) -> String {
         "이전 인증서를 키체인에서 지우지 못해서 새로 만들지 않았어요. 다시 시도하고 암호 창에서 승인해 주세요: \(detail)"
     }
-    public static let cliSection = "pxs 명령"
-    public static func cliInstalled(_ folder: String) -> String { "\(folder) 에 설치돼 있어요" }
-    public static let cliNotInstalled = "설치돼 있지 않아요"
+    public static let cliSection = "pxs CLI"
+    public static func cliInstalled(_ folder: String) -> String { "\(folder) 에 설치됨" }
+    public static let cliNotInstalled = "설치 안 됨"
     public static let cliInstall = "설치"
     public static let cliUninstall = "제거"
     public static let cliNoFolder = "PATH 에 쓸 수 있는 폴더가 없어요. 아래 한 줄을 셸 설정 파일(~/.zshrc 등)에 넣어 주세요."
@@ -289,7 +285,7 @@ public enum Copy {
     public static let importConfirm = "추가하기"
     public static func importUnreadable(_ detail: String) -> String { "규칙 파일로 읽지 못했어요: \(detail)" }
     public static let importCurrent = "지금"
-    public static let importHosts = "가로챌 호스트"
+    public static let importHosts = "적용할 사이트"
     public static let importWildcard = "와일드카드"
     public static let importOtherRemote = "다른 서버로 보내요"
     public static func importHeaders(_ names: [String]) -> String { "헤더 바꿈: " + names.joined(separator: ", ") + " (값 숨김)" }
@@ -329,25 +325,25 @@ public enum Copy {
     // MARK: Onboarding
 
     public static let onboardingWindowTitle = "Proxy Switch 시작하기"
-    public static let introTitle = "사이트 요청을 내 개발 서버로"
+    public static let introTitle = "사이트 요청을 원하는 서버로"
     public static let introBody = "규칙에 맞는 https 요청만 골라서 내 컴퓨터의 개발 서버나 다른 서버로 보내요. 나머지 요청은 그대로 지나가요."
     public static let introPoints = [
         "메뉴 막대에서 한 번에 켜고 꺼요",
         "끄면 네트워크 설정을 원래대로 되돌려요",
-        "터미널과 AI 에이전트는 pxs 명령으로 같은 일을 해요",
+        "터미널과 AI 에이전트는 pxs CLI로 같은 일을 해요",
     ]
     public static let next = "다음"
-    public static let certificateTitle = "인증서 만들고 승인하기"
-    public static let certificateBody = "https 요청을 열어 보려면 이 Mac에서만 쓰는 인증서가 필요해요. 만든 인증서는 밖으로 내보내지 않아요."
-    public static let certificateRisk = "인증서 키 파일이 새어 나가면 이 Mac의 https 연결을 엿볼 수 있어요. 설정 폴더를 다른 곳에 올리지 마세요."
-    public static let certificateButton = "인증서 만들고 승인하기"
-    public static let certificateWorking = "만드는 중이에요. 암호를 묻는 창이 뜨면 승인해 주세요"
-    public static let certificateDone = "인증서가 준비됐어요"
+    public static let certificateTitle = "인증서 설치하기"
+    public static let certificateBody = "https 요청을 받아서 다른 서버로 보내려면 이 Mac 전용 인증서가 필요해요. 인증서는 이 Mac 안에만 보관해요."
+    public static let certificateRisk = "인증서 키 파일이 유출되면 다른 사람이 이 Mac의 https 통신을 엿볼 수 있어요. 설정 폴더를 공유하거나 업로드하지 마세요."
+    public static let certificateButton = "인증서 설치"
+    public static let certificateWorking = "설치하는 중이에요. 암호 창이 뜨면 승인해 주세요"
+    public static let certificateDone = "인증서를 설치했어요"
     public static let retry = "다시 시도"
-    public static let certificateDenied = "승인하지 않아서 인증서를 신뢰하지 못했어요. 다시 시도하고 암호 창에서 승인해 주세요."
+    public static let certificateDenied = "암호 창에서 승인하지 않아 인증서를 설치하지 못했어요. 다시 시도해 주세요."
     public static func certificateCreateFailed(_ detail: String) -> String { "인증서를 만들지 못했어요: \(detail)" }
     public static func certificateTrustFailed(_ detail: String) -> String { "인증서를 신뢰 목록에 넣지 못했어요: \(detail)" }
-    public static func certificateStillIncomplete(_ gaps: String) -> String { "승인 뒤에도 준비되지 않았어요: \(gaps)" }
+    public static func certificateStillIncomplete(_ gaps: String) -> String { "설치했지만 아직 쓸 수 없어요: \(gaps)" }
     public static func gap(_ gap: OnboardingGap) -> String {
         switch gap {
         case .caKeyMissing: "키 파일 없음"
@@ -357,11 +353,13 @@ public enum Copy {
         case .sslTrustMissing: "신뢰 설정 없음"
         }
     }
-    public static let cliTitle = "pxs 명령 설치하기"
-    public static let cliBody = "터미널에서 pxs map app.example.com 3000 처럼 쓸 수 있어요. 관리자 암호는 필요 없어요."
+    public static let cliTitle = "pxs CLI 설치하기"
+    public static let cliBody = "터미널이나 AI 에이전트에서 규칙을 추가하고 프록시를 켜고 끌 수 있어요. 관리자 암호 없이 설치돼요."
+    public static let cliExample = "pxs map app.example.com localhost:3000"
+    public static let cliExampleNote = "예: app.example.com 요청을 localhost:3000 으로 보내기"
     public static let skip = "건너뛰기"
     public static let finish = "끝내기"
-    public static let notificationsNote = "끝내면 알림 허용을 물어요. 프록시가 멈추거나 인증서 신뢰가 사라질 때만 알려요."
+    public static let notificationsNote = "끝내면 알림 권한을 요청해요. 프록시가 멈추거나 인증서를 못 쓰게 될 때만 알려요."
 
     // MARK: Notifications
 
@@ -378,5 +376,5 @@ public enum Copy {
         return back + "아직 남은 곳: \(remaining.joined(separator: ", ")). 터미널에서 pxs restore 를 실행해 주세요."
     }
     public static let alertTrustLostTitle = "인증서 신뢰가 사라졌어요"
-    public static let alertTrustLostBody = "https 사이트를 연결하려면 인증서를 다시 승인해 주세요."
+    public static let alertTrustLostBody = "https 요청을 보내려면 인증서를 다시 설치해 주세요."
 }

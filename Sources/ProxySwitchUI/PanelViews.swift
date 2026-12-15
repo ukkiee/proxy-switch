@@ -6,44 +6,97 @@ import ProxySwitchPresentation
 /// The panel's measures.
 public enum PanelLook {
     public static let width: CGFloat = 380
+    /// The tallest the surface grows; a screen whose content is taller
+    /// scrolls in its middle. The rule form with every advanced field open
+    /// fits under it (render-states checks). Below a short menu bar's screen
+    /// the cap is the room there is (`PanelController`).
+    public static let maxHeight: CGFloat = 720
     public static let padding: CGFloat = 16
     public static let cornerRadius: CGFloat = 20
     public static let openDuration: TimeInterval = 0.2
     public static let closeDuration: TimeInterval = 0.15
     public static let screenDuration: TimeInterval = 0.25
+    /// A screen change and the surface's height change run on this one
+    /// animation, so content and surface move together.
+    public static var screenAnimation: Animation { .easeInOut(duration: screenDuration) }
+    /// The leaving screen fades out within this, so its frozen layout is
+    /// gone before the surface has moved far from it.
+    public static let screenFadeOut: TimeInterval = 0.1
+    /// How far a screen drifts sideways as it fades in.
+    public static let screenShift: CGFloat = 12
     /// How far the panel drops while it fades in.
     public static let openDrop: CGFloat = 8
     public static let ruleRowHeight: CGFloat = 46
-    /// The rule list scrolls past this; about seven rows.
-    public static let ruleListMaxHeight: CGFloat = 330
-    public static let logMaxHeight: CGFloat = 420
+    /// The rule list shows this many rows and scrolls past them.
+    public static let ruleListMaxRows = 7
+    /// Notices above the rule list scroll past this, so the list keeps room.
+    public static let noticesMaxHeight: CGFloat = 150
 }
 
-/// The panel's frame: the shown screen on one surface. A deeper screen
-/// slides in from the right and going back slides it out to the right.
+/// The panel's surface: the shown screen on glass, as tall as the screen's
+/// content up to `PanelLook.maxHeight` or the height it is offered, its top
+/// edge fixed.
+///
+/// When the content's height changes (another screen, a notice, the
+/// advanced fields), the surface eases to the new height on
+/// `PanelLook.screenAnimation`. The screen inside is laid out at the
+/// surface's height on every frame of that (`SurfaceLayout`), so the
+/// header stays put, the bottom bar rides the surface's lower edge and the
+/// middle takes what is between. A new screen fades in over the same
+/// animation with a small drift; the old one fades out quickly, since
+/// SwiftUI keeps a leaving view at its last layout.
 public struct PanelRootView: View {
     @Bindable var store: PanelStore
     let reduceMotion: Bool
-    let onHeight: (CGFloat) -> Void
+    let animatesHeight: @MainActor () -> Bool
+    let onSurfaceHeight: @MainActor (CGFloat) -> Void
+    @State private var surfaceHeight: CGFloat?
+    @State private var overflows = false
 
-    public init(store: PanelStore, reduceMotion: Bool = false, onHeight: @escaping (CGFloat) -> Void = { _ in }) {
+    /// `animatesHeight`: false while the panel is not settled on screen
+    /// (hidden or opening), when the surface takes a new height at once.
+    /// `onSurfaceHeight`: the height the surface is heading to.
+    public init(store: PanelStore, reduceMotion: Bool = false, animatesHeight: @escaping @MainActor () -> Bool = { true },
+                onSurfaceHeight: @escaping @MainActor (CGFloat) -> Void = { _ in }) {
         self.store = store
         self.reduceMotion = reduceMotion
-        self.onHeight = onHeight
+        self.animatesHeight = animatesHeight
+        self.onSurfaceHeight = onSurfaceHeight
     }
 
     public var body: some View {
-        ZStack(alignment: .top) {
+        SurfaceLayout(height: surfaceHeight, shown: store.navigation.screen) {
             screen
+                .layoutValue(key: ShownScreenKey.self, value: store.navigation.screen)
                 .id(store.navigation.screen)
                 .transition(transition)
+                .environment(\.screenOverflows, overflows)
+            // The layout sizes this to the height the shown screen wants,
+            // and gives it a width only when that is more than the surface
+            // may have; reading it here is how both reach the root.
+            Color.clear
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .onGeometryChange(for: CGSize.self, of: { $0.size }, action: fitChanged)
+                .layoutValue(key: SurfaceProbeKey.self, value: true)
         }
-        .frame(width: PanelLook.width, alignment: .top)
-        .fixedSize(horizontal: false, vertical: true)
         .clipShape(RoundedRectangle(cornerRadius: PanelLook.cornerRadius, style: .continuous))
         .modifier(PanelSurfaceModifier(surface: store.surface))
-        .animation(.easeInOut(duration: PanelLook.screenDuration), value: store.navigation.screen)
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: onHeight)
+        .animation(PanelLook.screenAnimation, value: store.navigation.screen)
+    }
+
+    private func fitChanged(_ probe: CGSize) {
+        let fit = probe.height
+        guard fit > 0 else { return }
+        overflows = probe.width > 0
+        if surfaceHeight == nil || reduceMotion || !animatesHeight() {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { surfaceHeight = fit }
+        } else {
+            withAnimation(PanelLook.screenAnimation) { surfaceHeight = fit }
+        }
+        onSurfaceHeight(fit)
     }
 
     @ViewBuilder private var screen: some View {
@@ -58,8 +111,74 @@ public struct PanelRootView: View {
 
     private var transition: AnyTransition {
         if reduceMotion { return .opacity }
-        let forward = store.navigation.isForward
-        return .asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .move(edge: forward ? .leading : .trailing))
+        let shift = store.navigation.isForward ? PanelLook.screenShift : -PanelLook.screenShift
+        return .asymmetric(insertion: .offset(x: shift).combined(with: .opacity),
+                           removal: AnyTransition.opacity.animation(.easeOut(duration: PanelLook.screenFadeOut)))
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether the shown screen's content is taller than the surface may grow.
+    @Entry var screenOverflows = false
+}
+
+private struct ShownScreenKey: LayoutValueKey {
+    static let defaultValue: PanelScreen? = nil
+}
+
+private struct SurfaceProbeKey: LayoutValueKey {
+    static let defaultValue = false
+}
+
+/// Lays the screens out at the surface's height and is that tall itself.
+/// `height` is animatable, so while it eases SwiftUI runs this layout on
+/// every frame and the screen's bottom bar follows the edge. Until the root
+/// has a height, the shown screen's fit is used.
+///
+/// The fit is the shown screen's height with no height proposed (its
+/// content's height, scroll views included), capped at
+/// `PanelLook.maxHeight` and the height offered. The probe is placed at
+/// that height for the root to read.
+struct SurfaceLayout: Layout {
+    var height: CGFloat?
+    var shown: PanelScreen
+
+    var animatableData: CGFloat {
+        get { height ?? 0 }
+        set { height = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let limit = Self.limit(proposal)
+        return CGSize(width: PanelLook.width, height: min(height ?? fit(subviews, limit: limit), limit))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let limit = Self.limit(proposal)
+        let wanted = wanted(subviews)
+        for subview in subviews {
+            let probe = ProposedViewSize(width: wanted > limit ? Self.overflowMark : 0, height: min(wanted, limit))
+            let size = subview[SurfaceProbeKey.self] ? probe : ProposedViewSize(bounds.size)
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: size)
+        }
+    }
+
+    private static func limit(_ proposal: ProposedViewSize) -> CGFloat {
+        min(PanelLook.maxHeight, proposal.height ?? .infinity)
+    }
+
+    /// The probe's width when the shown screen wants more than the limit.
+    private static let overflowMark: CGFloat = 1
+
+    private func fit(_ subviews: Subviews, limit: CGFloat) -> CGFloat {
+        min(wanted(subviews), limit)
+    }
+
+    /// The shown screen's height with no height proposed.
+    private func wanted(_ subviews: Subviews) -> CGFloat {
+        let screens = subviews.filter { !$0[SurfaceProbeKey.self] }
+        guard let screen = screens.first(where: { $0[ShownScreenKey.self] == shown }) ?? screens.first else { return 0 }
+        return screen.sizeThatFits(ProposedViewSize(width: PanelLook.width, height: nil)).height
     }
 }
 
@@ -84,39 +203,77 @@ public struct PanelSurfaceModifier: ViewModifier {
     }
 }
 
+/// One screen on the surface. Asked for its own height it is as tall as its
+/// parts; given a height, the top stays at the top, the bottom sits on the
+/// lower edge and the middle takes the rest, scrolling inside when
+/// `scrolls` and its content is taller.
+struct ScreenFrame<Top: View, Middle: View, Bottom: View>: View {
+    var scrolls = true
+    @Environment(\.screenOverflows) private var overflows
+    @ViewBuilder var top: Top
+    @ViewBuilder var middle: Middle
+    @ViewBuilder var bottom: Bottom
+
+    var body: some View {
+        VStack(spacing: 0) {
+            top
+                .padding(.horizontal, PanelLook.padding)
+                .padding(.top, PanelLook.padding)
+                .padding(.bottom, 10)
+            Group {
+                if scrolls {
+                    ScrollView {
+                        middle
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, PanelLook.padding)
+                            .padding(.bottom, 12)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    // While the surface eases to a taller fit the content is
+                    // briefly taller than it; that is not a reason to scroll.
+                    .scrollDisabled(!overflows)
+                    .scrollIndicators(overflows ? .automatic : .never)
+                } else {
+                    middle
+                        .padding(.horizontal, PanelLook.padding)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            if Bottom.self != EmptyView.self {
+                Divider().opacity(0.6)
+                bottom
+                    .padding(.horizontal, PanelLook.padding)
+                    .padding(.vertical, 7)
+            }
+        }
+        .buttonStyle(PanelButtonStyle())
+    }
+}
+
+extension ScreenFrame where Bottom == EmptyView {
+    init(scrolls: Bool = true, @ViewBuilder top: () -> Top, @ViewBuilder middle: () -> Middle) {
+        self.init(scrolls: scrolls, top: top, middle: middle) { EmptyView() }
+    }
+}
+
 // MARK: Main screen
 
 struct MainScreen: View {
     @Bindable var store: PanelStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ScreenFrame(scrolls: false) {
             HeaderView(store: store)
-            if let issue = store.header.configIssue {
-                Label(issue, systemImage: "doc.badge.exclamationmark")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+        } middle: {
+            VStack(alignment: .leading, spacing: 10) {
+                NoticesView(store: store)
+                if store.rows.isEmpty {
+                    EmptyRulesView(store: store)
+                } else {
+                    RuleListView(store: store)
+                }
             }
-            if let project = store.header.projectLine {
-                Label(project, systemImage: "folder")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let failure = store.actionFailure {
-                Label(failure, systemImage: "exclamationmark.circle")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Divider().opacity(0.6)
-            if store.rows.isEmpty {
-                EmptyRulesView(store: store)
-            } else {
-                RuleListView(store: store)
-            }
-            Divider().opacity(0.6)
+        } bottom: {
             HStack(spacing: 8) {
                 // The empty state has its own add button.
                 if !store.rows.isEmpty {
@@ -125,15 +282,57 @@ struct MainScreen: View {
                     } label: {
                         Label(Copy.addRule, systemImage: "plus")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(HoverButtonStyle())
                 }
                 Spacer()
                 IconButton(symbol: "clock.arrow.circlepath", help: Copy.recentRequests) { store.openLog() }
                 IconButton(symbol: "gearshape", help: Copy.settings) { store.openSettings() }
+                IconButton(symbol: "power", help: Copy.quitApp) { store.actions?.quit() }
             }
             .font(.callout)
+            .frame(height: 22)
         }
-        .padding(PanelLook.padding)
+    }
+}
+
+/// The problem, the settings file's trouble, project rules and a failed
+/// action, above the rules. Scrolls past `PanelLook.noticesMaxHeight`.
+struct NoticesView: View {
+    @Bindable var store: PanelStore
+
+    var body: some View {
+        let header = store.header
+        if header.problem != nil || header.configIssue != nil || header.projectLine != nil || store.actionFailure != nil {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let problem = header.problem {
+                        ProblemBox(problem: problem, showsCertificateButton: store.situation.trustLost) { store.actions?.openOnboarding() }
+                    }
+                    if let issue = header.configIssue {
+                        Label(issue, systemImage: "doc.badge.exclamationmark")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let project = header.projectLine {
+                        Label(project, systemImage: "folder")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let failure = store.actionFailure {
+                        Label(failure, systemImage: "exclamationmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: PanelLook.noticesMaxHeight)
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -142,38 +341,33 @@ struct HeaderView: View {
 
     var body: some View {
         let header = store.header
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: IconLooks.look(store.situation.iconState).symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(iconColor)
-                    .symbolEffect(.pulse, isActive: store.situation.iconState == .turningOn)
-                    .frame(width: 24)
-                Text(Copy.appName)
-                    .font(.system(size: 15, weight: .semibold))
-                Spacer()
-                Toggle("", isOn: Binding(get: { header.isOn }, set: { store.actions?.setPower($0) }))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .accessibilityLabel(Text(Copy.powerSwitchLabel))
-                    .disabled(!header.switchEnabled || store.busy)
-            }
-            switch header.line {
-            case .plain(let text):
-                Text(text)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .problem(let problem):
-                ProblemBox(problem: problem, showsCertificateButton: store.situation.trustLost) { store.actions?.openOnboarding() }
-            }
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: IconLooks.look(store.situation.iconState).symbol)
+                .font(.system(size: 18, weight: .semibold))
+                // The filled mark's arrow is white on its colour, as in the menu bar.
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(IconLooks.look(store.situation.iconState).tint == .menuBar ? iconColor : .white, iconColor)
+                .symbolEffect(.pulse, isActive: store.situation.iconState == .turningOn)
+                .frame(width: 24)
+                .accessibilityLabel(Text(IconLooks.accessibilityLabel(store.situation.iconState)))
+            Text(Copy.appName)
+                .font(.system(size: 15, weight: .semibold))
+            Spacer()
+            Toggle("", isOn: Binding(get: { store.pendingPower ?? header.isOn }, set: { store.actions?.setPower($0) }))
+                .toggleStyle(.switch)
+                .tint(BrandColor.color)
+                .labelsHidden()
+                .accessibilityLabel(Text(Copy.powerSwitchLabel))
+                // Not `disabled`: that dims the switch each time a rule change restarts routing.
+                .allowsHitTesting(header.switchEnabled && !store.busy)
         }
+        .frame(height: 28)
     }
 
     private var iconColor: Color {
         switch IconLooks.look(store.situation.iconState).tint {
         case .menuBar: .secondary
-        case .accent: .accentColor
+        case .brand: BrandColor.color
         case .orange: .orange
         }
     }
@@ -185,15 +379,18 @@ struct ProblemBox: View {
     let fixCertificate: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
                 .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(problem.cause)
-                    .font(.callout.weight(.semibold))
-                Text(problem.action)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.caption.weight(.semibold))
+                if let action = problem.action {
+                    Text(action)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if showsCertificateButton {
                     Button(Copy.certificateSetUp, action: fixCertificate)
                         .controlSize(.small)
@@ -203,8 +400,9 @@ struct ProblemBox: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(10)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -212,17 +410,12 @@ struct EmptyRulesView: View {
     @Bindable var store: PanelStore
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
             Image(systemName: "arrow.triangle.branch")
-                .font(.system(size: 26, weight: .regular))
+                .font(.system(size: 30, weight: .regular))
                 .foregroundStyle(.secondary)
             Text(Copy.emptyTitle)
                 .font(.headline)
-            Text(Copy.emptyBody)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
             Button {
                 store.openAddWithExample()
             } label: {
@@ -231,7 +424,7 @@ struct EmptyRulesView: View {
                     Image(systemName: "arrow.right")
                         .foregroundStyle(.secondary)
                     Text(Copy.emptyExampleTarget)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(BrandColor.color)
                 }
                 .font(.system(.callout, design: .monospaced))
                 .padding(.horizontal, 10)
@@ -240,52 +433,104 @@ struct EmptyRulesView: View {
             }
             .buttonStyle(.plain)
             Button(Copy.addRule) { store.openAdd() }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 2)
+                .buttonStyle(PanelButtonStyle(prominent: true))
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 20)
     }
 }
 
 struct RuleListView: View {
     @Bindable var store: PanelStore
+    @State private var drag: RuleDrag?
+    /// The order a finished drag asked for, shown until the rules come back in it.
+    @State private var pendingOrder: [String]?
+    @State private var hoveredRow: String?
+
+    private static let space = "rules"
+    private static let rowInset: CGFloat = 8
 
     var body: some View {
-        let rows = store.rows
-        List {
-            ForEach(rows) { row in
-                RuleRowView(row: row, store: store)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+        let rows = ordered(store.rows)
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    RuleRowView(row: row, store: store, handle: handle(row, at: index, of: rows.count))
+                        .padding(.horizontal, Self.rowInset)
+                        .background(Color.primary.opacity(drag?.id == row.id ? 0.08 : drag == nil && hoveredRow == row.id ? 0.05 : 0),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .onHover { inside in
+                            if inside { hoveredRow = row.id } else if hoveredRow == row.id { hoveredRow = nil }
+                        }
+                        .offset(y: drag?.offset(of: index, rowHeight: PanelLook.ruleRowHeight, rows: rows.count) ?? 0)
+                        .zIndex(drag?.id == row.id ? 1 : 0)
+                        .animation(drag?.id == row.id ? nil : .easeOut(duration: 0.15), value: drag)
+                }
             }
-            .onMove { offsets, destination in
-                guard let from = offsets.first else { return }
-                // onMove's destination counts the row's old place; positions count from 1.
-                let position = destination > from ? destination : destination + 1
-                store.actions?.moveRule(rows[from].id, toPosition: position)
-            }
+            .coordinateSpace(.named(Self.space))
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListRowHeight, PanelLook.ruleRowHeight)
-        .frame(height: min(CGFloat(rows.count) * PanelLook.ruleRowHeight, PanelLook.ruleListMaxHeight))
-        .scrollDisabled(CGFloat(rows.count) * PanelLook.ruleRowHeight <= PanelLook.ruleListMaxHeight)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDisabled(rows.count <= PanelLook.ruleListMaxRows || drag != nil)
+        .frame(maxWidth: .infinity, maxHeight: shownHeight(rows.count))
+        // The dragged row's highlight reaches past the rows' own edges.
+        .padding(.horizontal, -Self.rowInset)
+        .onChange(of: store.rows.map(\.id)) { pendingOrder = nil }
+    }
+
+    private func ordered(_ rows: [RuleRow]) -> [RuleRow] {
+        guard let pendingOrder, Set(pendingOrder) == Set(rows.map(\.id)) else { return rows }
+        return pendingOrder.compactMap { id in rows.first { $0.id == id } }
+    }
+
+    private func handle(_ row: RuleRow, at index: Int, of count: Int) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 11))
+            .foregroundStyle(.tertiary)
+            .frame(width: 18, height: PanelLook.ruleRowHeight)
+            .contentShape(Rectangle())
+            .help(Copy.dragToReorder)
+            .pointerStyle(drag?.id == row.id ? .grabActive : .grabIdle)
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.space))
+                    .onChanged { value in
+                        if drag == nil { drag = RuleDrag(id: row.id, start: index) }
+                        drag?.travel = value.translation.height
+                    }
+                    .onEnded { _ in
+                        guard let ended = drag else { return }
+                        let target = ended.target(rowHeight: PanelLook.ruleRowHeight, rows: count)
+                        if target != ended.start {
+                            var ids = ordered(store.rows).map(\.id)
+                            ids.move(fromOffsets: IndexSet(integer: ended.start), toOffset: target > ended.start ? target + 1 : target)
+                            pendingOrder = ids
+                            store.actions?.moveRule(ended.id, toPosition: target + 1)
+                        }
+                        drag = nil
+                    }
+            )
+            .accessibilityLabel(Copy.dragToReorder)
+            .accessibilityAction(named: Copy.moveUp) {
+                if index > 0 { store.actions?.moveRule(row.id, toPosition: index) }
+            }
+            .accessibilityAction(named: Copy.moveDown) {
+                if index < count - 1 { store.actions?.moveRule(row.id, toPosition: index + 2) }
+            }
     }
 }
 
-struct RuleRowView: View {
+private func shownHeight(_ rows: Int) -> CGFloat {
+    CGFloat(min(rows, PanelLook.ruleListMaxRows)) * PanelLook.ruleRowHeight
+}
+
+struct RuleRowView<Handle: View>: View {
     let row: RuleRow
     @Bindable var store: PanelStore
+    let handle: Handle
 
     var body: some View {
-        HStack(spacing: 10) {
-            Toggle("", isOn: Binding(get: { row.enabled }, set: { store.actions?.setRuleEnabled(row.id, $0) }))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .labelsHidden()
-                .accessibilityLabel(Text(Copy.ruleSwitchLabel(row.pattern)))
+        HStack(spacing: 8) {
+            handle
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(row.pattern)
@@ -311,17 +556,27 @@ struct RuleRowView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             }
-            .opacity(row.enabled ? 1 : 0.55)
+            .opacity(store.pendingEnabled[row.id] ?? row.enabled ? 1 : 0.55)
             Spacer(minLength: 4)
-            ReachDotView(dot: row.reach)
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .help(Copy.dragToReorder)
+            if row.saving {
+                ProgressView()
+                    .controlSize(.mini)
+                    .accessibilityLabel(Copy.savingRule)
+            } else {
+                ReachDotView(dot: row.reach)
+            }
+            Toggle("", isOn: Binding(get: { store.pendingEnabled[row.id] ?? row.enabled }, set: { store.actions?.setRuleEnabled(row.id, $0) }))
+                .toggleStyle(.switch)
+                .tint(BrandColor.color)
+                .controlSize(.mini)
+                .labelsHidden()
+                .accessibilityLabel(Text(Copy.ruleSwitchLabel(row.pattern)))
         }
         .frame(height: PanelLook.ruleRowHeight)
         .contentShape(Rectangle())
         .onTapGesture { store.openEdit(row.id) }
+        .opacity(row.saving ? 0.5 : 1)
+        .allowsHitTesting(!row.saving)
     }
 }
 
@@ -342,6 +597,42 @@ struct ReachDotView: View {
     }
 }
 
+/// A quiet button that lights up under the pointer, so what can be clicked
+/// shows before it is pressed. The highlight reaches `inset` past the label
+/// without moving it.
+struct HoverButtonStyle: ButtonStyle {
+    var inset: CGFloat = 5
+    /// The label's colour; nil is the quiet grey that turns full on hover.
+    var color: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, inset: inset, color: color)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let inset: CGFloat
+        let color: Color?
+        @State private var hovered = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(color ?? Color.primary.opacity(hovered ? 1 : 0.7))
+                .padding(.horizontal, inset)
+                .padding(.vertical, min(inset, 3))
+                .background(Color.primary.opacity(configuration.isPressed ? 0.16 : hovered ? 0.09 : 0),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(.horizontal, -inset)
+                .padding(.vertical, -min(inset, 3))
+                .contentShape(Rectangle())
+                .opacity(enabled ? 1 : 0.4)
+                .onHover { hovered = $0 && enabled }
+                .animation(.easeOut(duration: 0.12), value: hovered)
+        }
+    }
+}
+
 struct IconButton: View {
     let symbol: String
     let help: String
@@ -353,7 +644,7 @@ struct IconButton: View {
                 .font(.system(size: 13))
                 .frame(width: 26, height: 22)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(HoverButtonStyle(inset: 1))
         .help(help)
         .accessibilityLabel(help)
     }
@@ -372,7 +663,7 @@ struct SubscreenHeader<Trailing: View>: View {
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: 22, height: 22)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(HoverButtonStyle(inset: 1))
             .accessibilityLabel(Copy.back)
             Text(title)
                 .font(.system(size: 15, weight: .semibold))

@@ -32,13 +32,16 @@ import Testing
         #expect(edited.headers == [HeaderSetting(name: "X-Env", value: "dev")])
         #expect(try ConfigFile.parse(try rig.fs.read(rig.paths.settings)).rules.first { $0.id == "a" } == edited)
 
-        // Disabling one host restarts on the other; disabling both turns off.
+        // Disabling one host restarts on the other; disabling both stops the
+        // engine and stays on; enabling one routes it again.
         _ = await run(service, "rules.disable", ["rule": .string("a")])
         #expect(await rig.controller.status().engine?.hosts == ["b.example.com"])
         _ = await run(service, "rules.disable", ["rule": .string("b")])
-        #expect(await rig.controller.status().power == .off)
+        #expect(await rig.controller.status().power == .on)
+        #expect(await rig.controller.status().engine == nil)
         _ = await run(service, "rules.enable", ["rule": .string("b")])
         #expect(await rig.controller.status().rules.first { $0.id == "b" }?.enabled == true)
+        #expect(await rig.controller.status().engine?.hosts == ["b.example.com"])
 
         guard case .failure(let bad) = await run(service, "rules.set", ["rule": .string("a"), "target": .string("ftp://x")]) else {
             Issue.record("accepted a bad target")

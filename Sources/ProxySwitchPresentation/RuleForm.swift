@@ -22,6 +22,8 @@ public struct RuleForm: Equatable, Sendable {
     public var showsAdvanced = false
     public var useRegex = false
     public var regexHosts = ""
+    /// Path stripping is set with pxs; the panel has no field for it and
+    /// keeps what the rule being edited has while it still applies (`RuleFormCheck`).
     public var strip = false
     public var stripPrefix = ""
     public var keepHost = false
@@ -54,12 +56,12 @@ public struct RuleForm: Equatable, Sendable {
         headers = rule.headers.map { HeaderField(name: $0.name, value: $0.value ?? "") }
         name = rule.name
         enabled = rule.enabled
-        showsAdvanced = useRegex || strip || keepHost || rewriteOrigin || !headers.isEmpty
+        showsAdvanced = keepHost || rewriteOrigin || !headers.isEmpty
     }
 }
 
 public enum FormField: Hashable, Sendable {
-    case pattern, target, regexHosts, stripPrefix, headers, general
+    case pattern, target, regexHosts, headers, general
 }
 
 public struct FormErrors: Error, Equatable, Sendable {
@@ -69,6 +71,13 @@ public struct FormErrors: Error, Equatable, Sendable {
 
     public mutating func add(_ field: FormField, _ message: String) {
         messages[field, default: []].append(message)
+    }
+
+    /// The field was edited: what was said about its old text no longer
+    /// holds, nor does anything said about the form as a whole.
+    public mutating func edited(_ field: FormField) {
+        messages[field] = nil
+        messages[.general] = nil
     }
 
     public var isEmpty: Bool { messages.isEmpty }
@@ -87,23 +96,35 @@ public enum RuleFormCheck {
             target = nil
             errors.add(.target, Copy.targetInvalid)
         }
-        let match: RuleMatch
-        if form.useRegex {
-            let hosts = form.regexHosts.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
-            let prefix = form.stripPrefix.trimmingCharacters(in: .whitespaces)
-            match = .regex(form.pattern, hosts: hosts, stripPrefix: prefix.isEmpty ? nil : prefix)
-        } else {
-            match = .pattern(form.pattern, stripPath: form.strip)
-        }
         let headers = form.headers
             .filter { !($0.name.isEmpty && $0.value.isEmpty) }
             .map { HeaderSetting(name: $0.name.trimmingCharacters(in: .whitespaces), value: $0.value) }
-        // A placeholder target lets the other checks run while the target is wrong.
-        let rule = Rule(id: id, name: form.name, enabled: form.enabled, source: source, match: match, target: target ?? .passthrough,
+        func built(stripping: Bool) -> Rule {
+            let match: RuleMatch
+            if form.useRegex {
+                let hosts = form.regexHosts.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
+                let prefix = form.stripPrefix.trimmingCharacters(in: .whitespaces)
+                match = .regex(form.pattern, hosts: hosts, stripPrefix: stripping && !prefix.isEmpty ? prefix : nil)
+            } else {
+                match = .pattern(form.pattern, stripPath: stripping && form.strip)
+            }
+            // A placeholder target lets the other checks run while the target is wrong.
+            return Rule(id: id, name: form.name, enabled: form.enabled, source: source, match: match, target: target ?? .passthrough,
                         keepHost: form.keepHost, rewriteOrigin: form.rewriteOrigin, headers: headers)
-        let candidate = others.count
-        for problem in RuleBook.problems(in: ConfigFile(rules: others + [rule])) where problem.index == candidate {
-            let (field, message) = describe(problem.reason)
+        }
+        func problems(of rule: Rule) -> [RuleProblem.Reason] {
+            RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)
+        }
+        var rule = built(stripping: true)
+        var found = problems(of: rule)
+        // The kept stripping no longer fits what was typed, and the panel has
+        // no field to fix it in: the rule is saved without it.
+        if found.contains(where: { $0 == .stripPathWithoutPath || $0 == .stripPrefixInvalid }) {
+            rule = built(stripping: false)
+            found = problems(of: rule)
+        }
+        for reason in found {
+            let (field, message) = describe(reason)
             errors.add(field, message)
         }
         return errors.isEmpty ? .success(rule) : .failure(errors)
@@ -119,7 +140,7 @@ public enum RuleFormCheck {
         case .regexHostsEmpty: (.regexHosts, Copy.regexHostsEmpty)
         case .regexHost(_, let error): (.regexHosts, Copy.patternError(error))
         case .stripPathWithoutPath: (.pattern, Copy.stripPathWithoutPath)
-        case .stripPrefixInvalid: (.stripPrefix, Copy.stripPrefixInvalid)
+        case .stripPrefixInvalid: (.general, Copy.stripPrefixInvalid)
         case .localPortOutOfRange: (.target, Copy.localPortOutOfRange)
         case .remoteURLInvalid: (.target, Copy.remoteURLInvalid)
         case .headerNameInvalid(let name): (.headers, Copy.headerNameInvalid(name))

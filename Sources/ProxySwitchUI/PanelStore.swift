@@ -61,12 +61,19 @@ public final class PanelStore {
     public var formErrors = FormErrors()
     public var formFailure: String?
     public var actionFailure: String?
+    /// What a switch was just set to, shown until the Controller's answer is
+    /// in: a switch that waits for it looks stuck.
+    public var pendingPower: Bool?
+    public var pendingEnabled: [String: Bool] = [:]
+    /// A rule the form just handed over, listed while the Controller saves it.
+    public var savingRule: Rule?
+    /// A rule being deleted, left out of the list ahead of the Controller's answer.
+    public var removingRule: String?
     public var busy = false
     public var settings = SettingsState()
     public var importPreview: ImportPreview?
     public var importFailure: String?
     public var logRows: [RequestRow] = []
-    public var confirmingDelete = false
     public var confirmingExport = false
     public var confirmingCertificateRemoval = false
     public let surface: PanelSurface
@@ -78,7 +85,7 @@ public final class PanelStore {
     }
 
     public var header: HeaderModel { HeaderModel(situation) }
-    public var rows: [RuleRow] { RuleRows.rows(situation.status.rules, answers: reachAnswers) }
+    public var rows: [RuleRow] { RuleRows.rows(situation.status.rules, saving: savingRule, removing: removingRule, answers: reachAnswers) }
 
     public var editingRule: Rule? {
         guard case .edit(let id) = navigation.screen else { return nil }
@@ -98,7 +105,13 @@ public final class PanelStore {
         navigation.push(.edit(ruleID: id))
     }
 
-    public func openSettings() { navigation.push(.settings) }
+    public func openSettings() {
+        // What an earlier visit's action said is no longer news.
+        settings.certificateMessage = nil
+        settings.exportMessage = nil
+        settings.cliMessage = nil
+        navigation.push(.settings)
+    }
 
     public func openLog() {
         navigation.push(.log)
@@ -106,14 +119,17 @@ public final class PanelStore {
     }
 
     public func back() {
-        confirmingDelete = false
         confirmingExport = false
         confirmingCertificateRemoval = false
         navigation.pop()
     }
 
-    public func addHeaderRow() {
-        form.headers.append(HeaderField())
+    /// The new row's id.
+    @discardableResult
+    public func addHeaderRow() -> UUID {
+        let row = HeaderField()
+        form.headers.append(row)
+        return row.id
     }
 
     public func removeHeaderRow(_ id: UUID) {
@@ -132,7 +148,6 @@ public final class PanelStore {
     private func clearFormMessages() {
         formErrors = FormErrors()
         formFailure = nil
-        confirmingDelete = false
     }
 }
 

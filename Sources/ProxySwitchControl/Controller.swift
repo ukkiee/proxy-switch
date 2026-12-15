@@ -25,6 +25,9 @@ public actor Controller {
     private var running: EngineRun?
     private var generation = 0
     private var saveBlocked = false
+    /// Whether a settings file has been read or written by this run. Before
+    /// the first rule is saved there is none, and that is not a file gone missing.
+    private var settingsFileSeen = false
     private var configIssue: ConfigIssue?
     private var notices: [Notice] = []
     private var subscribers: [UUID: AsyncStream<ControllerStatus>.Continuation] = [:]
@@ -177,7 +180,9 @@ public actor Controller {
             let startup = settings.loadOrSetAside()
             config = startup.config
             switch startup.outcome {
-            case .loaded, .missing:
+            case .loaded:
+                settingsFileSeen = true
+            case .missing:
                 break
             case .setAside(let read, let movedTo):
                 configIssue = ConfigIssue(kind: .setAside, detail: String(describing: read), movedTo: movedTo, read: read)
@@ -269,13 +274,13 @@ public actor Controller {
     public func turnOn(project source: ProjectRules? = nil) async -> Result<ControllerStatus, ControlError> {
         await change {
             let wanted = source ?? project
-            if power == .on, running != nil {
+            if power == .on {
                 guard wanted != project else { return .success(snapshot()) }
                 let previous = project
                 project = wanted
                 if case .failure(let error) = await rulesChanged() {
                     // A failed new engine has turned routing off, project and all.
-                    if running != nil { project = previous }
+                    if power == .on { project = previous }
                     return .failure(error)
                 }
                 return .success(snapshot())
@@ -346,35 +351,55 @@ public actor Controller {
         }
     }
 
+    /// On with no rule that sends anywhere is on with nothing routed: no
+    /// engine runs and the system settings stay as they are until a rule
+    /// that sends somewhere arrives (`rulesChanged`).
     private func turnOnNow(project wanted: ProjectRules?) async -> Result<Void, ControlError> {
-        guard !certificateChanging else {
-            return .failure(ControlError(.certificateChanging, "the certificate is being removed or replaced; turn on when that is done"))
-        }
+        if certificateChanging { return .failure(Self.certificateChangingError) }
         let effective = ConfigFile(rules: config.rules + (wanted?.rules ?? []))
         let book: RuleBook
         do { book = try RuleBook(effective) } catch {
             return .failure(ControlError(.ruleConflict, "the project rules clash with the saved rules",
                                          detail: .array(error.problems.map { .string("\($0.id): \($0.reason)") })))
         }
+        if let refusal = certificateRefusal() { return .failure(refusal) }
+        project = wanted
         let hosts = book.routedHostPatterns
-        guard !hosts.isEmpty else { return .failure(ControlError(.nothingToRoute, "no enabled rule sends anything anywhere")) }
-        switch certificates.status() {
-        case .ready: break
-        case .incomplete(let gaps):
-            return .failure(ControlError(.onboardingIncomplete, "certificate onboarding is not finished",
-                                         detail: .object(["gaps": .array(gaps.map { .string($0.rawValue) })])))
-        case .unreadable(let reason):
-            return .failure(ControlError(.onboardingIncomplete, "the certificate state could not be read", detail: .string(reason)))
+        guard !hosts.isEmpty else {
+            setPower(.on)
+            return .success(())
         }
+        return await startEngine(effective, hosts: hosts)
+    }
 
+    private static let certificateChangingError = ControlError(.certificateChanging,
+                                                               "the certificate is being removed or replaced; turn on when that is done")
+
+    /// Why no engine may start now, when one may not.
+    private func certificateRefusal() -> ControlError? {
+        if certificateChanging { return Self.certificateChangingError }
+        switch certificates.status() {
+        case .ready:
+            return nil
+        case .incomplete(let gaps):
+            return ControlError(.onboardingIncomplete, "certificate onboarding is not finished",
+                                detail: .object(["gaps": .array(gaps.map { .string($0.rawValue) })]))
+        case .unreadable(let reason):
+            return ControlError(.onboardingIncomplete, "the certificate state could not be read", detail: .string(reason))
+        }
+    }
+
+    /// The first engine of an on period: from off, or from on with nothing routed.
+    private func startEngine(_ effective: ConfigFile, hosts: [HostPattern]) async -> Result<Void, ControlError> {
         setPower(.turningOn)
         switch await launch(effective, hosts: hosts, again: false) {
         case .success(let run):
-            project = wanted
             running = run
             setPower(.on)
             return .success(())
         case .failure(let failure):
+            project = nil
+            leftToUser = []
             setPower(.problem, problem: failure.problem)
             return .failure(failure.error)
         }
@@ -559,9 +584,10 @@ public actor Controller {
 
     // MARK: Rule changes
 
-    /// Saves the new rules, then brings a running engine in line: the same
+    /// Saves the new rules, then brings routing in line while on: the same
     /// routed hosts reload in place; other hosts need a new PAC URL, so a new
-    /// engine, new system settings and a new reach check; no hosts turns off.
+    /// engine, new system settings and a new reach check; no hosts stops the
+    /// engine and stays on with nothing routed.
     private func commit(_ fresh: ConfigFile, save: Bool) async -> Result<Void, ControlError> {
         if save {
             guard !saveBlocked else {
@@ -582,6 +608,7 @@ public actor Controller {
                     return .failure(ControlError(.settingsWriteFailed, "the settings file could not be written", detail: .string("\(failure)")))
                 }
             }
+            settingsFileSeen = true
         }
         config = fresh
         publish()
@@ -596,7 +623,7 @@ public actor Controller {
     }
 
     private func rulesChanged() async -> Result<Void, ControlError> {
-        guard power == .on, let run = running else { return .success(()) }
+        guard power == .on else { return .success(()) }
         let effective = ConfigFile(rules: config.rules + (project?.rules ?? []))
         let book: RuleBook
         switch check(effective) {
@@ -604,9 +631,17 @@ public actor Controller {
         case .failure(let error): return .failure(error)
         }
         let hosts = book.routedHostPatterns
+        guard let run = running else {
+            guard !hosts.isEmpty else { return .success(()) }
+            if let refusal = certificateRefusal() {
+                project = nil
+                setPower(.problem, problem: Problem(.engineStartFailed, refusal.message, detail: refusal.detail))
+                return .failure(refusal)
+            }
+            return await startEngine(effective, hosts: hosts)
+        }
         if hosts.isEmpty {
-            _ = await turnOffNow()
-            notices.append(Notice(kind: .turnedOffNoRules, services: []))
+            standBy(after: await stopEngine(run))
             return .success(())
         }
         if Set(hosts) == Set(run.hosts), await reload(run, effective) {
@@ -636,6 +671,27 @@ public actor Controller {
         }
     }
 
+    /// The engine stopped and this run's system settings put back, as off
+    /// does, while routing stays on.
+    private func stopEngine(_ run: EngineRun) async -> RestoreSummary {
+        running = nil
+        leftToUser = []
+        let summary = await restoreOwn()
+        await supervisor.stop(run.process)
+        return summary
+    }
+
+    /// On with nothing routed once everything is back; a restore that left
+    /// services behind is the problem state, as for off.
+    private func standBy(after summary: RestoreSummary) {
+        guard summary.isComplete else {
+            project = nil
+            settle(after: summary)
+            return
+        }
+        setPower(.on)
+    }
+
     private func reload(_ run: EngineRun, _ effective: ConfigFile) async -> Bool {
         do throws(ConfigSaveError) { try engineRules.save(effective) } catch { return false }
         guard let url = URL(string: run.ready.reloadURL) else { return false }
@@ -649,7 +705,7 @@ public actor Controller {
             let edited: (ConfigFile, Rule, MapOutcome)
             do throws(ControlError) { edited = try RuleEdits.map(request, into: config, newID: env.newID) } catch { return .failure(error) }
             if case .failure(let error) = await commit(edited.0, save: true) { return .failure(error) }
-            if power != .on || running == nil {
+            if power != .on {
                 if case .failure(let error) = await turnOnNow(project: project) { return .failure(error) }
             }
             return .success((edited.1, edited.2, snapshot()))
@@ -828,6 +884,7 @@ public actor Controller {
             guard !stopping else { return }
             switch settings.load() {
             case .loaded(let fresh):
+                settingsFileSeen = true
                 saveBlocked = false
                 configIssue = nil
                 guard fresh != config else { return }
@@ -837,6 +894,7 @@ public actor Controller {
                 }
                 _ = await commit(fresh, save: false)
             case .missing:
+                guard settingsFileSeen else { return }
                 configIssue = ConfigIssue(kind: .fileMissing, detail: env.paths.settings)
             case .unreadable(let failure):
                 configIssue = ConfigIssue(kind: .rejectedEdit, detail: "\(failure)")

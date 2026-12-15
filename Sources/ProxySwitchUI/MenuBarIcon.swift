@@ -13,8 +13,8 @@ public enum MenuBarIcon {
         let configuration: NSImage.SymbolConfiguration
         switch look.tint {
         case .menuBar: configuration = base
-        // A filled symbol in one colour loses its inner mark: white on the accent.
-        case .accent: configuration = base.applying(NSImage.SymbolConfiguration(paletteColors: [.white, .controlAccentColor]))
+        // A filled symbol in one colour loses its inner mark: white on the brand colour.
+        case .brand: configuration = base.applying(NSImage.SymbolConfiguration(paletteColors: [.white, BrandColor.nsColor]))
         case .orange: configuration = base.applying(NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange]))
         }
         let image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)

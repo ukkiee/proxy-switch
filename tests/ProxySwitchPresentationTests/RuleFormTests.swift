@@ -12,6 +12,10 @@ import Testing
         return form
     }
 
+    func checked(_ form: RuleForm) throws -> Rule {
+        try RuleFormCheck.check(form, id: "new", source: .app, others: []).get()
+    }
+
     func errors(_ form: RuleForm, others: [Rule] = []) -> FormErrors {
         guard case .failure(let errors) = RuleFormCheck.check(form, id: "new", source: .app, others: others) else {
             Issue.record("the form passed")
@@ -47,13 +51,22 @@ import Testing
         var regex = form("https://app\\.example\\.com/.*", "3000")
         regex.useRegex = true
         #expect(errors(regex).of(.regexHosts) == [Copy.regexHostsEmpty])
+    }
+
+    @Test func keptStrippingThatNoLongerFitsIsLeftOutOfTheSavedRule() throws {
+        var regex = form("https://app\\.example\\.com/.*", "3000")
+        regex.useRegex = true
         regex.regexHosts = "app.example.com"
         regex.stripPrefix = "/api/"
-        #expect(errors(regex).of(.stripPrefix) == [Copy.stripPrefixInvalid])
+        #expect(try checked(regex).match == .regex("https://app\\.example\\.com/.*", hosts: ["app.example.com"], stripPrefix: nil))
+        regex.stripPrefix = "/api"
+        #expect(try checked(regex).match == .regex("https://app\\.example\\.com/.*", hosts: ["app.example.com"], stripPrefix: "/api"))
 
         var strip = form("app.example.com", "3000")
         strip.strip = true
-        #expect(errors(strip).of(.pattern) == [Copy.stripPathWithoutPath])
+        #expect(try checked(strip).match == .pattern("app.example.com", stripPath: false))
+        strip.pattern = "app.example.com/api"
+        #expect(try checked(strip).match == .pattern("app.example.com/api", stripPath: true))
     }
 
     @Test func aNameAnotherRuleHasIsCaughtWithTheList() {

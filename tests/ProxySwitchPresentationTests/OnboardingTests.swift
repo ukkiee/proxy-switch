@@ -237,9 +237,8 @@ import Testing
         #expect(AlertPicker.alerts(from: nil, to: first, removingCertificate: false) == [.leftoverRestored(services: ["Wi-Fi", "VPN"], remaining: [])])
     }
 
-    @Test func turningOffForWantOfRulesAndPowerChangesAreNotPosted() {
-        let quiet = situation(.off, notices: [Notice(kind: .turnedOffNoRules, services: [])])
-        #expect(AlertPicker.alerts(from: situation(.on), to: quiet, removingCertificate: false).isEmpty)
+    @Test func powerChangesAreNotPosted() {
+        #expect(AlertPicker.alerts(from: situation(.on), to: situation(.off), removingCertificate: false).isEmpty)
         #expect(AlertPicker.alerts(from: situation(.off), to: situation(.turningOn), removingCertificate: false).isEmpty)
         #expect(AlertPicker.alerts(from: situation(.turningOn), to: situation(.on), removingCertificate: false).isEmpty)
     }

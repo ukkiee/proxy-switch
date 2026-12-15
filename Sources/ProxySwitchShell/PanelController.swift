@@ -13,18 +13,28 @@ final class ProxyPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { onEscape() }
 }
 
-/// Opens the panel under the menu-bar item, top edge fixed while screens
-/// change height, and closes it on a click elsewhere or Esc.
+/// Opens the panel under the menu-bar item and closes it on a click
+/// elsewhere, Esc, or the item's click.
+///
+/// The window is see-through and takes its size once, when it opens: the
+/// surface's cap (`PanelLook.maxHeight`) or the room under the menu bar.
+/// The surface hangs from its top edge and changes height inside it
+/// (`PanelRootView`), so the window's frame never moves while screens change.
 @MainActor
 final class PanelController {
     private let store: PanelStore
     private var panel: ProxyPanel?
     private var monitors: [Any] = []
-    private var contentHeight: CGFloat = 200
-    private var anchorTop: CGFloat = 0
-    private var anchorX: CGFloat = 0
     private var held = false
+    private var press = PanelPress()
+    /// The height the surface is heading to; nil until it is first measured.
+    private var surfaceHeight: CGFloat?
+    /// Open and done fading in: only then does the surface ease between heights.
+    private var settled = false
+    private var shadowTimer: Timer?
     private(set) var isOpen = false
+    /// The item's frame on screen, as the last opening found it.
+    private var itemFrame: CGRect?
     var window: NSWindow? { panel }
     var onOpen: () -> Void = {}
     var onClose: () -> Void = {}
@@ -39,32 +49,57 @@ final class PanelController {
         self.store = store
     }
 
+    /// The item's left click. A fading panel is already closed, so a click
+    /// then opens it again.
     func toggle(from button: NSStatusBarButton) {
-        if isOpen { close() } else { open(from: button) }
+        let event = NSApp.currentEvent
+        switch press.itemAction(press: Self.pressNumber(event), isClick: Self.isClick(event), at: Self.clock(), panelOpen: isOpen) {
+        case .open: open(from: button)
+        case .close: close()
+        case .none: break
+        }
     }
 
-    func open(from button: NSStatusBarButton, screen: PanelScreen = .main) {
-        store.navigation.reset(to: screen)
-        guard !isOpen else { return }
+    /// `screen`: where to open; nil is where the last closing left the
+    /// panel (`PanelNavigation.panelClosed`).
+    func open(from button: NSStatusBarButton, screen: PanelScreen? = nil) {
+        guard !isOpen else {
+            if let screen { store.navigation.reset(to: screen) }
+            return
+        }
+        if let screen {
+            // Out of sight, so no screen change plays while the panel fades in.
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { store.navigation.reset(to: screen) }
+        }
         let panel = self.panel ?? makePanel()
         guard let buttonWindow = button.window else { return }
         let buttonFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        itemFrame = buttonFrame
         let visible = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? buttonFrame
-        anchorTop = buttonFrame.minY - Self.gap
-        anchorX = min(max(buttonFrame.midX - PanelLook.width / 2, visible.minX + Self.screenMargin),
-                      visible.maxX - PanelLook.width - Self.screenMargin)
-        let frame = targetFrame()
+        let top = buttonFrame.minY - Self.gap
+        let x = min(max(buttonFrame.midX - PanelLook.width / 2, visible.minX + Self.screenMargin),
+                    visible.maxX - PanelLook.width - Self.screenMargin)
+        let height = min(PanelLook.maxHeight, top - visible.minY - Self.screenMargin)
+        let frame = NSRect(x: x, y: top - height, width: PanelLook.width, height: height)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         panel.alphaValue = 0
         panel.setFrame(reduceMotion ? frame : frame.offsetBy(dx: 0, dy: PanelLook.openDrop), display: false)
         panel.makeKeyAndOrderFront(nil)
         isOpen = true
-        NSAnimationContext.runAnimationGroup { context in
+        followShadow()
+        NSAnimationContext.runAnimationGroup({ context in
             context.duration = PanelLook.openDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
             if !reduceMotion { panel.animator().setFrame(frame, display: true) }
-        }
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isOpen else { return }
+                self.settled = true
+            }
+        })
         watch()
         onOpen()
     }
@@ -72,6 +107,7 @@ final class PanelController {
     func close() {
         guard isOpen, let panel else { return }
         isOpen = false
+        settled = false
         stopWatching()
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = PanelLook.closeDuration
@@ -81,6 +117,8 @@ final class PanelController {
             MainActor.assumeIsolated {
                 guard let self, !self.isOpen else { return }
                 panel.orderOut(nil)
+                self.shadowTimer?.invalidate()
+                self.shadowTimer = nil
                 self.onClose()
             }
         })
@@ -91,18 +129,8 @@ final class PanelController {
         held = hold
     }
 
-    private func targetFrame() -> NSRect {
-        NSRect(x: anchorX, y: anchorTop - contentHeight, width: PanelLook.width, height: contentHeight)
-    }
-
-    private func heightChanged(_ height: CGFloat) {
-        guard height > 0, abs(height - contentHeight) > 0.5 else { return }
-        contentHeight = height
-        if isOpen { panel?.setFrame(targetFrame(), display: true) }
-    }
-
     private func makePanel() -> ProxyPanel {
-        let panel = ProxyPanel(contentRect: NSRect(x: 0, y: 0, width: PanelLook.width, height: contentHeight),
+        let panel = ProxyPanel(contentRect: NSRect(x: 0, y: 0, width: PanelLook.width, height: PanelLook.maxHeight),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .popUpMenu
         panel.isOpaque = false
@@ -112,11 +140,11 @@ final class PanelController {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.onEscape = { [weak self] in self?.close() }
-        let root = PanelRootView(store: store, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { [weak self] height in
-            self?.heightChanged(height)
-        }
-        // The controller sizes the window; NSHostingView would centre a taller
-        // root, so the root is pinned to the top.
+        let root = PanelRootView(store: store, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                 animatesHeight: { [weak self] in self?.settled ?? false },
+                                 onSurfaceHeight: { [weak self] in self?.surfaceChanged($0) })
+        // The controller sizes the window; the surface hangs from its top and
+        // offers the window's height as its cap.
         let hosting = NSHostingView(rootView: root.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]
@@ -125,21 +153,50 @@ final class PanelController {
         return panel
     }
 
+    private func surfaceChanged(_ height: CGFloat) {
+        surfaceHeight = height
+        followShadow()
+    }
+
+    /// AppKit draws the window's shadow from what the window showed when the
+    /// shadow was last made, not as it changes. While the surface eases to a
+    /// new height the shadow is remade every frame, so none is left under the
+    /// see-through part.
+    private func followShadow() {
+        guard isOpen else { return }
+        shadowTimer?.invalidate()
+        let end = Date().addingTimeInterval(PanelLook.screenDuration + 0.05)
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.remakeShadow(until: end) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        shadowTimer = timer
+    }
+
+    private func remakeShadow(until end: Date) {
+        panel?.invalidateShadow()
+        guard Date() >= end else { return }
+        shadowTimer?.invalidate()
+        shadowTimer = nil
+    }
+
     private func watch() {
         let kinds: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: { [weak self] _ in
+        // Another app's click, or the item's own when the system draws the
+        // item outside this process (`PanelPress`).
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: kinds, handler: { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, !self.held else { return }
-                self.close()
+                guard let self else { return }
+                // A global monitor's event has no window and carries screen coordinates.
+                self.mouseDown(event, at: self.place(.screen(event.locationInWindow)))
             }
         }) {
             monitors.append(global)
         }
         if let local = NSEvent.addLocalMonitorForEvents(matching: kinds, handler: { [weak self] event in
             MainActor.assumeIsolated {
-                // The item's own click toggles through its action.
-                guard let self, !self.held, event.window !== self.panel, event.window !== self.itemWindow() else { return }
-                self.close()
+                guard let self else { return }
+                self.mouseDown(event, at: self.place(event))
             }
             return event
         }) {
@@ -155,6 +212,42 @@ final class PanelController {
             return closes ? nil : event
         }) {
             monitors.append(keys)
+        }
+    }
+
+    private func place(_ event: NSEvent) -> PanelPress.Place {
+        if let panel, event.window === panel { return place(.panelWindow(event.locationInWindow)) }
+        return place(event.window === itemWindow() ? .itemWindow : .otherWindow)
+    }
+
+    private func place(_ target: PanelPress.Target) -> PanelPress.Place {
+        let surface = PanelPress.surface(windowSize: panel?.frame.size ?? .zero, surfaceHeight: surfaceHeight)
+        return PanelPress.place(target, surface: surface, item: itemFrame)
+    }
+
+    private func mouseDown(_ event: NSEvent, at place: PanelPress.Place) {
+        guard isOpen, PanelPress.closes(place, held: held) else { return }
+        close()
+        press.closed(by: Self.pressNumber(event), at: Self.clock())
+    }
+
+    private static func clock() -> Double { ProcessInfo.processInfo.systemUptime }
+
+    private static func isClick(_ event: NSEvent?) -> Bool {
+        switch event?.type {
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp: true
+        default: false
+        }
+    }
+
+    /// The number a mouse-down and its mouse-up share; nil for an event that
+    /// is not a mouse press (an action from VoiceOver or the keyboard).
+    private static func pressNumber(_ event: NSEvent?) -> Int64? {
+        switch event?.type {
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            return event?.cgEvent?.getIntegerValueField(.mouseEventNumber)
+        default:
+            return nil
         }
     }
 

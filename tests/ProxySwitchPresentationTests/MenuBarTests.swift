@@ -9,11 +9,11 @@ import Testing
         #expect(situation(power, problem: power == .problem ? .engineExited : nil).iconState == icon)
     }
 
-    @Test func shapeAndColourChangeTogether() {
+    @Test func offIsTheOutlineAndAProblemIsTheOnMarkInOrange() {
         let off = IconLooks.look(.off), turning = IconLooks.look(.turningOn), on = IconLooks.look(.on), problem = IconLooks.look(.problem)
         #expect(off.symbol != on.symbol && off.tint != on.tint)
-        #expect(problem.symbol != on.symbol && problem.symbol != off.symbol && problem.tint == .orange)
-        #expect(on.tint == .accent)
+        #expect(problem.symbol == on.symbol && problem.tint == .orange && problem.tint != on.tint)
+        #expect(on.tint == .brand)
         #expect(off.dimmed && !on.dimmed && !problem.dimmed)
         #expect(turning.animates && !off.animates && !on.animates && !problem.animates)
         #expect(turning.symbol == off.symbol, "turning on keeps the outline")
@@ -30,29 +30,30 @@ import Testing
 
     @Test func theRuleCountShowsOnlyWhenAskedAndCountsEnabledRules() {
         let rules = [rule("a", "a.example.com", .local(port: 3000)), rule("b", "b.example.com", .local(port: 3001), enabled: false)]
-        #expect(situation(.on, rules: rules).menuBarTitle(showRuleCount: false) == nil)
-        #expect(situation(.on, rules: rules).menuBarTitle(showRuleCount: true) == "1")
+        #expect(situation(.off, rules: rules).menuBarTitle(showRuleCount: false) == nil)
+        #expect(situation(.off, rules: rules).menuBarTitle(showRuleCount: true) == "1")
     }
 
     @Test func everyProblemKindHasItsOwnWordsAndTheHeaderUsesThem() {
         var causes = Set<String>()
         for kind in Problem.Kind.allCases {
             let text = Copy.problem(kind)
-            #expect(!text.cause.isEmpty && !text.action.isEmpty)
+            #expect(!text.cause.isEmpty && text.action?.isEmpty == false)
             causes.insert(text.cause)
-            #expect(HeaderModel(situation(.problem, problem: kind)).line == .problem(text))
+            #expect(HeaderModel(situation(.problem, problem: kind)).problem == text)
         }
         #expect(causes.count == Problem.Kind.allCases.count)
     }
 
-    @Test func theStatusLineSaysWhereThingsStand() {
+    @Test func theHeaderSaysOnlyWhatIsWrong() {
         let on = rule("a", "a.example.com", .local(port: 3000))
         let off = rule("b", "b.example.com", .local(port: 3001), enabled: false)
-        #expect(HeaderModel(situation(.off)).line == .plain(Copy.statusOff))
-        #expect(HeaderModel(situation(.off, rules: [off])).line == .plain(Copy.statusOffNoRules))
-        #expect(HeaderModel(situation(.on, rules: [on, off])).line == .plain(Copy.statusOn(activeRules: 1)))
+        #expect(HeaderModel(situation(.off)).problem == nil)
+        #expect(HeaderModel(situation(.off, rules: [off])).problem == nil)
+        #expect(HeaderModel(situation(.on, rules: [on, off])).problem == nil)
+        #expect(HeaderModel(situation(.turningOn, rules: [on])).problem == nil)
         #expect(HeaderModel(situation(.turningOn, rules: [on])).switchEnabled == false)
-        #expect(HeaderModel(situation(.on, rules: [on], certificate: .incomplete([.sslTrustMissing]))).line == .problem(Copy.trustLost))
+        #expect(HeaderModel(situation(.on, rules: [on], certificate: .incomplete([.sslTrustMissing]))).problem == Copy.trustLost)
     }
 
     @Test func everyConfigIssueAndFailureKindHasWords() {
@@ -65,6 +66,28 @@ import Testing
 }
 
 @Suite struct RuleRowTests {
+    @Test func aRuleBeingSavedIsListedInThePlaceItWillTake() {
+        let rules = [rule("a", "app.example.com", .local(port: 3000)), rule("b", "api.example.com", .local(port: 4000))]
+        let added = RuleRows.rows(rules, saving: rule("c", "new.example.com", .local(port: 5000)), answers: [:])
+        #expect(added.map(\.id) == ["a", "b", "c"])
+        #expect(added.map(\.saving) == [false, false, true])
+        let replaced = RuleRows.rows(rules, saving: rule("a", "changed.example.com", .local(port: 3000)), answers: [:])
+        #expect(replaced.map(\.pattern) == ["changed.example.com", "api.example.com"])
+        #expect(replaced.map(\.saving) == [true, false])
+        #expect(RuleRows.rows(rules, answers: [:]).map(\.saving) == [false, false])
+        #expect(RuleRows.rows(rules, removing: "a", answers: [:]).map(\.id) == ["b"])
+    }
+
+    @Test func editingAFieldDropsWhatWasSaidAboutItAndTheWholeForm() {
+        var errors = FormErrors()
+        errors.add(.pattern, "p")
+        errors.add(.target, "t")
+        errors.add(.general, "g")
+        errors.edited(.pattern)
+        #expect(errors.of(.pattern).isEmpty && errors.of(.general).isEmpty)
+        #expect(errors.of(.target) == ["t"])
+    }
+
     @Test func rowsCarryTheSourceTheTargetAndTheDot() {
         let rules = [
             rule("a", "app.example.com", .local(port: 3000)),
@@ -103,5 +126,20 @@ import Testing
         #expect(navigation.screen == .main && navigation.stack == [.main])
         navigation.reset(to: .settings)
         #expect(navigation.stack == [.main, .settings])
+    }
+
+    @Test func closingThePanelKeepsARuleFormAndLeavesEveryOtherScreen() {
+        for form in [PanelScreen.add, .edit(ruleID: "r-1")] {
+            var navigation = PanelNavigation()
+            navigation.push(form)
+            navigation.panelClosed()
+            #expect(navigation.stack == [.main, form])
+        }
+        for other in [PanelScreen.settings, .importPreview, .log] {
+            var navigation = PanelNavigation()
+            navigation.push(other)
+            navigation.panelClosed()
+            #expect(navigation.stack == [.main])
+        }
     }
 }

@@ -7,14 +7,25 @@ struct SettingsScreen: View {
     @Bindable var store: PanelStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        ScreenFrame {
             SubscreenHeader(title: Copy.settings) { store.back() }
+        } middle: {
+            sections
+        }
+        .font(.callout)
+        .controlSize(.small)
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 14) {
             Section(title: nil) {
                 Toggle(Copy.launchAtLogin, isOn: Binding(get: { store.settings.launchAtLogin }, set: { store.actions?.setLaunchAtLogin($0) }))
+                    .toggleStyle(PanelCheckboxStyle())
                 if store.settings.launchNeedsApproval {
                     Note(Copy.launchAtLoginNeedsApproval)
                 }
                 Toggle(Copy.showRuleCount, isOn: Binding(get: { store.settings.showRuleCount }, set: { store.actions?.setShowRuleCount($0) }))
+                    .toggleStyle(PanelCheckboxStyle())
             }
             Section(title: Copy.rulesSection) {
                 HStack(spacing: 8) {
@@ -39,12 +50,13 @@ struct SettingsScreen: View {
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
                             Button(Copy.exportWithoutValues) { store.actions?.export(omitHeaderValues: true) }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(PanelButtonStyle(prominent: true))
                             Button(Copy.exportWithValues) { store.actions?.export(omitHeaderValues: false) }
                         }
                         .controlSize(.small)
                     }
                     .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 if let message = store.settings.exportMessage { Note(message) }
@@ -72,13 +84,19 @@ struct SettingsScreen: View {
                         .controlSize(.small)
                     }
                     .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 if let message = store.settings.certificateMessage { Note(message) }
             }
-            Section(title: Copy.cliSection) {
+            Section(title: nil) {
                 HStack {
+                    Text(Copy.cliSection)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
                     Text(store.settings.cliFolder.map(Copy.cliInstalled) ?? Copy.cliNotInstalled)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -94,13 +112,7 @@ struct SettingsScreen: View {
                     ShellLineView(line: line) { store.actions?.copy(line) }
                 }
             }
-            Divider().opacity(0.6)
-            Button(Copy.quitApp) { store.actions?.quit() }
-                .buttonStyle(.borderless)
         }
-        .font(.callout)
-        .controlSize(.small)
-        .padding(PanelLook.padding)
     }
 
     @ViewBuilder private var certificateLine: some View {
@@ -173,36 +185,33 @@ struct ImportPreviewScreen: View {
     @Bindable var store: PanelStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ScreenFrame {
             SubscreenHeader(title: Copy.importTitle) { store.back() }
-            if let preview = store.importPreview {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        group(Copy.importAdds(preview.additions.count), symbol: "plus.circle.fill", color: .green, lines: preview.additions)
-                        if !preview.skipped.isEmpty {
-                            group(Copy.importSkips(preview.skipped.count), symbol: "equal.circle", color: .secondary, lines: preview.skipped)
-                        }
-                        if !preview.conflicts.isEmpty {
-                            group(Copy.importConflicts(preview.conflicts.count), symbol: "exclamationmark.triangle.fill", color: .orange,
-                                  lines: preview.conflicts)
-                        }
+        } middle: {
+            VStack(alignment: .leading, spacing: 12) {
+                if let preview = store.importPreview {
+                    group(Copy.importAdds(preview.additions.count), symbol: "plus.circle.fill", color: .green, lines: preview.additions)
+                    if !preview.skipped.isEmpty {
+                        group(Copy.importSkips(preview.skipped.count), symbol: "equal.circle", color: .secondary, lines: preview.skipped)
                     }
+                    if !preview.conflicts.isEmpty {
+                        group(Copy.importConflicts(preview.conflicts.count), symbol: "exclamationmark.triangle.fill", color: .orange,
+                              lines: preview.conflicts)
+                    }
+                    if !preview.canImport { Note(Copy.importNothing) }
                 }
-                .frame(maxHeight: PanelLook.logMaxHeight)
-                .fixedSize(horizontal: false, vertical: true)
-                if !preview.canImport { Note(Copy.importNothing) }
-                HStack {
-                    Spacer()
-                    Button(Copy.cancel) { store.back() }
-                    Button(Copy.importConfirm) { store.actions?.confirmImport() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!preview.canImport || store.busy)
-                }
+                if let failure = store.importFailure { ErrorLine(failure) }
             }
-            if let failure = store.importFailure { ErrorLine(failure) }
+        } bottom: {
+            HStack {
+                Spacer()
+                Button(Copy.cancel) { store.back() }
+                Button(Copy.importConfirm) { store.actions?.confirmImport() }
+                    .buttonStyle(PanelButtonStyle(prominent: true))
+                    .disabled(!(store.importPreview?.canImport ?? false) || store.busy)
+            }
         }
         .font(.callout)
-        .padding(PanelLook.padding)
     }
 
     private func group(_ title: String, symbol: String, color: Color, lines: [ImportPreview.Line]) -> some View {
@@ -240,7 +249,7 @@ struct ImportPreviewScreen: View {
                         Image(systemName: "arrow.turn.down.right").font(.system(size: 9))
                         Text(line.target)
                             .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundStyle(line.targetIsOtherRemote ? Color.orange : Color.accentColor)
+                            .foregroundStyle(line.targetIsOtherRemote ? Color.orange : BrandColor.color)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if line.targetIsOtherRemote {
@@ -279,26 +288,26 @@ struct LogScreen: View {
     @Bindable var store: PanelStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        ScreenFrame {
             SubscreenHeader(title: Copy.logTitle, back: { store.back() }) {
                 IconButton(symbol: "arrow.clockwise", help: Copy.logTitle) { store.actions?.refreshLog() }
             }
+        } middle: {
             if store.logRows.isEmpty {
                 Note(Copy.logEmpty)
                     .padding(.vertical, 12)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(store.logRows) { row in
-                            LogRowView(row: row)
-                            Divider().opacity(0.4)
-                        }
+                // Not lazy: a lazy stack guesses the height of rows it has not
+                // drawn, and the surface fits this height. The engine keeps a
+                // bounded log (`RequestLog.capacity`).
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(store.logRows) { row in
+                        LogRowView(row: row)
+                        Divider().opacity(0.4)
                     }
                 }
-                .frame(height: min(CGFloat(store.logRows.count) * 44, PanelLook.logMaxHeight))
             }
         }
-        .padding(PanelLook.padding)
     }
 }
 

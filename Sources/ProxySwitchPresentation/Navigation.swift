@@ -31,6 +31,15 @@ public struct PanelNavigation: Equatable, Sendable {
         stack.removeLast()
     }
 
+    /// The panel closed: a rule form stays, so the next opening carries on
+    /// with what was typed; any other screen goes back to the main one.
+    public mutating func panelClosed() {
+        switch screen {
+        case .add, .edit: break
+        case .main, .settings, .importPreview, .log: reset()
+        }
+    }
+
     /// Straight to one screen with only the main screen under it.
     public mutating func reset(to screen: PanelScreen = .main) {
         isForward = screen != .main

@@ -62,6 +62,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
+        EditMenu.install()
         // SIGTERM and SIGINT take the Quit path, so routing goes off, the
         // system settings are put back and the socket and owner lock are
         // cleared; their default action would end the process on the spot.

@@ -124,7 +124,13 @@ final class AppModel: PanelActions {
 
     private func apply(status: ControllerStatus, certificate: CertificateStatus?) {
         let previous = store.situation
-        let current = AppSituation(status: status, certificate: certificate, localServersDown: localWatch.down(at: Date()))
+        // A switch just flipped counts at once, ahead of the Controller's answer.
+        let rules = status.rules.map { rule in
+            var rule = rule
+            if let enabled = store.pendingEnabled[rule.id] { rule.enabled = enabled }
+            return rule
+        }
+        let current = AppSituation(status: status, certificate: certificate, localServersDown: localWatch.down(at: Date(), rules: rules))
         for alert in AlertPicker.alerts(from: previous, to: current, removingCertificate: removingCertificate) {
             notifier.post(alert)
         }
@@ -169,7 +175,7 @@ final class AppModel: PanelActions {
         }
         store.reachAnswers = [:]
         store.actionFailure = nil
-        store.navigation.reset()
+        store.navigation.panelClosed()
         store.confirmingExport = false
         store.confirmingCertificateRemoval = false
     }
@@ -191,7 +197,7 @@ final class AppModel: PanelActions {
         }
         guard !Task.isCancelled else { return }
         store.reachAnswers = answers
-        localWatch.record(answers: answers, rules: store.situation.status.rules)
+        localWatch.record(answers: answers)
         apply(status: store.situation.status, certificate: store.situation.certificate)
     }
 
@@ -205,7 +211,7 @@ final class AppModel: PanelActions {
         let menu = NSMenu()
         let on = store.situation.status.power == .on || store.situation.status.power == .turningOn
         menu.addItem(ClosureMenuItem(title: on ? Copy.turnOff : Copy.turnOn) { [weak self] in self?.setPower(!on) })
-        menu.addItem(ClosureMenuItem(title: Copy.settings + "…") { [weak self] in
+        menu.addItem(ClosureMenuItem(title: Copy.settings) { [weak self] in
             guard let self, let button = self.statusItem?.button else { return }
             self.panel?.open(from: button, screen: .settings)
         })
@@ -216,23 +222,52 @@ final class AppModel: PanelActions {
 
     // MARK: PanelActions
 
+    /// An action's failure text changes only when its answer is in: clearing
+    /// it at the start would make the line blink out and back on a repeat.
     func setPower(_ on: Bool) {
-        store.actionFailure = nil
         store.busy = true
+        store.pendingPower = on
         Task {
+            var failure: ControlError?
             if on {
-                if case .failure(let error) = await controller.turnOn() { store.actionFailure = Copy.failure(error) }
+                if case .failure(let error) = await controller.turnOn() { failure = error }
             } else {
                 _ = await controller.turnOff()
             }
+            // The onboarding window is the way out, so it opens instead of a line of text.
+            if failure?.kind == .onboardingIncomplete {
+                store.actionFailure = nil
+                openOnboarding()
+            } else {
+                store.actionFailure = failure.map { Copy.failure($0) }
+            }
+            await showAnswer()
+            store.pendingPower = nil
             store.busy = false
         }
     }
 
+    /// The Controller's status now, in the store before a pending switch
+    /// value is dropped, so the switch does not flick back in between.
+    private func showAnswer() async {
+        apply(status: await controller.status(), certificate: store.situation.certificate)
+    }
+
     func setRuleEnabled(_ id: String, _ enabled: Bool) {
-        store.actionFailure = nil
+        store.pendingEnabled[id] = enabled
+        apply(status: store.situation.status, certificate: store.situation.certificate)
         Task {
-            if case .failure(let error) = await controller.setEnabled(id, enabled) { store.actionFailure = Copy.failure(error) }
+            if case .failure(let error) = await controller.setEnabled(id, enabled) {
+                store.actionFailure = Copy.failure(error)
+            } else {
+                store.actionFailure = nil
+            }
+            await showAnswer()
+            // A later press on the same switch has its own answer coming.
+            if store.pendingEnabled[id] == enabled {
+                store.pendingEnabled[id] = nil
+                apply(status: store.situation.status, certificate: store.situation.certificate)
+            }
         }
     }
 
@@ -250,29 +285,49 @@ final class AppModel: PanelActions {
         switch RuleFormCheck.check(store.form, id: id, source: editing?.source ?? .app, others: others) {
         case .failure(let errors):
             store.formErrors = errors
-            if errors.of(.headers).isEmpty == false || errors.of(.regexHosts).isEmpty == false || errors.of(.stripPrefix).isEmpty == false {
+            if !errors.of(.headers).isEmpty {
                 store.form.showsAdvanced = true
             }
         case .success(let rule):
             store.formErrors = FormErrors()
             store.formFailure = nil
-            store.busy = true
+            // The form's own check passed, so the list shows the rule at
+            // once and the Controller's save (it restarts routing) runs behind it.
+            let form = store.form
+            let screen = store.navigation.screen
+            store.savingRule = rule
+            store.back()
             Task {
                 let result = if let editing { await controller.replace(id: editing.id, with: rule) } else { await controller.add(rule) }
-                store.busy = false
-                switch result {
-                case .success: store.back()
-                case .failure(let error): store.formFailure = Copy.failure(error)
+                await showAnswer()
+                store.savingRule = nil
+                guard case .failure(let error) = result else {
+                    store.actionFailure = nil
+                    return
+                }
+                // Back to the form as it was left, unless the user has moved on.
+                if store.navigation.screen == .main {
+                    store.form = form
+                    store.navigation.push(screen)
+                    store.formFailure = Copy.failure(error)
+                } else {
+                    store.actionFailure = Copy.failure(error)
                 }
             }
         }
     }
 
     func deleteRule(_ id: String) {
+        store.removingRule = id
+        store.back()
         Task {
-            switch await controller.unmap(id) {
-            case .success: store.back()
-            case .failure(let error): store.formFailure = Copy.failure(error)
+            let result = await controller.unmap(id)
+            await showAnswer()
+            if store.removingRule == id { store.removingRule = nil }
+            if case .failure(let error) = result {
+                store.actionFailure = Copy.failure(error)
+            } else {
+                store.actionFailure = nil
             }
         }
     }

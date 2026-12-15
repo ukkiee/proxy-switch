@@ -33,10 +33,10 @@ enum Glyph {
     static let faintAlpha: CGFloat = 0.5
 }
 
-// Calm single-hue teal, lighter at the top.
+// Calm single-hue violet, lighter at the top.
 enum Palette {
-    static let top: [CGFloat] = [0.247, 0.663, 0.698, 1]
-    static let bottom: [CGFloat] = [0.086, 0.392, 0.459, 1]
+    static let top: [CGFloat] = [0.52, 0.44, 0.96, 1]
+    static let bottom: [CGFloat] = [0.36, 0.27, 0.80, 1]
     static let rim: [CGFloat] = [1, 1, 1, 0.18]
     static let shadow: [CGFloat] = [0, 0, 0, 0.30]
 }

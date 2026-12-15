@@ -10,11 +10,14 @@ public enum IconState: String, CaseIterable, Sendable {
 public enum IconTint: Equatable, Sendable {
     /// The menu bar's own colour (a template image).
     case menuBar
-    case accent
+    /// The app icon's colour, fixed: the system accent can be graphite, which
+    /// would not tell on from off.
+    case brand
     case orange
 }
 
-/// Shape and colour change together, so the state reads without colour too.
+/// Off and turning on are the outline; on and a problem are the filled mark,
+/// told apart by colour.
 public struct IconLook: Equatable, Sendable {
     /// An SF Symbol name.
     public let symbol: String
@@ -30,8 +33,8 @@ public enum IconLooks {
         switch state {
         case .off: IconLook(symbol: "arrow.triangle.turn.up.right.circle", tint: .menuBar, dimmed: true, animates: false)
         case .turningOn: IconLook(symbol: "arrow.triangle.turn.up.right.circle", tint: .menuBar, dimmed: false, animates: true)
-        case .on: IconLook(symbol: "arrow.triangle.turn.up.right.circle.fill", tint: .accent, dimmed: false, animates: false)
-        case .problem: IconLook(symbol: "exclamationmark.triangle.fill", tint: .orange, dimmed: false, animates: false)
+        case .on: IconLook(symbol: "arrow.triangle.turn.up.right.circle.fill", tint: .brand, dimmed: false, animates: false)
+        case .problem: IconLook(symbol: "arrow.triangle.turn.up.right.circle.fill", tint: .orange, dimmed: false, animates: false)
         }
     }
 
@@ -81,16 +84,17 @@ public struct AppSituation: Equatable, Sendable {
         return nil
     }
 
-    /// While on, the rules the confirmed engine runs; otherwise the enabled ones.
+    /// While on, the rules the confirmed engine runs, none while no engine
+    /// runs (nothing routed); otherwise the enabled ones.
     public var activeRuleCount: Int {
-        if status.power == .on, let engine = status.engine { return engine.ruleIDs.count }
+        if status.power == .on { return status.engine?.ruleIDs.count ?? 0 }
         return status.rules.filter(\.enabled).count + (status.projectRules?.rules.filter(\.enabled).count ?? 0)
     }
 
     public var iconState: IconState {
         switch status.power {
         case .problem: return .problem
-        case .turningOn: return .turningOn
+        case .turningOn: return certificateProblem != nil || !localServersDown.isEmpty ? .problem : .turningOn
         case .on: return certificateProblem != nil || !localServersDown.isEmpty ? .problem : .on
         case .off: return certificateProblem != nil ? .problem : .off
         }
@@ -102,17 +106,13 @@ public struct AppSituation: Equatable, Sendable {
     }
 }
 
-/// The line under the panel's title.
-public enum StatusLine: Equatable, Sendable {
-    case plain(String)
-    case problem(Copy.ProblemText)
-}
-
 public struct HeaderModel: Equatable, Sendable {
     public let isOn: Bool
     /// Off while turning on: the Controller answers one call at a time.
     public let switchEnabled: Bool
-    public let line: StatusLine
+    /// What is wrong and what to do, under the title; nil when nothing is.
+    /// On, off and turning on are told by the switch and the icon alone.
+    public let problem: Copy.ProblemText?
     public let configIssue: String?
     /// Project rules from `pxs on --config`, in force until off. Read-only here.
     public let projectLine: String?
@@ -125,23 +125,14 @@ public struct HeaderModel: Equatable, Sendable {
         projectLine = status.projectRules.map { Copy.projectRules(count: $0.rules.count, path: $0.path) }
         switch status.power {
         case .problem:
-            line = status.problem.map { .problem(Copy.problem($0)) } ?? .plain(Copy.statusOff)
-        case .turningOn:
-            line = .plain(Copy.statusTurningOn)
-        case .on:
-            if let trouble = situation.certificateProblem {
-                line = .problem(trouble)
-            } else if !situation.localServersDown.isEmpty {
-                line = .problem(Copy.localServerDown(situation.localServersDown))
-            } else {
-                line = .plain(Copy.statusOn(activeRules: situation.activeRuleCount))
-            }
+            problem = status.problem.map(Copy.problem)
+        // A rule change restarts routing through turning on; a problem that
+        // is still there stays in view through it.
+        case .turningOn, .on:
+            problem = situation.certificateProblem
+                ?? (situation.localServersDown.isEmpty ? nil : Copy.localServerDown(situation.localServersDown))
         case .off:
-            if let trouble = situation.certificateProblem {
-                line = .problem(trouble)
-            } else {
-                line = .plain(situation.activeRuleCount == 0 && !status.rules.isEmpty ? Copy.statusOffNoRules : Copy.statusOff)
-            }
+            problem = situation.certificateProblem
         }
     }
 }

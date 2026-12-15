@@ -30,6 +30,17 @@ import Testing
         #expect(seen.contains(.turningOn))
     }
 
+    @Test func noSettingsFileBeforeTheFirstSaveIsNotAFileGoneMissing() async throws {
+        let rig = Rig()
+        _ = await rig.controller.start()
+        await rig.controller.settingsFileChanged()
+        #expect(await rig.controller.status().configIssue == nil)
+        _ = try await rig.controller.map(mapRequest("app.example.com", "3000")).get()
+        rig.fs.remove(rig.paths.settings)
+        await rig.controller.settingsFileChanged()
+        #expect(await rig.controller.status().configIssue?.kind == .fileMissing)
+    }
+
     @Test func reachCheckFailureRestoresAndReportsAProblem() async throws {
         let rig = Rig()
         _ = await rig.controller.start()
@@ -88,19 +99,42 @@ import Testing
         #expect(rig.pacURLsInSystem.isEmpty)
     }
 
-    @Test func removingTheLastRuleTurnsOff() async throws {
+    @Test func removingTheLastRuleStaysOnWithNothingRouted() async throws {
         let rig = Rig()
         _ = await rig.controller.start()
+        let before = rig.network.services.get.map(\.value)
         _ = try await rig.controller.map(mapRequest("app.example.com", "3000", name: "one")).get()
         _ = try await rig.controller.map(mapRequest("api.example.com", "4000", name: "two")).get()
         _ = try await rig.controller.unmap("one").get()
         #expect(await rig.controller.status().power == .on)
         _ = try await rig.controller.unmap("api.example.com").get()
         let status = await rig.controller.status()
-        #expect(status.power == .off)
-        #expect(status.notices.last?.kind == .turnedOffNoRules)
-        #expect(rig.pacURLsInSystem.isEmpty)
+        #expect(status.power == .on)
+        #expect(status.engine == nil)
+        #expect(status.notices.isEmpty)
+        #expect(sameEffect(before, rig.network.services.get.map(\.value)))
         #expect(rig.launcher.last?.process.terminated.get == true)
+
+        // The next rule that sends somewhere routes at once.
+        let launched = rig.launcher.count
+        _ = try await rig.controller.add(localRule("c", "c.example.com")).get()
+        let routed = await rig.controller.status()
+        #expect(routed.power == .on)
+        #expect(rig.launcher.count == launched + 1)
+        #expect(routed.engine?.hosts == ["c.example.com"])
+        #expect(rig.pacURLsInSystem == [try #require(rig.launcher.last?.ready).pacURL])
+    }
+
+    @Test func aRestoreLeftBehindWhenTheLastRuleGoesIsAProblem() async throws {
+        let rig = Rig()
+        _ = await rig.controller.start()
+        _ = try await rig.controller.map(mapRequest("app.example.com", "3000", name: "one")).get()
+        rig.network.failing.with { $0 = ["-setautoproxyurl Corp PAC"] }
+        _ = try await rig.controller.unmap("one").get()
+        let status = await rig.controller.status()
+        #expect(status.power == .problem)
+        #expect(status.problem?.kind == .restoreIncomplete)
+        #expect(status.problem?.restore?.remaining == ["Corp PAC"])
     }
 
     @Test func mapWithTheSameNameReplacesThatRule() async throws {
@@ -127,14 +161,38 @@ import Testing
         #expect(await rig.controller.status().rules.count == 1)
     }
 
-    @Test func nothingToRouteDoesNotTurnOn() async throws {
-        let rig = Rig(rules: [Rule(id: "p", match: .pattern("a.example.com", stripPath: false), target: .passthrough)])
+    @Test func nothingToRouteTurnsOnWithoutAnEngineOrSystemWrites() async throws {
+        let rig = Rig(rules: [Rule(id: "p", match: .pattern("a.example.com", stripPath: false), target: .passthrough),
+                              Rule(id: "d", enabled: false, match: .pattern("d.example.com", stripPath: false), target: .local(port: 3000))])
+        _ = await rig.controller.start()
+        let status = try await rig.controller.turnOn().get()
+        #expect(status.power == .on)
+        #expect(status.engine == nil)
+        #expect(rig.launcher.count == 0)
+        #expect(rig.network.writes.isEmpty)
+
+        // Turning a rule on routes it without another turn-on.
+        _ = try await rig.controller.setEnabled("d", true).get()
+        let routed = await rig.controller.status()
+        #expect(routed.power == .on)
+        #expect(routed.engine?.hosts == ["d.example.com"])
+        #expect(rig.pacURLsInSystem == [try #require(rig.launcher.last?.ready).pacURL])
+
+        // Quitting from on puts everything back as from any other on.
+        _ = try await rig.controller.setEnabled("d", false).get()
+        #expect(await rig.controller.status().engine == nil)
+        let summary = await rig.controller.shutdown()
+        #expect(summary.isComplete)
+        #expect(rig.pacURLsInSystem.isEmpty)
+    }
+
+    @Test func nothingToRouteStillNeedsTheCertificate() async throws {
+        let rig = Rig(trust: .inKeychainWithoutSSLTrust)
         _ = await rig.controller.start()
         let result = await rig.controller.turnOn()
         guard case .failure(let error) = result else { Issue.record("turned on"); return }
-        #expect(error.kind == .nothingToRoute)
-        #expect(rig.launcher.count == 0)
-        #expect(rig.network.writes.isEmpty)
+        #expect(error.kind == .onboardingIncomplete)
+        #expect(await rig.controller.status().power == .off)
     }
 
     @Test func onboardingGapStopsTurningOn() async throws {

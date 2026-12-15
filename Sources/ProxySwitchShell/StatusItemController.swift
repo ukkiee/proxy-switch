@@ -13,6 +13,8 @@ final class StatusItemController: NSObject {
     var menu: (() -> NSMenu)?
 
     private static let pulseInterval: TimeInterval = 0.6
+    /// The digits sit a little above the icon's middle without it.
+    private static let titleBaselineOffset: CGFloat = -1
     private static let pulseLowAlpha: CGFloat = 0.35
 
     override init() {
@@ -30,7 +32,10 @@ final class StatusItemController: NSObject {
         guard let button = item.button else { return }
         let look = IconLooks.look(state)
         button.image = MenuBarIcon.image(look)
-        button.title = title ?? ""
+        button.attributedTitle = NSAttributedString(string: title ?? "", attributes: [
+            .font: NSFont.menuBarFont(ofSize: 0),
+            .baselineOffset: Self.titleBaselineOffset,
+        ])
         button.setAccessibilityLabel(IconLooks.accessibilityLabel(state))
         guard state != shown else { return }
         shown = state

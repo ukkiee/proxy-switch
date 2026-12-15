@@ -18,7 +18,7 @@ import Testing
     @Test func anExpiredCAWhileOnIsAProblem() {
         let expired = situation(.on, rules: [rule("a", "a.example.com", .local(port: 3000))], certificate: .incomplete([.caExpired]))
         #expect(expired.iconState == .problem)
-        guard case .problem = HeaderModel(expired).line else { Issue.record("status line \(HeaderModel(expired).line)"); return }
+        #expect(HeaderModel(expired).problem == Copy.caExpired)
         #expect(situation(.off, certificate: .incomplete([.caExpired])).iconState == .problem)
     }
 }

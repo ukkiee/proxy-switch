@@ -66,7 +66,6 @@ import Testing
         #expect(CLIExitCode.of(.appUnreachable).rawValue == 44)
         #expect(CLIExitCode.of(.shuttingDown).rawValue == 44)
         #expect(CLIExitCode.of(.notFound).rawValue == 45)
-        #expect(CLIExitCode.of(.nothingToRoute).rawValue == 46)
         #expect(CLIExitCode.of(.restoreIncomplete).rawValue == 48)
         #expect(CLIExitCode.of(.engineFailed).rawValue == 49)
         #expect(Set(ControlErrorKind.allCases.map { CLIExitCode.of($0) }).isSubset(of: Set(CLIExitCode.allCases).subtracting([.ok])))
@@ -109,6 +108,20 @@ import Testing
         #expect(await PXSCLI.run(["status", "--json"], environment: environment(rig, output: json)) == 0)
         let status = try JSONDecoder().decode(JSONValue.self, from: Data(json.out.get.joined().utf8))
         #expect(status["power"] == .string("on"))
+    }
+
+    /// An agent tells on-with-nothing-routed apart: power on, engine null.
+    @Test func onWithNoRulesSucceedsAndSaysNothingIsRouted() async throws {
+        let rig = Rig()
+        _ = await rig.controller.start()
+        let output = Output()
+        #expect(await PXSCLI.run(["on"], environment: environment(rig, output: output)) == 0)
+        #expect(output.out.get == ["on · 0/0 rules on · nothing routed"])
+        let json = Output()
+        #expect(await PXSCLI.run(["status", "--json"], environment: environment(rig, output: json)) == 0)
+        let status = try JSONDecoder().decode(JSONValue.self, from: Data(json.out.get.joined().utf8))
+        #expect(status["power"] == .string("on"))
+        #expect(status["engine"] == .null)
     }
 
     @Test func failuresExitByKind() async {

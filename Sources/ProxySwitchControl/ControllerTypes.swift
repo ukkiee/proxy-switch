@@ -121,8 +121,6 @@ public struct Notice: Equatable, Sendable, Codable {
         /// An earlier run left services on a Proxy Switch URL; `services` were
         /// put back, `remaining` could not be.
         case leftoverRestored
-        /// The last enabled rule went away, so routing turned off.
-        case turnedOffNoRules
     }
 
     public let kind: Kind

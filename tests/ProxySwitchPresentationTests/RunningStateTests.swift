@@ -13,12 +13,16 @@ import Testing
                    appliedServices: [], failedServices: [])
     }
 
-    @Test func theOnLineCountsTheConfirmedEnginesRules() {
+    @Test func theCountWhileOnIsTheConfirmedEnginesRules() {
         let rules = [rule("a", "a.example.com", .local(port: 3000)), rule("b", "b.example.com", .local(port: 3001))]
         var status = ControllerStatus(power: .on, engine: engine(["a"]), rules: rules)
-        #expect(HeaderModel(AppSituation(status: status, certificate: .ready)).line == .plain(Copy.statusOn(activeRules: 1)))
+        #expect(AppSituation(status: status, certificate: .ready).activeRuleCount == 1)
         status.engine = engine(["a", "b", "p"])
-        #expect(HeaderModel(AppSituation(status: status, certificate: .ready)).line == .plain(Copy.statusOn(activeRules: 3)))
+        #expect(AppSituation(status: status, certificate: .ready).activeRuleCount == 3)
+        // On with no engine routes nothing, whatever the rules say.
+        status.engine = nil
+        #expect(AppSituation(status: status, certificate: .ready).activeRuleCount == 0)
+        #expect(AppSituation(status: status, certificate: .ready).iconState == .on)
     }
 
     @Test func projectRulesInForceGetAReadOnlyLine() {
@@ -32,20 +36,23 @@ import Testing
         let rules = [rule("a", "a.example.com", .local(port: 3000)), rule("r", "r.example.com", .remote("https://staging.example.com"))]
         let start = Date(timeIntervalSince1970: 1_000_000)
         var watch = LocalTargetWatch()
-        watch.record(answers: ["http://localhost:3000/": false, "https://staging.example.com/": false], rules: rules)
-        #expect(watch.down(at: start) == ["localhost:3000"])
+        watch.record(answers: ["http://localhost:3000/": false, "https://staging.example.com/": false])
+        #expect(watch.down(at: start, rules: rules) == ["localhost:3000"])
         var situation = AppSituation(status: ControllerStatus(power: .on, engine: engine(["a", "r"]), rules: rules), certificate: .ready)
-        situation.localServersDown = watch.down(at: start)
+        situation.localServersDown = watch.down(at: start, rules: rules)
         #expect(situation.iconState == .problem)
-        #expect(HeaderModel(situation).line == .problem(Copy.localServerDown(["localhost:3000"])))
+        #expect(HeaderModel(situation).problem == Copy.localServerDown(["localhost:3000"]))
+
+        // A rule switched off has no server to miss.
+        #expect(watch.down(at: start, rules: [rule("a", "a.example.com", .local(port: 3000), enabled: false)]) == [])
 
         // Closed panel: the answer goes stale and the state clears.
         watch.panelClosed(at: start)
-        #expect(watch.down(at: start.addingTimeInterval(LocalTargetWatch.staleAfter - 1)) == ["localhost:3000"])
-        #expect(watch.down(at: start.addingTimeInterval(LocalTargetWatch.staleAfter)) == [])
+        #expect(watch.down(at: start.addingTimeInterval(LocalTargetWatch.staleAfter - 1), rules: rules) == ["localhost:3000"])
+        #expect(watch.down(at: start.addingTimeInterval(LocalTargetWatch.staleAfter), rules: rules) == [])
         // A server that answers again clears it at once.
-        watch.record(answers: ["http://localhost:3000/": true], rules: rules)
-        #expect(watch.down(at: start) == [])
+        watch.record(answers: ["http://localhost:3000/": true])
+        #expect(watch.down(at: start, rules: rules) == [])
         // Off: nothing to warn about.
         situation.status.power = .off
         situation.localServersDown = ["localhost:3000"]

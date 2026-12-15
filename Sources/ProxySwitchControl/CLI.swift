@@ -11,7 +11,6 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
     case ruleConflict = 43
     case appUnreachable = 44
     case notFound = 45
-    case nothingToRoute = 46
     /// `on --config` with project rules that send requests to another
     /// remote or set headers, without the flag that allows it.
     case projectNeedsApproval = 47
@@ -29,7 +28,6 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
         case .restoreIncomplete: .restoreIncomplete
         case .changedSincePreview: .ruleConflict
         case .notFound: .notFound
-        case .nothingToRoute: .nothingToRoute
         case .projectNeedsApproval: .projectNeedsApproval
         case .engineFailed, .systemProxyFailed, .systemProxyTimedOut, .settingsWriteFailed, .settingsUnavailable, .internalFailure: .failure
         }
@@ -421,6 +419,9 @@ public enum PXSCLI {
         var line = "\(power) · \(enabled)/\(rules.count) rules on"
         if let hosts = status["engine"]?["hosts"]?.array, !hosts.isEmpty {
             line += " · " + hosts.compactMap(\.string).joined(separator: ", ")
+        } else if power == PowerState.on.rawValue, status["engine"]?.object == nil {
+            // On with no engine: no enabled rule sends anywhere yet.
+            line += " · nothing routed"
         }
         if let project = status["projectRules"], let path = project["path"]?.string {
             let count = project["rules"]?.array?.count ?? 0

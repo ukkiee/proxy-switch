@@ -30,6 +30,11 @@ enum Fake {
              target: .local(port: 5173)),
     ]
 
+    /// More rules than the main screen shows at once, so its list scrolls.
+    static var manyRules: [Rule] {
+        rules + (1...6).map { Rule(id: "m-\($0)", match: .pattern("service-\($0).example.com", stripPath: false), target: .local(port: 4000 + $0)) }
+    }
+
     static let answers = ["http://localhost:3000/": true, "https://staging.example.com/": true, "http://localhost:5173/": false]
 
     static func status(_ power: PowerState, rules: [Rule] = rules, problem: Problem? = nil) -> ControllerStatus {
@@ -82,8 +87,23 @@ enum Fake {
 }
 
 struct RenderCase {
+    /// What a panel picture's height must be, checked as it is drawn.
+    enum Height {
+        /// Fits under the cap, so nothing scrolls.
+        case underCap
+        /// Reaches the cap and scrolls inside.
+        case atCap
+    }
+
     let name: String
+    var height: Height?
     let make: @MainActor () -> AnyView
+
+    init(name: String, height: Height? = nil, make: @escaping @MainActor () -> AnyView) {
+        self.name = name
+        self.height = height
+        self.make = make
+    }
 }
 
 @MainActor
@@ -91,6 +111,7 @@ func panel(_ status: ControllerStatus, certificate: CertificateStatus = .ready, 
     let store = PanelStore(situation: AppSituation(status: status, certificate: certificate), surface: .standIn)
     store.reachAnswers = Fake.answers
     configure(store)
+    // Unframed: each screen draws at the surface's own height.
     return AnyView(PanelRootView(store: store))
 }
 
@@ -98,7 +119,7 @@ func panel(_ status: ControllerStatus, certificate: CertificateStatus = .ready, 
 func onboarding(_ step: OnboardingStep, certificate: OnboardingCertificatePhase = .idle, cli: OnboardingCLIPhase = .idle) -> AnyView {
     let store = OnboardingStore(step: step, certificate: certificate)
     store.cli = cli
-    return AnyView(OnboardingView(store: store).background(Color(nsColor: .windowBackgroundColor)))
+    return AnyView(OnboardingView(store: store).tint(BrandColor.color).background(Color(nsColor: .windowBackgroundColor)))
 }
 
 @MainActor
@@ -107,8 +128,13 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "02-off-three-rules") { panel(Fake.status(.off, rules: Array(Fake.rules.prefix(3)))) },
     RenderCase(name: "03-turning-on") { panel(Fake.status(.turningOn)) },
     RenderCase(name: "04-on") { panel(Fake.status(.on)) },
+    RenderCase(name: "04a-on-nothing-routed") { panel(Fake.status(.on, rules: [Fake.rules[2]])) },
+    RenderCase(name: "04b-on-many-rules", height: .underCap) { panel(Fake.status(.on, rules: Fake.manyRules)) },
+    RenderCase(name: "04c-on-seven-rules", height: .underCap) { panel(Fake.status(.on, rules: Array(Fake.manyRules.prefix(7)))) },
     RenderCase(name: "05-problem-engine-exited") {
-        panel(Fake.status(.problem, problem: Problem(.engineExited, "the engine stopped")))
+        panel(Fake.status(.problem, problem: Problem(.engineExited, "the engine stopped"))) { store in
+            store.actionFailure = Copy.failure(.reachCheckFailed)
+        }
     },
     RenderCase(name: "06-problem-trust-lost") {
         panel(Fake.status(.off), certificate: .incomplete([.sslTrustMissing]))
@@ -121,7 +147,7 @@ func allCases() -> [RenderCase] { [
             store.formErrors.add(.target, Copy.localPortOutOfRange)
         }
     },
-    RenderCase(name: "08-add-advanced") {
+    RenderCase(name: "08-add-advanced", height: .underCap) {
         panel(Fake.status(.off)) { store in
             store.openAdd()
             store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
@@ -129,16 +155,14 @@ func allCases() -> [RenderCase] { [
             store.form.showsAdvanced = true
             store.form.useRegex = true
             store.form.regexHosts = "app.example.com"
-            store.form.stripPrefix = "/v2"
             store.form.rewriteOrigin = true
             store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
     },
-    RenderCase(name: "09-edit") {
+    RenderCase(name: "09-edit", height: .underCap) {
         panel(Fake.status(.on)) { store in
             store.openEdit("r-2")
-            store.confirmingDelete = true
         }
     },
     RenderCase(name: "10-settings") {
@@ -191,8 +215,9 @@ struct Backdrop: View {
 }
 
 @MainActor
-func renderWindow(_ view: AnyView, _ scheme: ColorScheme, to path: String) throws {
-    let framed = AnyView(view.padding(24).background(Backdrop(scheme: scheme)).environment(\.colorScheme, scheme))
+/// The drawn view's size, before the backdrop's margin.
+func renderWindow(_ view: AnyView, _ scheme: ColorScheme, to path: String) throws -> CGSize {
+    let framed = AnyView(view.padding(backdropMargin).background(Backdrop(scheme: scheme)).environment(\.colorScheme, scheme))
     let hosting = NSHostingView(rootView: framed)
     let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
@@ -211,7 +236,10 @@ func renderWindow(_ view: AnyView, _ scheme: ColorScheme, to path: String) throw
     window.contentView = nil
     guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
     try png.write(to: URL(fileURLWithPath: path))
+    return CGSize(width: size.width - 2 * backdropMargin, height: size.height - 2 * backdropMargin)
 }
+
+let backdropMargin: CGFloat = 24
 
 /// Each icon state on a strip in the menu bar's colour. A template image is
 /// tinted here the way the menu bar tints it.
@@ -263,8 +291,17 @@ try MainActor.assumeIsolated {
     for item in allCases() {
         for (scheme, suffix) in [(ColorScheme.dark, "dark"), (.light, "light")] {
             let path = (folder as NSString).appendingPathComponent(item.name + "-" + suffix + ".png")
-            try renderWindow(item.make(), scheme, to: path)
-            print(path)
+            let size = try renderWindow(item.make(), scheme, to: path)
+            print(path, "\(Int(size.width))x\(Int(size.height))")
+            let wrong = switch item.height {
+            case .underCap: size.height >= PanelLook.maxHeight
+            case .atCap: size.height != PanelLook.maxHeight
+            case nil: false
+            }
+            if wrong {
+                FileHandle.standardError.write(Data("render-states: \(item.name) is \(size.height) tall against the cap \(PanelLook.maxHeight)\n".utf8))
+                exit(1)
+            }
         }
     }
     for (scheme, suffix) in [(ColorScheme.dark, "dark"), (.light, "light")] {

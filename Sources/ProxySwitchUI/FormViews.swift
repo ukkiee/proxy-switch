@@ -13,30 +13,65 @@ struct RuleFormScreen: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ScreenFrame {
             SubscreenHeader(title: isEditing ? Copy.editTitle : Copy.addTitle) { store.back() }
-            FieldBlock(label: store.form.useRegex ? Copy.regexLabel : Copy.patternLabel, errors: store.formErrors.of(.pattern)) {
+        } middle: {
+            fields
+        } bottom: {
+            actions
+        }
+    }
+
+    private var fields: some View {
+        fieldStack
+            .onChange(of: store.form.pattern) { store.formErrors.edited(.pattern) }
+            .onChange(of: store.form.useRegex) { store.formErrors.edited(.pattern) }
+            .onChange(of: store.form.regexHosts) { store.formErrors.edited(.regexHosts) }
+            .onChange(of: store.form.target) { store.formErrors.edited(.target) }
+            .onChange(of: store.form.headers) { store.formErrors.edited(.headers) }
+    }
+
+    private var fieldStack: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(Copy.patternLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    ModeSwitch(label: Copy.patternModeLabel, off: Copy.patternModeAddress, on: Copy.patternModeRegex, isOn: $store.form.useRegex)
+                }
                 TextField(store.form.useRegex ? Copy.regexPlaceholder : Copy.patternPlaceholder, text: $store.form.pattern)
-                    .textFieldStyle(.roundedBorder)
+                    .panelField()
                     .font(.system(.body, design: store.form.useRegex ? .monospaced : .default))
+                ForEach(store.formErrors.of(.pattern), id: \.self) { ErrorLine($0) }
+            }
+            if store.form.useRegex {
+                FieldBlock(label: Copy.regexHostsLabel, errors: store.formErrors.of(.regexHosts), hint: Copy.regexHostsHint) {
+                    TextField(Copy.regexHostsPlaceholder, text: $store.form.regexHosts)
+                        .panelField()
+                }
             }
             FieldBlock(label: Copy.targetLabel, errors: store.formErrors.of(.target), hint: Copy.targetHint) {
                 TextField(Copy.targetPlaceholder, text: $store.form.target)
-                    .textFieldStyle(.roundedBorder)
+                    .panelField()
             }
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { store.form.showsAdvanced.toggle() }
+                // Fields appear at once and the surface grows over them: a
+                // text field fading in draws a black box for a moment.
+                store.form.showsAdvanced.toggle()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(store.form.showsAdvanced ? 90 : 0))
+                        .animation(PanelLook.screenAnimation, value: store.form.showsAdvanced)
                     Text(Copy.advanced)
                         .font(.callout.weight(.medium))
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HoverButtonStyle(color: .primary))
             if store.form.showsAdvanced {
                 AdvancedFields(store: store)
             }
@@ -46,60 +81,54 @@ struct RuleFormScreen: View {
             if let failure = store.formFailure {
                 ErrorLine(failure)
             }
-            HStack(spacing: 8) {
-                if isEditing {
-                    if store.confirmingDelete {
-                        Text(Copy.deleteConfirm)
-                            .font(.callout)
-                        Button(Copy.delete, role: .destructive) {
-                            if let rule = store.editingRule { store.actions?.deleteRule(rule.id) }
-                        }
-                        .controlSize(.small)
-                    } else {
-                        Button(Copy.delete, role: .destructive) { store.confirmingDelete = true }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.red)
-                    }
-                }
-                Spacer()
-                Button(Copy.cancel) { store.back() }
-                Button(Copy.save) { store.actions?.saveForm() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(store.busy)
-            }
-            .padding(.top, 2)
         }
-        .padding(PanelLook.padding)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            if isEditing {
+                Button(Copy.delete, role: .destructive) {
+                    if let rule = store.editingRule { store.actions?.deleteRule(rule.id) }
+                }
+                .buttonStyle(HoverButtonStyle(color: .red))
+            }
+            Spacer()
+            Button(Copy.cancel) { store.back() }
+            Button(Copy.save) { store.actions?.saveForm() }
+                .buttonStyle(PanelButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(store.busy)
+        }
+    }
+}
+
+/// A checkbox with a line under it saying when to use it.
+struct HintedToggle: View {
+    let title: String
+    let hint: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(title, isOn: $isOn)
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 20)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
 struct AdvancedFields: View {
     @Bindable var store: PanelStore
+    /// The header row whose name field has the keyboard.
+    @FocusState private var focusedHeader: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle(Copy.useRegex, isOn: $store.form.useRegex)
-            if store.form.useRegex {
-                FieldBlock(label: Copy.regexHostsLabel, errors: store.formErrors.of(.regexHosts)) {
-                    TextField(Copy.regexHostsPlaceholder, text: $store.form.regexHosts)
-                        .textFieldStyle(.roundedBorder)
-                }
-                FieldBlock(label: Copy.stripPrefixLabel, errors: store.formErrors.of(.stripPrefix)) {
-                    TextField(Copy.stripPrefixPlaceholder, text: $store.form.stripPrefix)
-                        .textFieldStyle(.roundedBorder)
-                }
-            } else {
-                Toggle(Copy.stripPath, isOn: $store.form.strip)
-            }
             Toggle(Copy.keepHost, isOn: $store.form.keepHost)
-            VStack(alignment: .leading, spacing: 2) {
-                Toggle(Copy.rewriteOrigin, isOn: $store.form.rewriteOrigin)
-                Text(Copy.rewriteOriginHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 20)
-            }
+            HintedToggle(title: Copy.rewriteOrigin, hint: Copy.rewriteOriginHint, isOn: $store.form.rewriteOrigin)
             VStack(alignment: .leading, spacing: 6) {
                 Text(Copy.headersLabel)
                     .font(.caption.weight(.medium))
@@ -107,35 +136,110 @@ struct AdvancedFields: View {
                 ForEach($store.form.headers) { $header in
                     HStack(spacing: 6) {
                         TextField(Copy.headerNamePlaceholder, text: $header.name)
-                            .textFieldStyle(.roundedBorder)
+                            .panelField()
                             .frame(width: 120)
+                            .focused($focusedHeader, equals: header.id)
                         TextField(Copy.headerValuePlaceholder, text: $header.value)
-                            .textFieldStyle(.roundedBorder)
+                            .panelField()
                         Button {
                             store.removeHeaderRow(header.id)
                         } label: {
                             Image(systemName: "minus.circle")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(HoverButtonStyle(inset: 3))
                     }
                 }
                 Button {
-                    store.addHeaderRow()
+                    // One unnamed row at a time: asking again goes to it.
+                    let unnamed = store.form.headers.first { $0.name.trimmingCharacters(in: .whitespaces).isEmpty }
+                    let row = unnamed?.id ?? store.addHeaderRow()
+                    // The new row's field exists only after this update.
+                    DispatchQueue.main.async { focusedHeader = row }
                 } label: {
                     Label(Copy.addHeader, systemImage: "plus")
                         .font(.callout)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(HoverButtonStyle())
                 ForEach(store.formErrors.of(.headers), id: \.self) { message in
                     ErrorLine(message)
                 }
             }
         }
-        .toggleStyle(.checkbox)
+        .toggleStyle(PanelCheckboxStyle())
         .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
+}
+
+/// A two-way choice whose highlight slides to the chosen side.
+struct ModeSwitch: View {
+    let label: String
+    let off: String
+    let on: String
+    @Binding var isOn: Bool
+
+    /// The side under the pointer.
+    @State private var hovered: Bool?
+
+    private static let segmentWidth: CGFloat = 46
+    private static let height: CGFloat = 20
+
+    var body: some View {
+        HStack(spacing: 0) {
+            segment(off, chooses: false)
+            segment(on, chooses: true)
+        }
+        .background(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(BrandColor.color)
+                .frame(width: Self.segmentWidth, height: Self.height)
+                .offset(x: isOn ? Self.segmentWidth : 0)
+                .animation(.snappy(duration: 0.22), value: isOn)
+        }
+        .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+
+    private func segment(_ title: String, chooses value: Bool) -> some View {
+        Button { isOn = value } label: {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isOn == value ? Color.white : Color.primary.opacity(hovered == value ? 1 : 0.7))
+                .onHover { inside in
+                    if inside { hovered = value } else if hovered == value { hovered = nil }
+                }
+                .frame(width: Self.segmentWidth, height: Self.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn == value ? .isSelected : [])
+    }
+}
+
+/// The panel's text field: a quiet box whose outline takes the accent colour
+/// while it has the keys.
+private struct PanelField: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(focused ? BrandColor.color : Color.primary.opacity(0.14), lineWidth: 1)
+            }
+    }
+}
+
+extension View {
+    func panelField() -> some View { modifier(PanelField()) }
 }
 
 struct FieldBlock<Field: View>: View {
