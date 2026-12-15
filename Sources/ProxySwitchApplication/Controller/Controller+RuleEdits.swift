@@ -63,6 +63,9 @@ extension Controller {
             if let keepHost = change.keepHost { rule.keepHost = keepHost }
             if let rewriteOrigin = change.rewriteOrigin { rule.rewriteOrigin = rewriteOrigin }
             if let headers = change.headers { rule.headers = headers }
+            if let cors = change.cors { rule.cors = cors }
+            if let cacheOff = change.cacheOff { rule.cacheOff = cacheOff }
+            if let responseHeaders = change.responseHeaders { rule.responseHeaders = responseHeaders }
         }
     }
 

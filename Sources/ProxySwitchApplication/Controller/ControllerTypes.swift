@@ -233,6 +233,10 @@ public struct RuleUpdate: Equatable, Sendable {
     public var rewriteOrigin: Bool?
     /// Replaces every header.
     public var headers: [HeaderSetting]?
+    public var cors: Bool?
+    public var cacheOff: Bool?
+    /// Replaces every response header.
+    public var responseHeaders: [ResponseHeader]?
 
     public init() {}
 }

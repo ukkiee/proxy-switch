@@ -41,6 +41,9 @@ public struct Forwarding: Equatable, Sendable {
     public let rule: RuleRef
     public let destination: Destination
     public let headers: HeaderPlan
+    /// Only a forward has one: a passthrough or no match reaches the browser
+    /// as the real server sent it.
+    public let response: ResponsePlan
 }
 
 public struct Destination: Equatable, Sendable {
@@ -86,13 +89,17 @@ public struct HeaderPlan: Equatable, Sendable {
     /// Leave out every X-Forwarded-* the request carried. True for a forward
     /// target; a passthrough goes to the real server as sent.
     public let dropsForwardingHeaders: Bool
+    /// Leave out `RuleBook.cacheOffRequestHeaders`: the rule has cache off.
+    public let dropsConditionalHeaders: Bool
 
-    init(host: HostHeader, originRewrite: String?, requestOrigin: String? = nil, set: [HTTPHeaderField], dropsForwardingHeaders: Bool = false) {
+    init(host: HostHeader, originRewrite: String?, requestOrigin: String? = nil, set: [HTTPHeaderField], dropsForwardingHeaders: Bool = false,
+         dropsConditionalHeaders: Bool = false) {
         self.host = host
         self.originRewrite = originRewrite
         self.requestOrigin = requestOrigin
         self.set = set
         self.dropsForwardingHeaders = dropsForwardingHeaders
+        self.dropsConditionalHeaders = dropsConditionalHeaders
     }
 
     /// The forwarded request's headers. Origin and Referer are rewritten only
@@ -108,6 +115,7 @@ public struct HeaderPlan: Equatable, Sendable {
             let lower = field.name.lowercased()
             if replaced.contains(lower) { continue }
             if dropsForwardingHeaders, RuleBook.isForwardingHeader(lower) { continue }
+            if dropsConditionalHeaders, RuleBook.cacheOffRequestHeaders.contains(lower) { continue }
             switch lower {
             case "host":
                 sawHost = true
@@ -174,9 +182,15 @@ extension RuleBook {
                 originRewrite: rule.rule.rewriteOrigin ? destination.origin : nil,
                 requestOrigin: web.rawValue + "://" + ProxySwitchCore.authority(host: url.host, port: url.port, scheme: web),
                 set: rule.headers,
-                dropsForwardingHeaders: true
+                dropsForwardingHeaders: true,
+                dropsConditionalHeaders: rule.rule.cacheOff
             )
-            return .forward(Forwarding(rule: ref, destination: destination, headers: plan))
+            let response = ResponsePlan(
+                cors: rule.rule.cors ? CORSPolicy(hosts: routed) : nil,
+                cacheOff: rule.rule.cacheOff,
+                set: rule.rule.responseHeaders.map { HTTPHeaderField(name: $0.name, value: $0.value) }
+            )
+            return .forward(Forwarding(rule: ref, destination: destination, headers: plan, response: response))
         }
         return .noMatch
     }

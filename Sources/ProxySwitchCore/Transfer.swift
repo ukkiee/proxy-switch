@@ -115,6 +115,12 @@ public struct ImportPlan: Equatable, Sendable {
     }
 }
 
+/// Names compare without case, as HTTP reads them; the checks allow no
+/// name twice, so a set loses nothing.
+private func responseHeaderSet(_ rule: Rule) -> Set<[String]> {
+    Set(rule.responseHeaders.map { [$0.name.lowercased(), $0.value] })
+}
+
 private func lacksValues(_ rule: Rule) -> Bool {
     rule.headers.contains { $0.value == nil }
 }
@@ -125,8 +131,10 @@ private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
     return rule
 }
 
-/// Same match, target, path stripping, PAC hosts, Host and Origin options and
-/// headers. A header the incoming rule has no value for matches any value.
+/// Same match, target, path stripping, PAC hosts, Host and Origin options,
+/// headers, CORS, cache off and response headers. A request header the
+/// incoming rule has no value for matches any value; response headers always
+/// carry theirs.
 private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool {
     guard current.matchKey == incoming.matchKey,
           current.target == incoming.target,
@@ -134,6 +142,9 @@ private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool
           Set(current.pacHosts) == Set(incoming.pacHosts),
           current.rule.keepHost == incoming.rule.keepHost,
           current.rule.rewriteOrigin == incoming.rule.rewriteOrigin,
+          current.rule.cors == incoming.rule.cors,
+          current.rule.cacheOff == incoming.rule.cacheOff,
+          responseHeaderSet(current.rule) == responseHeaderSet(incoming.rule),
           current.rule.headers.count == incoming.rule.headers.count
     else { return false }
     return incoming.rule.headers.allSatisfy { header in

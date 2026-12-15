@@ -21,6 +21,15 @@ public struct Rule: Equatable, Sendable {
     public var rewriteOrigin: Bool
     /// Request headers set on the forwarded request, replacing any of the same name.
     public var headers: [HeaderSetting]
+    /// Answer CORS for pages on the rule hosts and loopback: the engine
+    /// answers their preflights and marks responses readable with cookies.
+    /// Forward targets only; see `ResponsePlan`.
+    public var cors: Bool
+    /// Leave out conditional request headers and mark the response no-store,
+    /// so the browser keeps nothing from the target once the rule is off.
+    public var cacheOff: Bool
+    /// Response headers set on what the target answers, replacing any of the same name.
+    public var responseHeaders: [ResponseHeader]
 
     public init(
         id: String,
@@ -32,7 +41,10 @@ public struct Rule: Equatable, Sendable {
         target: RuleTarget,
         keepHost: Bool = false,
         rewriteOrigin: Bool = false,
-        headers: [HeaderSetting] = []
+        headers: [HeaderSetting] = [],
+        cors: Bool = false,
+        cacheOff: Bool = false,
+        responseHeaders: [ResponseHeader] = []
     ) {
         self.id = id
         self.name = name
@@ -44,6 +56,9 @@ public struct Rule: Equatable, Sendable {
         self.keepHost = keepHost
         self.rewriteOrigin = rewriteOrigin
         self.headers = headers
+        self.cors = cors
+        self.cacheOff = cacheOff
+        self.responseHeaders = responseHeaders
     }
 }
 
@@ -77,6 +92,18 @@ public struct HeaderSetting: Equatable, Sendable {
     public var value: String?
 
     public init(name: String, value: String?) {
+        self.name = name
+        self.value = value
+    }
+}
+
+/// A header set on the response the browser gets. Unlike a request header its
+/// value goes to the browser anyway, so an export keeps it and it is never nil.
+public struct ResponseHeader: Equatable, Sendable {
+    public var name: String
+    public var value: String
+
+    public init(name: String, value: String) {
         self.name = name
         self.value = value
     }

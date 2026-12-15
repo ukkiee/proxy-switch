@@ -3,12 +3,14 @@ import ProxySwitchCore
 
 extension ProjectRules {
     /// A rules file from a repository can send this Mac's requests, cookies
-    /// included, to another server, or add headers to them. Either needs its
-    /// own allowance; rules for local targets and the real server do not.
+    /// included, to another server, or add headers to them or to the answers.
+    /// Either needs its own allowance; rules for local targets and the real
+    /// server do not, nor do CORS and cache off, which open only to the rule
+    /// hosts and loopback.
     package static func checkConsent(_ project: ProjectRules, allowRemote: Bool, allowHeaders: Bool) throws(ControlError) {
         let scopes = project.rules.map(RuleScope.init)
         let remote = allowRemote ? [] : scopes.filter(\.sendsToOtherRemote)
-        let headed = allowHeaders ? [] : scopes.filter { !$0.headerNames.isEmpty }
+        let headed = allowHeaders ? [] : scopes.filter { !$0.headerNames.isEmpty || !$0.responseHeaderNames.isEmpty }
         guard remote.isEmpty, headed.isEmpty else {
             var flags: [String] = []
             if !remote.isEmpty { flags.append("--allow-remote") }

@@ -73,6 +73,9 @@ public struct ControlService: Sendable {
             map.keepHost = try arguments.bool("keepHost") ?? false
             map.rewriteOrigin = try arguments.bool("rewriteOrigin") ?? false
             map.headers = try (arguments.strings("headers") ?? []).map(Self.header)
+            map.cors = try arguments.bool("cors") ?? false
+            map.cacheOff = try arguments.bool("cacheOff") ?? false
+            map.responseHeaders = try (arguments.strings("responseHeaders") ?? []).map(Self.responseHeader)
             try arguments.finish()
             let (rule, outcome, status) = try await controller.map(map).get()
             return .object(["outcome": .string(outcome.rawValue), "rule": JSONValue(encoding: rule), "status": status.json])
@@ -117,6 +120,13 @@ public struct ControlService: Sendable {
                 guard change.headers == nil else { throw ControlError(.usage, "headers and clearHeaders together") }
                 change.headers = []
             }
+            change.cors = try arguments.bool("cors")
+            change.cacheOff = try arguments.bool("cacheOff")
+            if let headers = try arguments.strings("responseHeaders") { change.responseHeaders = try headers.map(Self.responseHeader) }
+            if try arguments.bool("clearResponseHeaders") == true {
+                guard change.responseHeaders == nil else { throw ControlError(.usage, "responseHeaders and clearResponseHeaders together") }
+                change.responseHeaders = []
+            }
             try arguments.finish()
             guard change != RuleUpdate() else { throw ControlError(.usage, "rules set needs at least one change") }
             return .object(["rule": JSONValue(encoding: try await controller.update(reference, change).get())])
@@ -159,5 +169,11 @@ public struct ControlService: Sendable {
             throw ControlError(.usage, "a header is Name=value", detail: .string(text))
         }
         return HeaderSetting(name: String(text[..<equals]), value: String(text[text.index(after: equals)...]))
+    }
+
+    /// The same "Name=value" form; a response header always has its value.
+    static func responseHeader(_ text: String) throws(ControlError) -> ResponseHeader {
+        let parsed = try header(text)
+        return ResponseHeader(name: parsed.name, value: parsed.value ?? "")
     }
 }

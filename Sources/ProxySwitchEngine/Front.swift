@@ -341,6 +341,17 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         finishExchange(keepAlive: keepAlive)
     }
 
+    /// A response with no body and these headers; ends the exchange. Only
+    /// for a status that never has a body (204): NIO's encoder then writes
+    /// no framing, as RFC 9110 8.6 wants.
+    func sendHead(status: HTTPResponseStatus, headers fields: [HTTPHeaderField], keepAlive: Bool) {
+        var headers = HTTPHeaders(fields.map { ($0.name, $0.value) })
+        if !keepAlive { headers.add(name: "Connection", value: "close") }
+        write(.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), flush: false)
+        write(.end(nil), flush: true)
+        finishExchange(keepAlive: keepAlive)
+    }
+
     /// The response is out. Closes when either side asked to, or when the
     /// request body was still arriving (its rest cannot be told apart from a
     /// next request); otherwise starts what queued up.
@@ -501,6 +512,15 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
                 self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: logURL(url), kind: .undecidable,
                                                     rule: RequestRecord.RuleName(id: ref.id, name: ref.name), target: nil, status: Int(status.code),
                                                     durationMilliseconds: milliseconds(since: started), failure: failure.rawValue))
+            }
+            return
+        }
+        if let answer = plan.response?.preflightAnswer(method: head.method.rawValue, requestHeaders: plan.requestHeaders) {
+            let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
+            exchange = LocalExchange { [unowned self] in
+                self.sendHead(status: .noContent, headers: answer, keepAlive: keepAlive)
+                self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: plan.logURL, kind: .preflight, rule: plan.rule,
+                                                    target: nil, status: 204, durationMilliseconds: milliseconds(since: started), failure: nil))
             }
             return
         }

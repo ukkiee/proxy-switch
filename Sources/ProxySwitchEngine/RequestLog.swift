@@ -17,6 +17,9 @@ public struct RequestRecord: Codable, Equatable, Sendable {
         case refused
         /// The engine answered it itself (the reach check).
         case engine
+        /// A CORS preflight a forward rule with CORS on answered in the
+        /// engine; it never reached the target.
+        case preflight
         /// A regex rule could not be run on a URL this long; the engine
         /// refused it rather than guess where it goes.
         case undecidable

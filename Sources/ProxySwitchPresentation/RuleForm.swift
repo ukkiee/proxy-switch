@@ -202,6 +202,8 @@ public enum RuleFormCheck {
         case .headerDuplicate(let name): (.headers, Copy.headerDuplicate(name))
         case .headerValueInvalid(let name): (.headers, Copy.headerValueInvalid(name))
         case .headerValueMissing(let name): (.headers, Copy.headerValueMissing(name))
+        // The panel has no fields for these; they come from pxs or a file.
+        case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough: (.general, Copy.ruleProblem(reason))
         }
     }
 }

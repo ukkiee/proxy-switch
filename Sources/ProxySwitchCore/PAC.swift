@@ -28,11 +28,10 @@ extension RuleBook {
     /// The host patterns whose traffic has to pass through the engine: those of
     /// enabled rules that send somewhere, or that pass through while setting
     /// headers. A passthrough rule without headers adds none, since it only
-    /// carves an exception out of hosts another rule already sends. The PAC file
-    /// and the engine's choice to open a CONNECT both read this one list.
-    public var routedHostPatterns: [HostPattern] {
-        compiled.filter { $0.rule.enabled && ($0.target != .passthrough || !$0.headers.isEmpty) }.flatMap(\.pacHosts)
-    }
+    /// carves an exception out of hosts another rule already sends. The PAC file,
+    /// the engine's choice to open a CONNECT and the CORS origin check all read
+    /// this one list.
+    public var routedHostPatterns: [HostPattern] { routed }
 
     /// Whether the engine should look inside a connection to `host`: the
     /// same hosts the PAC file sends to it.

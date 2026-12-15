@@ -75,6 +75,9 @@ final class FakeServer: @unchecked Sendable {
         case pushedEvents
         /// This many 103 Early Hints heads, then nothing.
         case informational(Int)
+        /// 200 with these header lines ("Name: value"), then this body with
+        /// its length, keep-alive.
+        case headers([String], body: String)
     }
 
     let channel: Channel
@@ -245,6 +248,8 @@ private final class FakeHandler: ChannelInboundHandler {
             if request.header("Expect")?.lowercased() == "100-continue" { _ = write(context, "HTTP/1.1 100 Continue\r\n\r\n") }
             bodyLeft = Int(request.header("Content-Length") ?? "") ?? 0
             takeBody(context, rest)
+        case .headers(let lines, let body):
+            _ = write(context, "HTTP/1.1 200 OK\r\n" + lines.map { $0 + "\r\n" }.joined() + "Content-Length: \(body.utf8.count)\r\n\r\n" + body)
         case .informational(let count):
             for _ in 0..<count { _ = write(context, "HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\n") }
         case .pushedEvents:

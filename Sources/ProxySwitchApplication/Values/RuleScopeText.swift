@@ -15,6 +15,9 @@ public enum RuleScopeText {
             "headerNames": .array(scope.headerNames.map(JSONValue.string)),
             "keepHost": .bool(scope.keepHost),
             "rewriteOrigin": .bool(scope.rewriteOrigin),
+            "cors": .bool(scope.cors),
+            "cacheOff": .bool(scope.cacheOff),
+            "responseHeaderNames": .array(scope.responseHeaderNames.map(JSONValue.string)),
             "stripPath": scope.stripPath.map(JSONValue.string) ?? .null,
             "enabled": .bool(scope.enabled),
         ])
@@ -36,6 +39,10 @@ public enum RuleScopeText {
         if !headers.isEmpty { details.append("sets headers " + headers.joined(separator: ", ") + " (values hidden)") }
         if scope["keepHost"]?.bool == true { details.append("keeps Host") }
         if scope["rewriteOrigin"]?.bool == true { details.append("rewrites Origin") }
+        let responseHeaders = (scope["responseHeaderNames"]?.array ?? []).compactMap(\.string)
+        if !responseHeaders.isEmpty { details.append("sets response headers " + responseHeaders.joined(separator: ", ")) }
+        if scope["cors"]?.bool == true { details.append("answers CORS for rule hosts and localhost") }
+        if scope["cacheOff"]?.bool == true { details.append("cache off") }
         if let strip = scope["stripPath"]?.string { details.append("strips " + strip) }
         details.append(scope["enabled"]?.bool == true ? "on" : "off")
         return line + " · " + details.joined(separator: " · ")

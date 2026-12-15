@@ -69,6 +69,11 @@ struct UpstreamPlan {
     /// scheme://authority of where it goes, for the log and the error page.
     let target: String
     let logURL: String
+    /// A forward rule's response changes; nil when there are none.
+    let response: ResponsePlan?
+    /// The browser's headers before the rule changed them, for CORS to
+    /// judge the page that asked.
+    let requestHeaders: [HTTPHeaderField]
 
     enum Routing {
         case upstream(UpstreamPlan)
@@ -80,6 +85,8 @@ struct UpstreamPlan {
                       upstreamTLS: NIOSSLContext) -> Routing {
         let upgrade = url.scheme.isWebSocket
         var fields = requestFieldsWithoutHopByHop(clientHead.headers, keepUpgrade: upgrade)
+        let asSent = fields
+        var response: ResponsePlan?
         var scheme = url.scheme
         var host = url.host
         var port = url.port
@@ -92,6 +99,7 @@ struct UpstreamPlan {
         case .forward(let forwarding):
             let destination = forwarding.destination
             fields = forwarding.headers.apply(to: fields)
+            if !forwarding.response.changesNothing { response = forwarding.response }
             (scheme, host, port, path, query) = (destination.scheme, destination.host, destination.port, destination.path, destination.query)
             kind = .forward
             rule = RequestRecord.RuleName(id: forwarding.rule.id, name: forwarding.rule.name)
@@ -130,7 +138,9 @@ struct UpstreamPlan {
             kind: kind,
             rule: rule,
             target: scheme.rawValue + "://" + authority,
-            logURL: ProxySwitchEngine.logURL(url)
+            logURL: ProxySwitchEngine.logURL(url),
+            response: response,
+            requestHeaders: asSent
         ))
     }
 }
@@ -377,6 +387,10 @@ final class ProxyExchange: Exchange {
             upgraded = true
         } else {
             out.headers = responseHeadersWithoutHopByHop(head.headers, keepAlive: keepClient)
+            if let response = plan.response {
+                let fields = out.headers.map { HTTPHeaderField(name: $0.name, value: $0.value) }
+                out.headers = HTTPHeaders(response.apply(to: fields, requestHeaders: plan.requestHeaders).map { ($0.name, $0.value) })
+            }
         }
         front.write(.head(out), flush: true)
     }

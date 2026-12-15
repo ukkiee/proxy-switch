@@ -161,6 +161,9 @@ public enum Copy {
         case .headerDuplicate(let name): headerDuplicate(name)
         case .headerValueInvalid(let name): headerValueInvalid(name)
         case .headerValueMissing(let name): headerValueMissing(name)
+        case .responseHeader(let name, let problem): responseHeaderProblem(name, problem)
+        case .responseHeadersTooMany: responseHeadersTooMany
+        case .responseOptionsOnPassthrough: responseOptionsOnPassthrough
         }
     }
 
@@ -292,6 +295,23 @@ public enum Copy {
     public static func headerValueInvalid(_ name: String) -> String { t("\(name) 헤더 값에 줄바꿈을 넣을 수 없어요", "The \(name) header value can’t contain line breaks") }
     public static func headerValueMissing(_ name: String) -> String { t("\(name) 헤더 값을 채워 주세요", "Enter a value for the \(name) header") }
     public static var idProblem: String { t("규칙 식별자에 문제가 있어요", "A rule ID isn’t valid") }
+    public static func responseHeaderProblem(_ name: String, _ problem: ResponseHeaderProblem) -> String {
+        switch problem {
+        case .nameInvalid: t("응답 헤더 이름을 쓸 수 없어요: \(name)", "Invalid response header name: \(name)")
+        case .forbidden: t("\(name) 응답 헤더는 바꿀 수 없어요", "The \(name) response header can’t be changed")
+        case .duplicate: t("\(name) 응답 헤더가 두 번 있어요", "The \(name) response header appears twice")
+        case .valueInvalid: t("\(name) 응답 헤더 값에 줄바꿈을 넣을 수 없어요", "The \(name) response header value can’t contain line breaks")
+        case .valueTooLong:
+            t("\(name) 응답 헤더 값은 \(RuleBook.responseHeaderValueLimit)바이트까지예요", "The \(name) response header value is limited to \(RuleBook.responseHeaderValueLimit) bytes")
+        case .overridesCacheOff: t("캐시 끄기와 \(name) 응답 헤더는 함께 쓸 수 없어요", "Cache off and the \(name) response header can’t be used together")
+        }
+    }
+    public static var responseHeadersTooMany: String {
+        t("응답 헤더는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can set at most \(RuleBook.responseHeaderLimit) response headers")
+    }
+    public static var responseOptionsOnPassthrough: String {
+        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더를 쓸 수 없어요", "A keep-real-server rule can’t use CORS, cache off or response headers")
+    }
 
     // MARK: Settings
 

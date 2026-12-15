@@ -2,7 +2,7 @@ import Foundation
 
 /// What one rule takes over and where it sends it, in the terms a person
 /// judges a received rule by: the hosts it intercepts, the target, the
-/// headers it sets and the options that change the request. The app's import
+/// headers it sets and the options that change the request and the response. The app's import
 /// preview and `pxs import` / `pxs on --config` all read this one summary.
 public struct RuleScope: Equatable, Sendable {
     public struct Host: Equatable, Sendable {
@@ -29,6 +29,10 @@ public struct RuleScope: Equatable, Sendable {
     public let headerNames: [String]
     public let keepHost: Bool
     public let rewriteOrigin: Bool
+    public let cors: Bool
+    public let cacheOff: Bool
+    /// Names only, like `headerNames`, so one summary shape serves both.
+    public let responseHeaderNames: [String]
     /// The path taken off the front before forwarding, if any.
     public let stripPath: String?
     public let enabled: Bool
@@ -48,6 +52,9 @@ public struct RuleScope: Equatable, Sendable {
         keepHost = rule.keepHost
         rewriteOrigin = rule.rewriteOrigin
         headerNames = rule.headers.map(\.name)
+        cors = rule.cors
+        cacheOff = rule.cacheOff
+        responseHeaderNames = rule.responseHeaders.map(\.name)
         switch rule.match {
         case .pattern(let text, let strip):
             match = text

@@ -40,7 +40,29 @@ public struct RuleProblem: Equatable, Sendable {
         case headerValueInvalid(String)
         /// An enabled rule with a header whose value an export left out.
         case headerValueMissing(String)
+        /// A response header the rule may not carry, and why.
+        case responseHeader(String, ResponseHeaderProblem)
+        /// More than `RuleBook.responseHeaderLimit` response headers.
+        case responseHeadersTooMany
+        /// CORS, cache off or response headers on a passthrough rule: the real
+        /// server's answers reach the browser unchanged.
+        case responseOptionsOnPassthrough
     }
+}
+
+public enum ResponseHeaderProblem: Equatable, Sendable {
+    /// Not an RFC 9110 token.
+    case nameInvalid
+    /// `RuleBook.isForbiddenResponseHeader`.
+    case forbidden
+    case duplicate
+    /// CR, LF or NUL in the value.
+    case valueInvalid
+    /// Longer than `RuleBook.responseHeaderValueLimit` UTF-8 bytes.
+    case valueTooLong
+    /// One of `RuleBook.cacheOffResponseHeaders` on a rule with cache off:
+    /// which of the two wins would be a guess.
+    case overridesCacheOff
 }
 
 public struct RuleProblems: Error, Equatable, Sendable {
@@ -53,6 +75,9 @@ public struct RuleProblems: Error, Equatable, Sendable {
 public struct RuleBook: Sendable {
     public let config: ConfigFile
     let compiled: [CompiledRule]
+    /// `routedHostPatterns`, worked out once: every CONNECT and every CORS
+    /// origin check reads it.
+    let routed: [HostPattern]
 
     public static let nameLimit = 80
     public static let noteLimit = 200
@@ -82,11 +107,42 @@ public struct RuleBook: Sendable {
         name.lowercased().hasPrefix("x-forwarded-")
     }
 
+    /// Our own limits, not a standard's: enough for a dev setup, small enough
+    /// that a pasted file cannot grow every response without bound.
+    public static let responseHeaderLimit = 32
+    public static let responseHeaderValueLimit = 4096
+
+    /// Response header names a rule may not set. Framing and hop-by-hop
+    /// headers would break the connection; Location and Set-Cookie carry
+    /// addresses, which rewriting is not this; Content-Encoding would misname
+    /// a body the engine passes through as it came.
+    public static let responseForbiddenHeaders: Set<String> = transportHeaders.union([
+        "content-encoding", "set-cookie", "location", "proxy-authenticate",
+    ])
+
+    /// Also every Access-Control-* name: CORS opens only through `Rule.cors`,
+    /// so no rule can open it to any origin by hand.
+    public static func isForbiddenResponseHeader(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return responseForbiddenHeaders.contains(lower) || lower.hasPrefix(corsHeaderPrefix)
+    }
+
+    static let corsHeaderPrefix = "access-control-"
+
+    /// What cache off takes out of a response, before it adds Cache-Control: no-store.
+    public static let cacheOffResponseHeaders: Set<String> = ["cache-control", "etag", "last-modified", "expires"]
+
+    /// What cache off takes out of a request, so the target answers in full
+    /// rather than 304. If-Match and If-Range stay: writes and range requests
+    /// rely on them being right.
+    public static let cacheOffRequestHeaders: Set<String> = ["if-none-match", "if-modified-since"]
+
     public init(_ config: ConfigFile) throws(RuleProblems) {
         let (compiled, problems) = Self.compileAll(config.rules, allowingMissingHeaderValues: false)
         guard problems.isEmpty else { throw RuleProblems(problems: problems) }
         self.config = config
         self.compiled = compiled
+        self.routed = compiled.filter { $0.rule.enabled && ($0.target != .passthrough || !$0.headers.isEmpty) }.flatMap(\.pacHosts)
     }
 
     public static func problems(in config: ConfigFile) -> [RuleProblem] {
@@ -177,9 +233,35 @@ public struct RuleBook: Sendable {
             }
         }
 
+        reasons += responseProblems(rule)
+
         guard reasons.isEmpty, let matcher, let target else { return (nil, reasons) }
         let fields = rule.headers.compactMap { header in header.value.map { HTTPHeaderField(name: header.name, value: $0) } }
         return (CompiledRule(index: index, rule: rule, matcher: matcher, matchKey: matchKey, pacHosts: pacHosts, stripPrefix: strip, target: target, headers: fields), [])
+    }
+
+    static func responseProblems(_ rule: Rule) -> [RuleProblem.Reason] {
+        var reasons: [RuleProblem.Reason] = []
+        if rule.target == .passthrough, rule.cors || rule.cacheOff || !rule.responseHeaders.isEmpty {
+            reasons.append(.responseOptionsOnPassthrough)
+        }
+        if rule.responseHeaders.count > responseHeaderLimit { reasons.append(.responseHeadersTooMany) }
+        var seen = Set<String>()
+        for header in rule.responseHeaders {
+            let lower = header.name.lowercased()
+            guard isToken(header.name) else {
+                reasons.append(.responseHeader(header.name, .nameInvalid))
+                continue
+            }
+            if isForbiddenResponseHeader(lower) { reasons.append(.responseHeader(header.name, .forbidden)) }
+            if !seen.insert(lower).inserted { reasons.append(.responseHeader(header.name, .duplicate)) }
+            if rule.cacheOff, cacheOffResponseHeaders.contains(lower) { reasons.append(.responseHeader(header.name, .overridesCacheOff)) }
+            if header.value.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\0" }) {
+                reasons.append(.responseHeader(header.name, .valueInvalid))
+            }
+            if header.value.utf8.count > responseHeaderValueLimit { reasons.append(.responseHeader(header.name, .valueTooLong)) }
+        }
+        return reasons
     }
 
     static func isValidName(_ name: String) -> Bool {

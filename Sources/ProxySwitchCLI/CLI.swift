@@ -58,14 +58,16 @@ public struct CLIInvocation: Equatable, Sendable {
 public enum CLIParser {
     public static let usage = """
     usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
-                   [--regex --host H ... [--strip-prefix /p]]
+                   [--cors] [--cache-off] [--response-header K=V ...] [--regex --host H ... [--strip-prefix /p]]
            pxs unmap <pattern|name|id>
            pxs on [--config <project rules file> [--allow-remote] [--allow-headers]] | pxs off | pxs status | pxs log | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
+                                [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
+    --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off and --response-header need a non-passthrough target
     """
 
     public static func parse(_ arguments: [String]) throws(ControlError) -> CLIInvocation {
@@ -95,8 +97,8 @@ public enum CLIParser {
             if file == nil, allowRemote || allowHeaders { throw ControlError(.usage, "--allow-remote and --allow-headers go with --config") }
             return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders)
         case "map":
-            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix"], repeated: ["--header", "--host"],
-                                  switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex"])
+            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix"], repeated: ["--header", "--host", "--response-header"],
+                                  switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off"])
             var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
             if let note = flags.value("--note") { arguments["note"] = .string(note) }
@@ -105,7 +107,12 @@ public enum CLIParser {
             if flags.has("--keep-host") { arguments["keepHost"] = .bool(true) }
             if flags.has("--rewrite-origin") { arguments["rewriteOrigin"] = .bool(true) }
             if flags.has("--regex") { arguments["regex"] = .bool(true) }
+            if flags.has("--cors") { arguments["cors"] = .bool(true) }
+            if flags.has("--cache-off") { arguments["cacheOff"] = .bool(true) }
             if !flags.all("--header").isEmpty { arguments["headers"] = .array(flags.all("--header").map(JSONValue.string)) }
+            if !flags.all("--response-header").isEmpty {
+                arguments["responseHeaders"] = .array(flags.all("--response-header").map(JSONValue.string))
+            }
             if !flags.all("--host").isEmpty { arguments["hosts"] = .array(flags.all("--host").map(JSONValue.string)) }
             return .request(ControlRequest(command: "map", arguments: arguments))
         case "unmap":
@@ -143,9 +150,10 @@ public enum CLIParser {
             guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
             return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
         case "set":
-            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note"], repeated: ["--header"],
+            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note"], repeated: ["--header", "--response-header"],
                                   switches: ["--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
-                                             "--rewrite-origin", "--no-rewrite-origin", "--no-headers"])
+                                             "--rewrite-origin", "--no-rewrite-origin", "--no-headers", "--cors", "--no-cors",
+                                             "--cache-off", "--no-cache-off", "--no-response-headers"])
             var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0])]
             if let target = flags.value("--target") { arguments["target"] = .string(target) }
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
@@ -153,13 +161,21 @@ public enum CLIParser {
             if let note = flags.value("--note") { arguments["note"] = .string(note) }
             if flags.has("--no-note") { arguments["clearNote"] = .bool(true) }
             for (on, off, key) in [("--strip", "--no-strip", "strip"), ("--keep-host", "--no-keep-host", "keepHost"),
-                                   ("--rewrite-origin", "--no-rewrite-origin", "rewriteOrigin")] {
+                                   ("--rewrite-origin", "--no-rewrite-origin", "rewriteOrigin"), ("--cors", "--no-cors", "cors"),
+                                   ("--cache-off", "--no-cache-off", "cacheOff")] {
                 if flags.has(on), flags.has(off) { throw ControlError(.usage, "\(on) and \(off) together") }
                 if flags.has(on) { arguments[key] = .bool(true) }
                 if flags.has(off) { arguments[key] = .bool(false) }
             }
             if !flags.all("--header").isEmpty { arguments["headers"] = .array(flags.all("--header").map(JSONValue.string)) }
             if flags.has("--no-headers") { arguments["clearHeaders"] = .bool(true) }
+            if !flags.all("--response-header").isEmpty, flags.has("--no-response-headers") {
+                throw ControlError(.usage, "--response-header and --no-response-headers together")
+            }
+            if !flags.all("--response-header").isEmpty {
+                arguments["responseHeaders"] = .array(flags.all("--response-header").map(JSONValue.string))
+            }
+            if flags.has("--no-response-headers") { arguments["clearResponseHeaders"] = .bool(true) }
             return .request(ControlRequest(command: "rules.set", arguments: arguments))
         default:
             throw ControlError(.usage, "unknown rules subcommand: \(sub)")
@@ -340,7 +356,7 @@ public enum PXSCLI {
                 if let reason = detail["error"]?.string { text += "\n  " + reason }
                 text += "\n  run pxs restore again; if it keeps failing, check System Settings > Network > Proxies"
             } else if error.kind == .projectNeedsApproval, let detail = error.detail {
-                for (key, label) in [("otherRemote", "sends to another server"), ("headers", "sets request headers")] {
+                for (key, label) in [("otherRemote", "sends to another server"), ("headers", "sets headers")] {
                     for scope in detail[key]?.array ?? [] { text += "\n  \(label): " + RuleScopeText.line(scope) }
                 }
             } else if let detail = error.detail {
@@ -453,6 +469,12 @@ public enum PXSCLI {
         let state = rule["enabled"]?.bool == true ? "on" : "off"
         let name = rule["name"]?.string.map { " [\($0)]" } ?? ""
         let note = rule["note"]?.string.map { " \"\($0)\"" } ?? ""
-        return "\(match) → \(target) (\(state))\(name)\(note)"
+        var response: [String] = []
+        if rule["cors"]?.bool == true { response.append("cors") }
+        if rule["cacheOff"]?.bool == true { response.append("cache off") }
+        let headers = (rule["responseHeaders"]?.array ?? []).compactMap { $0["name"]?.string }
+        if !headers.isEmpty { response.append("response headers " + headers.joined(separator: ", ")) }
+        let options = response.map { " · " + $0 }.joined()
+        return "\(match) → \(target) (\(state))\(name)\(note)\(options)"
     }
 }

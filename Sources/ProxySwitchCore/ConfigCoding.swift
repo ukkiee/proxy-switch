@@ -99,6 +99,7 @@ extension ConfigFile: Codable {
 extension Rule: Codable {
     enum Keys: String, CodingKey {
         case id, name, note, enabled, source, match, target, keepHost, rewriteOrigin, headers
+        case cors, cacheOff, responseHeaders
     }
 
     public init(from decoder: any Decoder) throws {
@@ -113,6 +114,9 @@ extension Rule: Codable {
         keepHost = try container.decodeIfPresent(Bool.self, forKey: .keepHost) ?? false
         rewriteOrigin = try container.decodeIfPresent(Bool.self, forKey: .rewriteOrigin) ?? false
         headers = try container.decodeIfPresent([HeaderSetting].self, forKey: .headers) ?? []
+        cors = try container.decodeIfPresent(Bool.self, forKey: .cors) ?? false
+        cacheOff = try container.decodeIfPresent(Bool.self, forKey: .cacheOff) ?? false
+        responseHeaders = try container.decodeIfPresent([ResponseHeader].self, forKey: .responseHeaders) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -127,6 +131,11 @@ extension Rule: Codable {
         try container.encode(keepHost, forKey: .keepHost)
         try container.encode(rewriteOrigin, forKey: .rewriteOrigin)
         try container.encode(headers, forKey: .headers)
+        // Written only when set: a file that uses none of them reads the same
+        // as before they existed, byte for byte.
+        if cors { try container.encode(cors, forKey: .cors) }
+        if cacheOff { try container.encode(cacheOff, forKey: .cacheOff) }
+        if !responseHeaders.isEmpty { try container.encode(responseHeaders, forKey: .responseHeaders) }
     }
 }
 
@@ -192,6 +201,22 @@ extension RuleTarget: Codable {
         case .passthrough:
             try container.encode(Kind.passthrough.rawValue, forKey: .kind)
         }
+    }
+}
+
+extension ResponseHeader: Codable {
+    enum Keys: String, CodingKey { case name, value }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        name = try container.decode(String.self, forKey: .name)
+        value = try container.decode(String.self, forKey: .value)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(value, forKey: .value)
     }
 }
 
