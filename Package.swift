@@ -47,7 +47,9 @@ let package = Package(
         // keychain, PATH folders and network changes arrive through protocols.
         // AppSetup/ holds the use cases only the app runs: certificate setup and
         // the pxs links. Paths.swift stays at the folder's top: scripts/bundle.sh
-        // reads the bundle ID there.
+        // reads the bundle ID there. Controller/ is one actor: its state and
+        // serial execution live in Controller.swift, each use case in a
+        // Controller+<UseCase>.swift extension.
         .target(
             name: "ProxySwitchApplication",
             dependencies: ["ProxySwitchCore"]

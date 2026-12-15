@@ -1,0 +1,31 @@
+import Foundation
+import ProxySwitchCore
+
+extension Controller {
+    // MARK: The settings file changed on disk
+
+    func settingsFileChanged() async {
+        await serial {
+            guard !stopping else { return }
+            switch settings.load() {
+            case .loaded(let fresh):
+                settingsFileSeen = true
+                saveBlocked = false
+                configIssue = nil
+                guard fresh != config else { return }
+                if let project, case .failure(let error) = check(ConfigFile(rules: fresh.rules + project.rules)) {
+                    configIssue = ConfigIssue(kind: .rejectedEdit, detail: error.message)
+                    return
+                }
+                _ = await commit(fresh, save: false)
+            case .missing:
+                guard settingsFileSeen else { return }
+                configIssue = ConfigIssue(kind: .fileMissing, detail: env.paths.settings)
+            case .unreadable(let failure):
+                configIssue = ConfigIssue(kind: .rejectedEdit, detail: "\(failure)")
+            case .invalid(let error):
+                configIssue = ConfigIssue(kind: .rejectedEdit, detail: "\(error)", read: .invalid(error))
+            }
+        }
+    }
+}

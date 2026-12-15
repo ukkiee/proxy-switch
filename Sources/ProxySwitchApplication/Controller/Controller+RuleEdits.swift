@@ -1,0 +1,126 @@
+import Foundation
+import ProxySwitchCore
+
+extension Controller {
+    public func map(_ request: MapRequest) async -> Result<(Rule, MapOutcome, ControllerStatus), ControlError> {
+        await change {
+            let edited: (ConfigFile, Rule, MapOutcome)
+            do throws(ControlError) { edited = try RuleEdits.map(request, into: config, newID: env.newID) } catch { return .failure(error) }
+            if case .failure(let error) = await commit(edited.0, save: true) { return .failure(error) }
+            if power != .on {
+                if case .failure(let error) = await turnOnNow(project: project) { return .failure(error) }
+            }
+            return .success((edited.1, edited.2, snapshot()))
+        }
+    }
+
+    /// The panel's "추가": appends the rule as written, through the same checks
+    /// as every save. Unlike `map`, routing stays as it is.
+    public func add(_ rule: Rule) async -> Result<Rule, ControlError> {
+        await change {
+            if case .failure(let error) = await commit(ConfigFile(rules: config.rules + [rule]), save: true) { return .failure(error) }
+            return .success(rule)
+        }
+    }
+
+    /// The panel's edit screen: the rule with this id becomes `rule`, in place.
+    public func replace(id: String, with rule: Rule) async -> Result<Rule, ControlError> {
+        await change {
+            var rules = config.rules
+            guard let index = rules.firstIndex(where: { $0.id == id }) else {
+                return .failure(ControlError(.notFound, "no rule has this id", detail: .string(id)))
+            }
+            rules[index] = rule
+            if case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+            return .success(rule)
+        }
+    }
+
+    public func unmap(_ reference: String) async -> Result<Rule, ControlError> {
+        await change {
+            var rules = config.rules
+            let index: Int
+            do throws(ControlError) { index = try RuleEdits.find(reference, in: rules) } catch { return .failure(error) }
+            let removed = rules.remove(at: index)
+            if case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+            return .success(removed)
+        }
+    }
+
+    public func setEnabled(_ reference: String, _ enabled: Bool) async -> Result<Rule, ControlError> {
+        await editRule(reference) { rule throws(ControlError) in rule.enabled = enabled }
+    }
+
+    public func update(_ reference: String, _ change: RuleUpdate) async -> Result<Rule, ControlError> {
+        await editRule(reference) { rule throws(ControlError) in
+            if let target = change.target { rule.target = try RuleEdits.target(target) }
+            if let name = change.name { rule.name = name }
+            if let note = change.note { rule.note = RuleBook.normalizedNote(note) }
+            if let strip = change.strip {
+                guard case .pattern(let text, _) = rule.match else { throw ControlError(.usage, "--strip is for pattern rules") }
+                rule.match = .pattern(text, stripPath: strip)
+            }
+            if let keepHost = change.keepHost { rule.keepHost = keepHost }
+            if let rewriteOrigin = change.rewriteOrigin { rule.rewriteOrigin = rewriteOrigin }
+            if let headers = change.headers { rule.headers = headers }
+        }
+    }
+
+    private func editRule(_ reference: String, _ edit: (inout Rule) throws(ControlError) -> Void) async -> Result<Rule, ControlError> {
+        await change {
+            var rules = config.rules
+            do throws(ControlError) {
+                let index = try RuleEdits.find(reference, in: rules)
+                try edit(&rules[index])
+                if case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+                return .success(rules[index])
+            } catch {
+                return .failure(error)
+            }
+        }
+    }
+
+    /// `position` counts from 1, as the list shows it.
+    public func move(_ reference: String, to position: Int) async -> Result<[Rule], ControlError> {
+        await change {
+            var rules = config.rules
+            let index: Int
+            do throws(ControlError) { index = try RuleEdits.find(reference, in: rules) } catch { return .failure(error) }
+            guard (1...rules.count).contains(position) else {
+                return .failure(ControlError(.usage, "position must be between 1 and \(rules.count)"))
+            }
+            let rule = rules.remove(at: index)
+            rules.insert(rule, at: position - 1)
+            if case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+            return .success(rules)
+        }
+    }
+
+    /// `apply` false only plans: what the import would add, skip and hold
+    /// back, with nothing saved. `previewedAt`: the `revision` the person's
+    /// preview was made from; when the rules changed since, nothing is applied.
+    public func importRules(_ data: Data, replace: Bool, apply: Bool = true, previewedAt: Int? = nil) async -> Result<ImportPlan, ControlError> {
+        let body = { () async -> Result<ImportPlan, ControlError> in
+            if apply, let previewedAt, previewedAt != self.revision {
+                return .failure(ControlError(.changedSincePreview, "the rules changed after the preview; preview again",
+                                             detail: .object(["previewed": .int(previewedAt), "now": .int(self.revision)])))
+            }
+            let plan: ImportPlan
+            do {
+                plan = try ImportPlan.make(importing: data, into: self.config.rules, mode: replace ? .replace : .append, newID: self.env.newID)
+            } catch {
+                return .failure(ControlError(.invalidRule, "the file is not a rules file that passes the checks", detail: .string("\(error)")))
+            }
+            guard apply else { return .success(plan) }
+            if case .failure(let error) = await self.commit(ConfigFile(rules: plan.result), save: true) { return .failure(error) }
+            return .success(plan)
+        }
+        return apply ? await change(body) : await serial(body)
+    }
+
+    public func exportRules(omitHeaderValues: Bool) async -> (Data, carriesHeaderValues: Bool) {
+        await serial {
+            (RuleExport.export(config.rules, headerValues: omitHeaderValues ? .omit : .include), RuleExport.carriesHeaderValues(config.rules))
+        }
+    }
+}
