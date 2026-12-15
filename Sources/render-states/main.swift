@@ -6,29 +6,42 @@ import ProxySwitchUI
 import SwiftUI
 
 /// Draws the panel's states, the onboarding steps and the menu-bar icons as
-/// PNGs from made-up data, dark and light: `render-states <folder>`.
+/// PNGs from made-up data, dark and light:
+/// `render-states <folder> [--language ko|en]`, Korean when no language is given.
 ///
 /// Glass cannot be drawn offscreen, so the panel sits on a flat stand-in
 /// over a fixed backdrop. Controls are AppKit-backed, so every picture is
 /// drawn by a hosting view in a window that is never shown.
 
-let arguments = CommandLine.arguments.dropFirst()
-guard let folder = arguments.first else {
-    FileHandle.standardError.write(Data("usage: render-states <folder>\n".utf8))
+let usage = "usage: render-states <folder> [--language ko|en]\n"
+let arguments = Array(CommandLine.arguments.dropFirst())
+let language: Language
+switch arguments.count {
+case 1:
+    language = .korean
+case 3 where arguments[1] == "--language":
+    guard let given = Language(rawValue: arguments[2]) else {
+        FileHandle.standardError.write(Data(usage.utf8))
+        exit(2)
+    }
+    language = given
+default:
+    FileHandle.standardError.write(Data(usage.utf8))
     exit(2)
 }
+let folder = arguments[0]
 try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
 
 enum Fake {
-    static let rules: [Rule] = [
+    static var rules: [Rule] { [
         Rule(id: "r-1", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)),
-        Rule(id: "r-2", note: "결제 API는 스테이징 서버로 보내 확인", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://staging.example.com"),
+        Rule(id: "r-2", note: Language.current.text("결제 API는 스테이징 서버로 보내 확인", "Check the payments API on staging"), match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://staging.example.com"),
              rewriteOrigin: true, headers: [HeaderSetting(name: "X-Debug", value: "1")]),
         Rule(id: "r-3", enabled: false, source: .cli, match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
         Rule(id: "r-4", source: .cli,
              match: .pattern("preview-branch-feature-login.review.example.com/dashboard/settings/team", stripPath: false),
              target: .local(port: 5173)),
-    ]
+    ] }
 
     /// More rules than the main screen shows at once, so its list scrolls.
     static var manyRules: [Rule] {
@@ -152,7 +165,7 @@ func allCases() -> [RenderCase] { [
             store.openAdd()
             store.form.pattern = "shop.example.com/cart"
             store.form.target = "3000"
-            store.form.note = String(repeating: "장바구니 화면을 로컬에서 고칠 때 ", count: 12)
+            store.form.note = String(repeating: Language.current.text("장바구니 화면을 로컬에서 고칠 때 ", "While fixing the cart page locally "), count: 12)
             store.formErrors.add(.note, Copy.noteInvalid)
         }
     },
@@ -299,7 +312,9 @@ func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
     return copy
 }
 
-try MainActor.assumeIsolated {
+// Every picture is drawn inside this binding, so Copy and the made-up notes
+// read the asked-for language.
+try Language.$current.withValue(language) { try MainActor.assumeIsolated {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     // A misspelt symbol draws nothing at all; the table is checked here.
@@ -329,4 +344,4 @@ try MainActor.assumeIsolated {
         try renderIcons(scheme, to: path)
         print(path)
     }
-}
+} }

@@ -26,6 +26,7 @@ let package = Package(
     targets: [
         // No AppKit, SwiftUI, Network or NIO here: the file system arrives through
         // the FileSystem protocol, so the whole target runs under swift test with fakes.
+        // Language decides Korean or English once, for the app and the engine alike.
         .target(name: "ProxySwitchCore"),
         .target(
             name: "ProxySwitchEngine",
@@ -74,7 +75,8 @@ let package = Package(
         ),
         // What the app shows, computed without AppKit or SwiftUI so it runs
         // under swift test: icon states, status lines, rule rows, forms,
-        // onboarding steps, notifications, the import preview.
+        // onboarding steps, notifications, the import preview. Every sentence is
+        // in Copy, Korean and English side by side.
         .target(
             name: "ProxySwitchPresentation",
             dependencies: ["ProxySwitchApplication", "ProxySwitchCore"]
@@ -104,7 +106,8 @@ let package = Package(
             dependencies: ["ProxySwitchShell", "ProxySwitchPresentation", "ProxySwitchAdapters", "ProxySwitchApplication", "ProxySwitchCore"],
             path: "tests/ProxySwitchAppSmoke"
         ),
-        // Draws the panel's states as PNGs from made-up data, for design review.
+        // Draws the panel's states as PNGs from made-up data, in Korean or
+        // English (--language), for design review.
         .executableTarget(
             name: "render-states",
             dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchApplication", "ProxySwitchCore"]

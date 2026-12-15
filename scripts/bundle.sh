@@ -47,12 +47,17 @@ ln -s ../../MacOS/pxs "$app/Contents/Resources/bin/pxs"
 ln -s ../../MacOS/pxs "$app/Contents/Resources/bin/proxy-switch"
 cp "$icon" "$app/Contents/Resources/AppIcon.icns"
 
+# The app words itself in code (Language in ProxySwitchCore), not in .lproj
+# folders: CFBundleLocalizations tells AppKit which languages it handles, so
+# windows the system draws for it (notification permission, file panels)
+# follow the same choice. English is the fallback, as in the app.
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleDevelopmentRegion</key><string>ko</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>
     <key>CFBundleExecutable</key><string>ProxySwitchApp</string>
     <key>CFBundleIdentifier</key><string>$bundle_id</string>
     <key>CFBundleName</key><string>$name</string>

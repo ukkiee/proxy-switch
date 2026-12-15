@@ -1,3 +1,4 @@
+import ProxySwitchCore
 import ProxySwitchEngine
 import ProxySwitchPresentation
 import Testing
@@ -12,5 +13,14 @@ import Testing
             #expect(Copy.logFailure(failure.rawValue) != failure.rawValue, "\(failure)")
         }
         #expect(Copy.logFailure("somethingNew") == "somethingNew")
+    }
+
+    @Test func everyEngineFailureIsWordedInEnglishToo() {
+        for failure in RequestFailure.allCases {
+            let english = Language.$current.withValue(.english) { Copy.logFailure(failure.rawValue) }
+            let korean = Language.$current.withValue(.korean) { Copy.logFailure(failure.rawValue) }
+            #expect(!LanguageWordsTests.hasHangul(english), "\(failure): \(english)")
+            #expect(LanguageWordsTests.hasHangul(korean), "\(failure): \(korean)")
+        }
     }
 }

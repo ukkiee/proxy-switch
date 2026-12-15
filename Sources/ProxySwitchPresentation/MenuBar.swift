@@ -40,13 +40,7 @@ public enum IconLooks {
     }
 
     public static func accessibilityLabel(_ state: IconState) -> String {
-        switch state {
-        case .off: "Proxy Switch, 꺼짐"
-        case .turningOn: "Proxy Switch, 켜는 중"
-        case .on: "Proxy Switch, 켜짐"
-        case .turningOff: "Proxy Switch, 끄는 중"
-        case .problem: "Proxy Switch, 문제 있음"
-        }
+        Copy.iconLabel(state)
     }
 
     /// What the menu bar and the panel header show for `state`.

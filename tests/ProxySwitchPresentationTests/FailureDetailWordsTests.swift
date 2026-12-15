@@ -1,4 +1,5 @@
 import ProxySwitchApplication
+import ProxySwitchCore
 import ProxySwitchPresentation
 import Testing
 
@@ -6,7 +7,8 @@ import Testing
     @Test func aTimedOutWriteNamesWhatItLeftBehind() {
         let left = RestoreSummary(outcome: .incomplete, restored: ["Wi-Fi"], remaining: ["Ethernet"], services: [:], error: nil)
         let error = ControlError(.systemProxyTimedOut, "x", detail: .object(["restore": left.json]))
-        let words = Copy.failure(error)
+        // The words checked are the Korean ones.
+        let words = Language.$current.withValue(.korean) { Copy.failure(error) }
         #expect(!words.contains("되돌렸어요"))
         #expect(words.contains("Ethernet"))
         #expect(words.contains("pxs restore"))

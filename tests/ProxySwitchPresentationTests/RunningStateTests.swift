@@ -58,11 +58,13 @@ import Testing
     @Test func theSettingsNoteNamesTheMovedFileAndTheRefusedRule() {
         let read = ConfigRead.invalid(.invalidRules([RuleProblem(index: 1, id: "wide", reason: .pattern(.wildcardTooBroad("*.localhost")))]))
         let issue = ConfigIssue(kind: .setAside, detail: "x", movedTo: "/s/settings.json.bad-2", read: read)
-        let text = Copy.configIssue(issue)
-        #expect(text.contains("/s/settings.json.bad-2"))
-        #expect(text.contains("규칙 wide: " + Copy.patternError(.wildcardTooBroad("*.localhost"))))
-        let header = HeaderModel(AppSituation(status: ControllerStatus(power: .off, rules: [], configIssue: issue), certificate: .ready))
-        #expect(header.configIssue == text)
+        Language.$current.withValue(.korean) {
+            let text = Copy.configIssue(issue)
+            #expect(text.contains("/s/settings.json.bad-2"))
+            #expect(text.contains("규칙 wide: " + Copy.patternError(.wildcardTooBroad("*.localhost"))))
+            let header = HeaderModel(AppSituation(status: ControllerStatus(power: .off, rules: [], configIssue: issue), certificate: .ready))
+            #expect(header.configIssue == text)
+        }
     }
 
     @Test func theIconPulsesFromTheMomentTheSwitchIsSet() {
