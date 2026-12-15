@@ -384,3 +384,12 @@ func mapRequest(_ pattern: String, _ target: String, name: String? = nil) -> Map
     request.name = name
     return request
 }
+
+/// Runs blocking work on a thread of its own. A test body runs on the
+/// concurrency pool, and a blocked pool thread is one fewer for the work it
+/// waits on: enough of them at once and nothing can run.
+func onOwnThread<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+        Thread.detachNewThread { continuation.resume(returning: body()) }
+    }
+}

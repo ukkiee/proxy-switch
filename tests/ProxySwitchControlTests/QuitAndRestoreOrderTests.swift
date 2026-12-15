@@ -107,8 +107,8 @@ import Testing
         _ = try await SystemProxy(networkSetup: NetworkSetup(runner: network), fileSystem: fs, recordPath: paths.systemProxyRecord)
             .apply(pacURL: ours, writer: ours)
         network.paused.with { $0 = ["-setautoproxystate Ethernet"] }
-        let engine = Task.detached {
-            ControlHost.restoreAfterOwnerGone(recordPath: paths.systemProxyRecord, pacURL: ours, commands: network, fileSystem: fs)
+        let engine = Task {
+            await onOwnThread { ControlHost.restoreAfterOwnerGone(recordPath: paths.systemProxyRecord, pacURL: ours, commands: network, fileSystem: fs) }
         }
         try await waitUntil { network.reached.get.contains("-setautoproxystate Ethernet") }
         #expect(throws: SocketError.ownerAlreadyRunning) { _ = try OwnerLock.acquire(path: paths.ownerLock) }
@@ -131,9 +131,9 @@ import Testing
         let record = fs.text(paths.systemProxyRecord)
         let calls = network.calls.get.count
         let held = try OwnerLock.acquire(path: paths.ownerLock)
-        let result = await Task.detached {
+        let result = await onOwnThread {
             ControlHost.restoreAfterOwnerGone(recordPath: paths.systemProxyRecord, pacURL: ours, commands: network, fileSystem: fs)
-        }.value
+        }
         held.release()
         #expect(result == .failure(.anotherOwner))
         #expect(network.calls.get.count == calls)

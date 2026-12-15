@@ -13,14 +13,21 @@ func shortTemporaryFolder() -> String {
 }
 
 @Suite struct SocketTests {
-    @Test func roundTripAndPermissions() throws {
+    /// The client blocks its thread until the answer comes, so it gets one of its own.
+    func send(_ request: ControlRequest, to paths: ControlPaths) async throws(ControlClient.Failure) -> ControlResponse {
+        let result: Result<ControlResponse, ControlClient.Failure> = await onOwnThread {
+            do throws(ControlClient.Failure) { return .success(try ControlClient(socketPath: paths.socket).send(request)) } catch { return .failure(error) }
+        }
+        return try result.get()
+    }
+
+    @Test func roundTripAndPermissions() async throws {
         let paths = ControlPaths(directory: shortTemporaryFolder() + "/cfg")
         let server = try ControlSocketServer.start(paths: paths) { request in
             .success(.object(["echo": .string(request.command), "arguments": .object(request.arguments)]))
         }
         defer { server.stop() }
-        let client = ControlClient(socketPath: paths.socket)
-        let response = try client.send(ControlRequest(command: "status", arguments: ["x": .int(1)]))
+        let response = try await send(ControlRequest(command: "status", arguments: ["x": .int(1)]), to: paths)
         #expect(response == .success(.object(["echo": .string("status"), "arguments": .object(["x": .int(1)])])))
 
         var info = stat()
@@ -30,13 +37,13 @@ func shortTemporaryFolder() -> String {
         #expect(info.st_mode & 0o777 == 0o700)
     }
 
-    @Test func secondOwnerIsRefusedAndAStaleSocketIsReplaced() throws {
+    @Test func secondOwnerIsRefusedAndAStaleSocketIsReplaced() async throws {
         let paths = ControlPaths(directory: shortTemporaryFolder())
         let first = try ControlSocketServer.start(paths: paths) { _ in .success(.string("first")) }
         #expect(throws: SocketError.ownerAlreadyRunning) {
             _ = try ControlSocketServer.start(paths: paths) { _ in .success(.string("second")) }
         }
-        #expect(try ControlClient(socketPath: paths.socket).send(ControlRequest(command: "status")) == .success(.string("first")))
+        #expect(try await send(ControlRequest(command: "status"), to: paths) == .success(.string("first")))
         first.stop()
         #expect(!ControlClient(socketPath: paths.socket).ownerIsListening())
 
@@ -50,11 +57,11 @@ func shortTemporaryFolder() -> String {
         _ = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(stale, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
         close(stale)
         #expect(access(paths.socket, F_OK) == 0)
-        #expect(throws: ControlClient.Failure.noOwner) { _ = try ControlClient(socketPath: paths.socket).send(ControlRequest(command: "status")) }
+        await #expect(throws: ControlClient.Failure.noOwner) { _ = try await send(ControlRequest(command: "status"), to: paths) }
 
         let second = try ControlSocketServer.start(paths: paths) { _ in .success(.string("second")) }
         defer { second.stop() }
-        #expect(try ControlClient(socketPath: paths.socket).send(ControlRequest(command: "status")) == .success(.string("second")))
+        #expect(try await send(ControlRequest(command: "status"), to: paths) == .success(.string("second")))
     }
 
     @Test func badRequestsAreRefused() throws {
@@ -102,7 +109,7 @@ func shortTemporaryFolder() -> String {
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<6 {
                 group.addTask {
-                    _ = await Task.detached { try? ControlClient(socketPath: paths.socket).send(ControlRequest(command: "status")) }.value
+                    _ = try? await send(ControlRequest(command: "status"), to: paths)
                 }
             }
         }
