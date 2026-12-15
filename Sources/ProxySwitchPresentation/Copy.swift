@@ -395,6 +395,11 @@ public enum Copy {
     }
     public static var importRewritesOrigin: String { t("Origin 바꾸기", "Rewrites Origin") }
     public static func importStrips(_ path: String) -> String { t("앞부분 떼기 ", "Strips prefix ") + path }
+    public static var importAllowsCors: String { t("CORS 허용", "Allows CORS") }
+    public static var importDisablesCache: String { t("캐시 끄기", "Disables caching") }
+    public static func importResponseHeaders(_ names: [String]) -> String {
+        t("응답 헤더 바꿈: ", "Sets response headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
+    }
     public static var importAddsOn: String { t("켜진 채 추가돼요", "Added turned on") }
     public static var importAddsOff: String { t("꺼진 채 추가돼요", "Added turned off") }
 

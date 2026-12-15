@@ -262,6 +262,11 @@ struct ImportPreviewScreen: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.orange)
                     }
+                    if !line.responseHeaderNames.isEmpty {
+                        Text(Copy.importResponseHeaders(line.responseHeaderNames))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.orange)
+                    }
                     Text(([line.enabled ? Copy.importAddsOn : Copy.importAddsOff] + line.options).joined(separator: " · "))
                         .font(.caption)
                         .foregroundStyle(.secondary)

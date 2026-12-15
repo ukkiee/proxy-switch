@@ -81,7 +81,9 @@ enum Fake {
     static var importPreview: ImportPreview {
         let incoming = [
             Rule(id: "x-1", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)),
-            Rule(id: "x-2", match: .pattern("admin.example.com", stripPath: false), target: .local(port: 4000)),
+            Rule(id: "x-2", match: .pattern("admin.example.com", stripPath: false), target: .local(port: 4000),
+                 cors: true, cacheOff: true,
+                 responseHeaders: [ResponseHeader(name: "X-Served-By", value: "dev"), ResponseHeader(name: "Permissions-Policy", value: "camera=()")]),
             Rule(id: "x-3", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://qa.example.net")),
             Rule(id: "x-4", match: .pattern("docs.example.org", stripPath: false), target: .local(port: 8080),
                  headers: [HeaderSetting(name: "Authorization", value: nil)]),

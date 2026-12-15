@@ -226,6 +226,26 @@ import Testing
         #expect(!regex.enabled)
     }
 
+    // CORS lets other pages read the response and response headers change what
+    // the browser does with it, so both must show before the rule comes in.
+    @Test func responseSettingsShowOnlyOnTheRulesThatHaveThem() throws {
+        let incoming = [
+            Rule(id: "on", match: .pattern("admin.example.com", stripPath: false), target: .local(port: 4000), cors: true, cacheOff: true,
+                 responseHeaders: [ResponseHeader(name: "X-Served-By", value: "dev-box-7"), ResponseHeader(name: "Permissions-Policy", value: "camera=()")]),
+            Rule(id: "off", match: .pattern("shop.example.com", stripPath: false), target: .local(port: 5000)),
+        ]
+        let preview = try Language.$current.withValue(.korean) {
+            try ImportPreview.make(data: RuleExport.export(incoming, headerValues: .include), current: current).get()
+        }
+        let on = try #require(preview.additions.first { $0.pattern == "admin.example.com" })
+        #expect(on.options == ["CORS 허용", "캐시 끄기"])
+        #expect(on.responseHeaderNames == ["X-Served-By", "Permissions-Policy"])
+        #expect(!String(describing: on).contains("dev-box-7"))
+        let off = try #require(preview.additions.first { $0.pattern == "shop.example.com" })
+        #expect(off.options.isEmpty)
+        #expect(off.responseHeaderNames.isEmpty)
+    }
+
     @Test func nothingNewMeansNothingToImport() throws {
         let preview = try ImportPreview.make(data: RuleExport.export(current, headerValues: .include), current: current).get()
         #expect(preview.additions.isEmpty && !preview.canImport && preview.skipped.count == 2)

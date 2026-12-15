@@ -18,7 +18,10 @@ public struct ImportPreview: Equatable, Sendable {
         public let targetIsOtherRemote: Bool
         /// Names only; values stay out of the preview.
         public let headerNames: [String]
-        /// Host, Origin and path options that are on, in words.
+        /// Names only, like `headerNames`, so both header lines read alike.
+        public let responseHeaderNames: [String]
+        /// Request options (Host, Origin, path) then response options (CORS,
+        /// caching) that are on, in words.
         public let options: [String]
         public let enabled: Bool
         public let note: String?
@@ -61,9 +64,11 @@ public struct ImportPreview: Equatable, Sendable {
         if scope.keepHost { options.append(Copy.keepHost) }
         if scope.rewriteOrigin { options.append(Copy.importRewritesOrigin) }
         if let strip = scope.stripPath { options.append(Copy.importStrips(strip)) }
+        if scope.cors { options.append(Copy.importAllowsCors) }
+        if scope.cacheOff { options.append(Copy.importDisablesCache) }
         return Line(id: rule.id + "-" + UUID().uuidString, pattern: scope.match, isRegex: scope.isRegex, hosts: scope.hosts,
                     target: RuleRows.targetText(scope.target), targetIsOtherRemote: scope.sendsToOtherRemote, headerNames: scope.headerNames,
-                    options: options, enabled: scope.enabled, note: note, currentTarget: current)
+                    responseHeaderNames: scope.responseHeaderNames, options: options, enabled: scope.enabled, note: note, currentTarget: current)
     }
 }
 
