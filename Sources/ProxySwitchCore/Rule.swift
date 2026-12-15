@@ -6,6 +6,9 @@ public struct Rule: Equatable, Sendable {
     public var id: String
     /// Optional; `pxs unmap` can name a rule by it, so names are unique.
     public var name: String?
+    /// Free text for the person reading the list; nothing matches or routes by
+    /// it, so notes may repeat. Never blank: `RuleBook.normalizedNote`.
+    public var note: String?
     public var enabled: Bool
     public var source: RuleSource
     public var match: RuleMatch
@@ -22,6 +25,7 @@ public struct Rule: Equatable, Sendable {
     public init(
         id: String,
         name: String? = nil,
+        note: String? = nil,
         enabled: Bool = true,
         source: RuleSource = .app,
         match: RuleMatch,
@@ -32,6 +36,7 @@ public struct Rule: Equatable, Sendable {
     ) {
         self.id = id
         self.name = name
+        self.note = note
         self.enabled = enabled
         self.source = source
         self.match = match

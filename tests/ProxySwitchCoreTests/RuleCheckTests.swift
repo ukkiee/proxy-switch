@@ -30,6 +30,20 @@ import Testing
         #expect(reasons([with { $0.name = String(repeating: "가", count: 80) }]) == [])
     }
 
+    @Test func notesAreOneLineOfBoundedTextAndMayRepeat() {
+        #expect(reasons([with { $0.note = String(repeating: "가", count: RuleBook.noteLimit) }]) == [])
+        #expect(reasons([with { $0.note = String(repeating: "가", count: RuleBook.noteLimit + 1) }]) == [.noteInvalid])
+        #expect(reasons([with { $0.note = "a\nb" }]) == [.noteInvalid])
+        #expect(reasons([with { $0.note = "a\u{2028}b" }]) == [.noteInvalid])
+        #expect(reasons([with { $0.note = "" }]) == [.noteInvalid])
+        #expect(RuleBook.problems(in: ConfigFile(rules: [
+            patternRule("a", "a.test", .local(port: 3000)), patternRule("b", "b.test", .local(port: 3001)),
+        ].map { var rule = $0; rule.note = "same"; return rule })) == [])
+        #expect(RuleBook.normalizedNote("  front end \n") == "front end")
+        #expect(RuleBook.normalizedNote(" \t ") == nil)
+        #expect(RuleBook.normalizedNote(nil) == nil)
+    }
+
     @Test func targetsAreChecked() {
         #expect(reasons([with { $0.target = .local(port: 0) }]) == [.localPortOutOfRange])
         #expect(reasons([with { $0.target = .local(port: 65536) }]) == [.localPortOutOfRange])

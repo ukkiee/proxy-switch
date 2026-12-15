@@ -187,8 +187,10 @@ public struct SystemProxy: Sendable {
 
         var record = try loadRecord() ?? SystemProxyRecord(writtenURL: pacURL, services: [:])
         record.writtenURL = pacURL
+        let wanted = AutoProxy(url: pacURL, enabled: true)
         var results: [ServiceApplyResult] = []
         var writable: [String] = []
+        var standing: Set<String> = []
         for service in services where !skipping.contains(service.name) {
             let current: AutoProxy
             do { current = try await networkSetup.autoProxy(of: service.name) } catch {
@@ -210,12 +212,20 @@ public struct SystemProxy: Sendable {
                 record.services[service.name] = ServiceRecord(original: OwnedPACURL.owns(current) ? AutoProxy(url: nil, enabled: false) : current)
             }
             writable.append(service.name)
+            if current == wanted { standing.insert(service.name) }
         }
         try saveRecord(record)
 
-        let wanted = AutoProxy(url: pacURL, enabled: true)
         var closed = false
         for name in writable {
+            // Not written again: a recheck that finds nothing changed then
+            // changes nothing, and cannot set off the settings watch that led to it.
+            if standing.contains(name) {
+                record.services[name]?.written = wanted
+                record.services[name]?.writer = writer
+                results.append(ServiceApplyResult(service: name, outcome: .applied))
+                continue
+            }
             do {
                 guard try await routingWrite(name, { () throws(NetworkSetupError) in try await networkSetup.setAutoProxyURL(pacURL, of: name) }),
                       try await routingWrite(name, { () throws(NetworkSetupError) in try await networkSetup.setAutoProxyState(true, of: name) })

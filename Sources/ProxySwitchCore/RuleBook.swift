@@ -18,6 +18,9 @@ public struct RuleProblem: Equatable, Sendable {
         /// Blank, longer than `RuleBook.nameLimit` characters, or holding a control character.
         case nameInvalid
         case nameDuplicate
+        /// Blank, longer than `RuleBook.noteLimit` characters, or holding a
+        /// control character or a line break.
+        case noteInvalid
         case pattern(PatternError)
         case regexDoesNotCompile
         case regexHostsEmpty
@@ -52,6 +55,7 @@ public struct RuleBook: Sendable {
     let compiled: [CompiledRule]
 
     public static let nameLimit = 80
+    public static let noteLimit = 200
 
     /// The longest `matchText` a regex rule is run against, in UTF-8 bytes.
     /// ICU has no time limit, and the cost of a backtracking pattern grows with
@@ -108,6 +112,7 @@ public struct RuleBook: Sendable {
         var reasons: [RuleProblem.Reason] = []
         if rule.id.isEmpty { reasons.append(.idEmpty) }
         if let name = rule.name, !isValidName(name) { reasons.append(.nameInvalid) }
+        if let note = rule.note, !isValidNote(note) { reasons.append(.noteInvalid) }
 
         var matcher: Matcher?
         var matchKey = ""
@@ -181,6 +186,24 @@ public struct RuleBook: Sendable {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && name.count <= nameLimit
             && !name.unicodeScalars.contains { $0.properties.generalCategory == .control }
+    }
+
+    static func isValidNote(_ note: String) -> Bool {
+        !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && note.count <= noteLimit
+            && !note.unicodeScalars.contains { scalar in
+                switch scalar.properties.generalCategory {
+                case .control, .lineSeparator, .paragraphSeparator: true
+                default: false
+                }
+            }
+    }
+
+    /// A note as typed, the way it is stored: without surrounding whitespace,
+    /// and none at all when nothing is left.
+    public static func normalizedNote(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 
     static func isValidStripPrefix(_ prefix: String) -> Bool {

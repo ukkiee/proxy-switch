@@ -5,12 +5,12 @@ import Testing
 
 @Suite struct CLIParserTests {
     @Test func mapCarriesEveryOption() throws {
-        let parsed = try CLIParser.parse(["map", "*.example.com/app", "localhost:3000", "--name", "web", "--strip", "--keep-host",
+        let parsed = try CLIParser.parse(["map", "*.example.com/app", "localhost:3000", "--name", "web", "--note", "front", "--strip", "--keep-host",
                                           "--rewrite-origin", "--header", "X-A=1", "--header", "X-B=2=3", "--json"])
         #expect(parsed.json)
         #expect(parsed.command == .request(ControlRequest(command: "map", arguments: [
             "pattern": .string("*.example.com/app"), "target": .string("localhost:3000"), "name": .string("web"),
-            "strip": .bool(true), "keepHost": .bool(true), "rewriteOrigin": .bool(true),
+            "note": .string("front"), "strip": .bool(true), "keepHost": .bool(true), "rewriteOrigin": .bool(true),
             "headers": .array([.string("X-A=1"), .string("X-B=2=3")]),
         ])))
         let regex = try CLIParser.parse(["map", "https://a\\.example\\.com/.*", "passthrough", "--regex", "--host", "a.example.com"])
@@ -28,6 +28,13 @@ import Testing
             == .request(ControlRequest(command: "rules.move", arguments: ["rule": .string("web"), "position": .int(2)])))
         #expect(try CLIParser.parse(["rules", "set", "web", "--no-keep-host", "--target", "4000"]).command
             == .request(ControlRequest(command: "rules.set", arguments: ["rule": .string("web"), "keepHost": .bool(false), "target": .string("4000")])))
+        #expect(try CLIParser.parse(["rules", "set", "web", "--note", "front"]).command
+            == .request(ControlRequest(command: "rules.set", arguments: ["rule": .string("web"), "note": .string("front")])))
+        #expect(try CLIParser.parse(["rules", "set", "web", "--no-note"]).command
+            == .request(ControlRequest(command: "rules.set", arguments: ["rule": .string("web"), "clearNote": .bool(true)])))
+        #expect(PXSCLI.ruleLine(JSONValue(encoding: Rule(id: "a", name: "web", note: "front", match: .pattern("a.example.com", stripPath: false),
+                                                         target: .local(port: 3000))))
+            == #"a.example.com → localhost:3000 (on) [web] "front""#)
         #expect(try CLIParser.parse(["import", "rules.json", "--replace"]).command == .importRules(file: "rules.json", replace: true, apply: false))
         #expect(try CLIParser.parse(["import", "rules.json", "--yes"]).command == .importRules(file: "rules.json", replace: false, apply: true))
         #expect(try CLIParser.parse(["on", "--config", "p.json", "--allow-remote", "--allow-headers"]).command
@@ -72,8 +79,10 @@ import Testing
     }
 }
 
-/// The CLI against an in-process Controller over fakes.
-@Suite struct CLIRunTests {
+/// The CLI against an in-process Controller over fakes. One at a time:
+/// `send` holds the calling pool thread while the Controller's answer needs
+/// another, so side by side these could hold every pool thread.
+@Suite(.serialized) struct CLIRunTests {
     final class Output: Sendable {
         let out = Shared<[String]>([])
         let err = Shared<[String]>([])

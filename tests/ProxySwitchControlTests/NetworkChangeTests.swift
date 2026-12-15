@@ -89,6 +89,24 @@ func eventually(_ what: String, _ condition: () async -> Bool) async throws {
         #expect(rig.launcher.last?.process.hasEnded == true)
     }
 
+    @Test func settingsSwitchedOffElsewhereTurnRoutingOffAndSaySo() async throws {
+        let rig = Rig()
+        _ = await rig.controller.start()
+        _ = try await rig.controller.map(mapRequest("app.example.com", "3000")).get()
+        let ready = try #require(rig.launcher.last?.ready)
+        let applied = await rig.controller.status().engine?.appliedServices ?? []
+        #expect(!applied.isEmpty)
+        // The URL still stands but is switched off, as another program leaves it.
+        for name in applied { rig.network.set(name, AutoProxy(url: ready.pacURL, enabled: false)) }
+        let writes = rig.network.writes.count
+        let status = await rig.controller.recheck()
+        #expect(status.power == .problem)
+        #expect(status.problem?.kind == .systemProxyChanged)
+        #expect(status.engine == nil)
+        #expect(rig.network.writes.count == writes)
+        #expect(rig.launcher.last?.process.hasEnded == true)
+    }
+
     @Test func recheckWhileOffTouchesNothing() async throws {
         let rig = Rig()
         _ = await rig.controller.start()

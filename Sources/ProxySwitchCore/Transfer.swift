@@ -54,7 +54,7 @@ public struct ImportPlan: Equatable, Sendable {
     /// export left a header value out.
     public let additions: [Rule]
     /// Already there with the same match, target, options and headers. Name,
-    /// id and on/off are not compared.
+    /// note, id and on/off are not compared.
     public let duplicates: [Rule]
     /// Not added; the person decides.
     public let conflicts: [ImportConflict]

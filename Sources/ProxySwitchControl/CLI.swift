@@ -55,13 +55,13 @@ public struct CLIInvocation: Equatable, Sendable {
 
 public enum CLIParser {
     public static let usage = """
-    usage: pxs map <pattern> <target> [--name N] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
+    usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
                    [--regex --host H ... [--strip-prefix /p]]
            pxs unmap <pattern|name|id>
            pxs on [--config <project rules file> [--allow-remote] [--allow-headers]] | pxs off | pxs status | pxs log | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
-           pxs rules set <rule> [--target T] [--name N | --no-name] [--strip | --no-strip] [--keep-host | --no-keep-host]
-                                [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
+           pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
+                                [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
     """
@@ -93,10 +93,11 @@ public enum CLIParser {
             if file == nil, allowRemote || allowHeaders { throw ControlError(.usage, "--allow-remote and --allow-headers go with --config") }
             return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders)
         case "map":
-            let flags = try Flags(tail, positional: 2, values: ["--name", "--strip-prefix"], repeated: ["--header", "--host"],
+            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix"], repeated: ["--header", "--host"],
                                   switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex"])
             var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
+            if let note = flags.value("--note") { arguments["note"] = .string(note) }
             if let prefix = flags.value("--strip-prefix") { arguments["stripPrefix"] = .string(prefix) }
             if flags.has("--strip") { arguments["strip"] = .bool(true) }
             if flags.has("--keep-host") { arguments["keepHost"] = .bool(true) }
@@ -140,13 +141,15 @@ public enum CLIParser {
             guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
             return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
         case "set":
-            let flags = try Flags(rest, positional: 1, values: ["--target", "--name"], repeated: ["--header"],
-                                  switches: ["--no-name", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
+            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note"], repeated: ["--header"],
+                                  switches: ["--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
                                              "--rewrite-origin", "--no-rewrite-origin", "--no-headers"])
             var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0])]
             if let target = flags.value("--target") { arguments["target"] = .string(target) }
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
             if flags.has("--no-name") { arguments["clearName"] = .bool(true) }
+            if let note = flags.value("--note") { arguments["note"] = .string(note) }
+            if flags.has("--no-note") { arguments["clearNote"] = .bool(true) }
             for (on, off, key) in [("--strip", "--no-strip", "strip"), ("--keep-host", "--no-keep-host", "keepHost"),
                                    ("--rewrite-origin", "--no-rewrite-origin", "rewriteOrigin")] {
                 if flags.has(on), flags.has(off) { throw ControlError(.usage, "\(on) and \(off) together") }
@@ -447,6 +450,7 @@ public enum PXSCLI {
         }
         let state = rule["enabled"]?.bool == true ? "on" : "off"
         let name = rule["name"]?.string.map { " [\($0)]" } ?? ""
-        return "\(match) → \(target) (\(state))\(name)"
+        let note = rule["note"]?.string.map { " \"\($0)\"" } ?? ""
+        return "\(match) → \(target) (\(state))\(name)\(note)"
     }
 }

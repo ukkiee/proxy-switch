@@ -341,15 +341,17 @@ struct HeaderView: View {
 
     var body: some View {
         let header = store.header
+        let icon = iconState
+        let look = IconLooks.look(icon)
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: IconLooks.look(store.situation.iconState).symbol)
+            Image(systemName: look.symbol)
                 .font(.system(size: 18, weight: .semibold))
                 // The filled mark's arrow is white on its colour, as in the menu bar.
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(IconLooks.look(store.situation.iconState).tint == .menuBar ? iconColor : .white, iconColor)
-                .symbolEffect(.pulse, isActive: store.situation.iconState == .turningOn)
+                .foregroundStyle(look.tint == .menuBar ? iconColor(look) : .white, iconColor(look))
+                .symbolEffect(.pulse, isActive: look.animates)
                 .frame(width: 24)
-                .accessibilityLabel(Text(IconLooks.accessibilityLabel(store.situation.iconState)))
+                .accessibilityLabel(Text(IconLooks.accessibilityLabel(icon)))
             Text(Copy.appName)
                 .font(.system(size: 15, weight: .semibold))
             Spacer()
@@ -364,8 +366,13 @@ struct HeaderView: View {
         .frame(height: 28)
     }
 
-    private var iconColor: Color {
-        switch IconLooks.look(store.situation.iconState).tint {
+    /// The same state the menu-bar icon shows.
+    private var iconState: IconState {
+        IconLooks.shown(store.situation.iconState, pendingPower: store.pendingPower)
+    }
+
+    private func iconColor(_ look: IconLook) -> Color {
+        switch look.tint {
         case .menuBar: .secondary
         case .brand: BrandColor.color
         case .orange: .orange
@@ -527,16 +534,34 @@ struct RuleRowView<Handle: View>: View {
     let row: RuleRow
     @Bindable var store: PanelStore
     let handle: Handle
+    /// The note's width on one line, and the width it was given.
+    @State private var noteFullWidth: CGFloat = 0
+    @State private var noteShownWidth: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 8) {
             handle
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(row.pattern)
-                        .font(.system(size: 13, weight: .medium, design: row.isRegex ? .monospaced : .default))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    if let note = row.note {
+                        Text(note)
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteShownWidth = $0 }
+                            .background {
+                                Text(note)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .fixedSize()
+                                    .hidden()
+                                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteFullWidth = $0 }
+                            }
+                    } else {
+                        Text(row.pattern)
+                            .font(.system(size: 13, weight: .medium, design: row.isRegex ? .monospaced : .default))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                     if row.isCLI {
                         Text(Copy.cliBadge)
                             .font(.system(size: 9, weight: .bold))
@@ -546,15 +571,23 @@ struct RuleRowView<Handle: View>: View {
                             .help(Copy.cliBadgeHelp)
                     }
                 }
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.turn.down.right")
-                        .font(.system(size: 9))
-                    Text(row.target)
+                if row.note != nil {
+                    Text(patternAndTarget)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.system(size: 9))
+                        Text(row.target)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                 }
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
             }
             .opacity(store.pendingEnabled[row.id] ?? row.enabled ? 1 : 0.55)
             Spacer(minLength: 4)
@@ -570,13 +603,27 @@ struct RuleRowView<Handle: View>: View {
                 .tint(BrandColor.color)
                 .controlSize(.mini)
                 .labelsHidden()
-                .accessibilityLabel(Text(Copy.ruleSwitchLabel(row.pattern)))
+                .accessibilityLabel(Text(Copy.ruleSwitchLabel(row.pattern, note: row.note)))
         }
         .frame(height: PanelLook.ruleRowHeight)
+        // An empty help string shows no tooltip.
+        .help(noteIsCut ? row.note ?? "" : "")
         .contentShape(Rectangle())
         .onTapGesture { store.openEdit(row.id) }
         .opacity(row.saving ? 0.5 : 1)
         .allowsHitTesting(!row.saving)
+    }
+
+    private var noteIsCut: Bool {
+        row.note != nil && noteFullWidth > noteShownWidth + 0.5
+    }
+
+    /// One run of text, so the line is cut in its middle as a whole; only a
+    /// regex pattern is monospaced.
+    private var patternAndTarget: AttributedString {
+        var pattern = AttributedString(row.pattern)
+        if row.isRegex { pattern.font = .system(size: 11, design: .monospaced) }
+        return pattern + AttributedString(" → " + row.target)
     }
 }
 

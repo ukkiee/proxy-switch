@@ -14,11 +14,43 @@ public struct HeaderField: Equatable, Identifiable, Sendable {
     }
 }
 
+/// Where a rule sends what it matches: another server, written in the target
+/// field, or the real server the request was going to.
+public enum TargetMode: Equatable, Sendable {
+    case server, passthrough
+
+    public init(_ target: RuleTarget) {
+        self = target == .passthrough ? .passthrough : .server
+    }
+
+    /// Whether a rule with this kind of target acts on `option`, as
+    /// `RuleBook.decide` reads the rule. The form hides and saves without what
+    /// it does not act on.
+    public func uses(_ option: RuleOption) -> Bool {
+        switch (self, option) {
+        case (.server, _): true
+        case (.passthrough, .headers): true
+        // A passthrough's plan keeps Host, Origin, Referer and the path as sent.
+        case (.passthrough, .keepHost), (.passthrough, .rewriteOrigin), (.passthrough, .stripPath): false
+        }
+    }
+}
+
+/// The settings a rule carries beside its match and target.
+public enum RuleOption: CaseIterable, Sendable {
+    case keepHost, rewriteOrigin, headers
+    /// Set with pxs: `stripPath` or `stripPrefix`.
+    case stripPath
+}
+
 /// The add and edit screens' fields as typed. Nothing is checked here; `check` does.
 public struct RuleForm: Equatable, Sendable {
     /// The pattern, or the regex source when `useRegex` is on.
     public var pattern = ""
+    /// Read only in `.server` mode, and kept while `.passthrough` is chosen.
     public var target = ""
+    public var targetMode = TargetMode.server
+    public var note = ""
     public var showsAdvanced = false
     public var useRegex = false
     public var regexHosts = ""
@@ -46,22 +78,35 @@ public struct RuleForm: Equatable, Sendable {
             regexHosts = hosts.joined(separator: ", ")
             stripPrefix = prefix ?? ""
         }
+        targetMode = TargetMode(rule.target)
         target = switch rule.target {
         case .local(let port): "localhost:\(port)"
         case .remote(let origin): origin
-        case .passthrough: "passthrough"
+        case .passthrough: ""
         }
         keepHost = rule.keepHost
         rewriteOrigin = rule.rewriteOrigin
         headers = rule.headers.map { HeaderField(name: $0.name, value: $0.value ?? "") }
         name = rule.name
+        note = rule.note ?? ""
         enabled = rule.enabled
-        showsAdvanced = keepHost || rewriteOrigin || !headers.isEmpty
+        showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) }
+    }
+
+    /// Whether the panel's field for `option` holds something set. Path
+    /// stripping has no field.
+    func shows(_ option: RuleOption) -> Bool {
+        switch option {
+        case .keepHost: keepHost
+        case .rewriteOrigin: rewriteOrigin
+        case .headers: !headers.isEmpty
+        case .stripPath: false
+        }
     }
 }
 
 public enum FormField: Hashable, Sendable {
-    case pattern, target, regexHosts, headers, general
+    case pattern, target, note, regexHosts, headers, general
 }
 
 public struct FormErrors: Error, Equatable, Sendable {
@@ -90,17 +135,25 @@ public enum RuleFormCheck {
     public static func check(_ form: RuleForm, id: String, source: RuleSource, others: [Rule]) -> Result<Rule, FormErrors> {
         var errors = FormErrors()
         let target: RuleTarget?
-        do throws(ControlError) {
-            target = try RuleEdits.target(form.target.trimmingCharacters(in: .whitespaces))
-        } catch {
-            target = nil
-            errors.add(.target, Copy.targetInvalid)
+        switch form.targetMode {
+        case .passthrough:
+            target = .passthrough
+        case .server:
+            do throws(ControlError) {
+                target = try RuleEdits.target(form.target.trimmingCharacters(in: .whitespaces))
+            } catch {
+                target = nil
+                errors.add(.target, Copy.targetInvalid)
+            }
         }
-        let headers = form.headers
+        // By the target as read, so "passthrough" typed in the field counts too.
+        let mode = target.map(TargetMode.init) ?? form.targetMode
+        let headers = !mode.uses(.headers) ? [] : form.headers
             .filter { !($0.name.isEmpty && $0.value.isEmpty) }
             .map { HeaderSetting(name: $0.name.trimmingCharacters(in: .whitespaces), value: $0.value) }
         func built(stripping: Bool) -> Rule {
             let match: RuleMatch
+            let stripping = stripping && mode.uses(.stripPath)
             if form.useRegex {
                 let hosts = form.regexHosts.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
                 let prefix = form.stripPrefix.trimmingCharacters(in: .whitespaces)
@@ -109,8 +162,8 @@ public enum RuleFormCheck {
                 match = .pattern(form.pattern, stripPath: stripping && form.strip)
             }
             // A placeholder target lets the other checks run while the target is wrong.
-            return Rule(id: id, name: form.name, enabled: form.enabled, source: source, match: match, target: target ?? .passthrough,
-                        keepHost: form.keepHost, rewriteOrigin: form.rewriteOrigin, headers: headers)
+            return Rule(id: id, name: form.name, note: RuleBook.normalizedNote(form.note), enabled: form.enabled, source: source, match: match, target: target ?? .passthrough,
+                        keepHost: mode.uses(.keepHost) && form.keepHost, rewriteOrigin: mode.uses(.rewriteOrigin) && form.rewriteOrigin, headers: headers)
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
             RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)
@@ -135,6 +188,7 @@ public enum RuleFormCheck {
         case .idEmpty, .idDuplicate: (.general, Copy.idProblem)
         case .nameInvalid: (.general, Copy.nameInvalid)
         case .nameDuplicate: (.general, Copy.nameDuplicate)
+        case .noteInvalid: (.note, Copy.noteInvalid)
         case .pattern(let error): (.pattern, Copy.patternError(error))
         case .regexDoesNotCompile: (.pattern, Copy.regexDoesNotCompile)
         case .regexHostsEmpty: (.regexHosts, Copy.regexHostsEmpty)

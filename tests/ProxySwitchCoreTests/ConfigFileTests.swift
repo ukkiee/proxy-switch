@@ -10,6 +10,7 @@ import Testing
         {
           "id": "studio-login",
           "name": "Studio login stays",
+          "note": "로그인만 실서버",
           "enabled": true,
           "source": "cli",
           "match": { "kind": "pattern", "pattern": "acme.test/sample-app/login", "stripPath": false },
@@ -38,7 +39,7 @@ import Testing
     """
 
     static let expected = ConfigFile(rules: [
-        Rule(id: "studio-login", name: "Studio login stays", enabled: true, source: .cli,
+        Rule(id: "studio-login", name: "Studio login stays", note: "로그인만 실서버", enabled: true, source: .cli,
              match: .pattern("acme.test/sample-app/login", stripPath: false), target: .passthrough),
         Rule(id: "gateway", enabled: false, source: .app,
              match: .regex(#"^https://api\.test/v1(/.*)?$"#, hosts: ["api.test", "*.api.test"], stripPrefix: "/v1"),
@@ -64,7 +65,7 @@ import Testing
         #expect(Set(object.keys) == ["version", "rules"])
         #expect(object["version"] as? Int == 1)
         let rules = try #require(object["rules"] as? [[String: Any]])
-        #expect(Set(rules[0].keys) == ["id", "name", "enabled", "source", "match", "target", "keepHost", "rewriteOrigin", "headers"])
+        #expect(Set(rules[0].keys) == ["id", "name", "note", "enabled", "source", "match", "target", "keepHost", "rewriteOrigin", "headers"])
         #expect(Set(rules[2].keys) == ["id", "enabled", "source", "match", "target", "keepHost", "rewriteOrigin", "headers"])
         #expect(rules[2]["source"] as? String == "app")
         #expect(Set(try #require(rules[1]["match"] as? [String: Any]).keys) == ["kind", "regex", "hosts", "stripPrefix"])

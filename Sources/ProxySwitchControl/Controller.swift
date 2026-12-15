@@ -556,8 +556,10 @@ public actor Controller {
                 return snapshot()
             }
             guard !applied.appliedServices.isEmpty else {
-                await recheckFailed(run, Problem(.systemProxyFailed, "no network service took the PAC URL after a network change",
-                                                 detail: applyJSON(applied)))
+                let changed = applied.failedServices.isEmpty && !applied.userChangedServices.isEmpty
+                await recheckFailed(run, changed
+                    ? Problem(.systemProxyChanged, "every network service's proxy settings were changed by something else", detail: applyJSON(applied))
+                    : Problem(.systemProxyFailed, "no network service took the PAC URL after a network change", detail: applyJSON(applied)))
                 return snapshot()
             }
             switch await reach.run(hosts: run.hosts, ready: run.ready, engine: run.process) {
@@ -566,8 +568,10 @@ public actor Controller {
                 run.checkedURL = url
                 running = run
             case .failure(let failure):
-                await recheckFailed(run, Problem(.reachCheckFailed, "requests stopped reaching the engine after a network change",
-                                                 detail: .object(["reach": .string("\(failure)"), "applied": applyJSON(applied)])))
+                let detail = JSONValue.object(["reach": .string("\(failure)"), "applied": applyJSON(applied)])
+                await recheckFailed(run, leftToUser.isEmpty
+                    ? Problem(.reachCheckFailed, "requests stopped reaching the engine after a network change", detail: detail)
+                    : Problem(.systemProxyChanged, "requests stopped reaching the engine after something else changed a service's proxy settings", detail: detail))
             }
             return snapshot()
         }
@@ -753,6 +757,7 @@ public actor Controller {
         await editRule(reference) { rule throws(ControlError) in
             if let target = change.target { rule.target = try RuleEdits.target(target) }
             if let name = change.name { rule.name = name }
+            if let note = change.note { rule.note = RuleBook.normalizedNote(note) }
             if let strip = change.strip {
                 guard case .pattern(let text, _) = rule.match else { throw ControlError(.usage, "--strip is for pattern rules") }
                 rule.match = .pattern(text, stripPath: strip)

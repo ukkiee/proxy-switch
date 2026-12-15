@@ -33,12 +33,13 @@ actor ChangeCoalescer {
 }
 
 /// SystemConfiguration's change notices for the keys that move when a
-/// service appears or goes, or traffic takes another interface (a VPN coming
-/// up, Wi-Fi to Ethernet). Reads only.
+/// service appears or goes, traffic takes another interface (a VPN coming
+/// up, Wi-Fi to Ethernet), or a service's proxy settings are changed, by
+/// another program or in System Settings. Reads only.
 public struct SystemConfigurationNetworkMonitor: NetworkChangeMonitor {
-    /// The primary interface, the service order, and any service's setup or state.
+    /// The primary interface, the service order, and any service's setup, state or proxy settings.
     static let keys = ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6", "Setup:/Network/Global/IPv4"]
-    static let patterns = ["Setup:/Network/Service/[^/]+", "State:/Network/Service/[^/]+/IPv4", "State:/Network/Service/[^/]+/IPv6"]
+    static let patterns = ["Setup:/Network/Service/[^/]+", "Setup:/Network/Service/[^/]+/Proxies", "State:/Network/Service/[^/]+/IPv4", "State:/Network/Service/[^/]+/IPv6"]
 
     public init() {}
 

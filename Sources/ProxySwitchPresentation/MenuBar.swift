@@ -2,9 +2,9 @@ import Foundation
 import ProxySwitchControl
 import ProxySwitchCore
 
-/// The four looks of the menu-bar icon.
+/// The looks of the menu-bar icon.
 public enum IconState: String, CaseIterable, Sendable {
-    case off, turningOn, on, problem
+    case off, turningOn, on, turningOff, problem
 }
 
 public enum IconTint: Equatable, Sendable {
@@ -34,6 +34,7 @@ public enum IconLooks {
         case .off: IconLook(symbol: "arrow.triangle.turn.up.right.circle", tint: .menuBar, dimmed: true, animates: false)
         case .turningOn: IconLook(symbol: "arrow.triangle.turn.up.right.circle", tint: .menuBar, dimmed: false, animates: true)
         case .on: IconLook(symbol: "arrow.triangle.turn.up.right.circle.fill", tint: .brand, dimmed: false, animates: false)
+        case .turningOff: IconLook(symbol: "arrow.triangle.turn.up.right.circle", tint: .menuBar, dimmed: false, animates: true)
         case .problem: IconLook(symbol: "arrow.triangle.turn.up.right.circle.fill", tint: .orange, dimmed: false, animates: false)
         }
     }
@@ -43,7 +44,21 @@ public enum IconLooks {
         case .off: "Proxy Switch, 꺼짐"
         case .turningOn: "Proxy Switch, 켜는 중"
         case .on: "Proxy Switch, 켜짐"
+        case .turningOff: "Proxy Switch, 끄는 중"
         case .problem: "Proxy Switch, 문제 있음"
+        }
+    }
+
+    /// What the menu bar and the panel header show for `state`.
+    /// `pendingPower`: what the person just set the switch to, nil once the
+    /// Controller has answered. The icon moves the moment the switch does;
+    /// the Controller has no turning-off state, and its turning on comes only
+    /// with its answer. A problem stays in view through either.
+    public static func shown(_ state: IconState, pendingPower: Bool?) -> IconState {
+        switch (pendingPower, state) {
+        case (true?, .off): .turningOn
+        case (false?, .on), (false?, .turningOn): .turningOff
+        default: state
         }
     }
 }
@@ -53,8 +68,7 @@ public enum IconLooks {
 public struct AppSituation: Equatable, Sendable {
     public var status: ControllerStatus
     public var certificate: CertificateStatus?
-    /// Enabled local targets that did not answer the panel's last check, while
-    /// that answer is fresh (`LocalTargetWatch`).
+    /// Enabled local targets that did not answer the last check (`LocalTargetWatch`).
     public var localServersDown: [String]
 
     public init(status: ControllerStatus, certificate: CertificateStatus?, localServersDown: [String] = []) {

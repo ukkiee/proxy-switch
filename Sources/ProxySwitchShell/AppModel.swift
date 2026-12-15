@@ -28,8 +28,6 @@ final class AppModel: PanelActions {
     private var pendingImport: (data: Data, revision: Int)?
     private var probing: Task<Void, Never>?
     private var localWatch = LocalTargetWatch()
-    /// Clears a stale "local server down" after the panel closed.
-    private var staleLocalCheck: Task<Void, Never>?
     private var certificateTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
 
@@ -130,7 +128,7 @@ final class AppModel: PanelActions {
             if let enabled = store.pendingEnabled[rule.id] { rule.enabled = enabled }
             return rule
         }
-        let current = AppSituation(status: status, certificate: certificate, localServersDown: localWatch.down(at: Date(), rules: rules))
+        let current = AppSituation(status: status, certificate: certificate, localServersDown: localWatch.down(rules: rules))
         for alert in AlertPicker.alerts(from: previous, to: current, removingCertificate: removingCertificate) {
             notifier.post(alert)
         }
@@ -144,13 +142,12 @@ final class AppModel: PanelActions {
     }
 
     private func render() {
-        statusItem?.render(state: store.situation.iconState, title: store.situation.menuBarTitle(showRuleCount: store.settings.showRuleCount))
+        statusItem?.render(state: IconLooks.shown(store.situation.iconState, pendingPower: store.pendingPower), title: store.situation.menuBarTitle(showRuleCount: store.settings.showRuleCount))
     }
 
     // MARK: Panel
 
     private func panelOpened() {
-        staleLocalCheck?.cancel()
         refreshCertificate()
         refreshSettings()
         probing?.cancel()
@@ -165,13 +162,12 @@ final class AppModel: PanelActions {
 
     private func panelClosed() {
         probing?.cancel()
-        probing = nil
-        localWatch.panelClosed(at: Date())
-        staleLocalCheck?.cancel()
-        staleLocalCheck = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(LocalTargetWatch.staleAfter))
-            guard !Task.isCancelled, let self else { return }
-            self.apply(status: self.store.situation.status, certificate: self.store.situation.certificate)
+        // The icon follows a server that was down until it answers; with none down this ends at its first turn.
+        probing = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: TargetProbe.interval)
+                guard !Task.isCancelled, let self, await self.probeDownLocals() else { return }
+            }
         }
         store.reachAnswers = [:]
         store.actionFailure = nil
@@ -181,9 +177,28 @@ final class AppModel: PanelActions {
     }
 
     private func probeTargets() async {
-        let targets = TargetProbe.targets(store.situation.status.rules.filter(\.enabled))
+        let answers = await answers(of: TargetProbe.targets(store.situation.status.rules.filter(\.enabled)))
+        guard !Task.isCancelled else { return }
+        store.reachAnswers = answers
+        localWatch.record(answers: answers)
+        apply(status: store.situation.status, certificate: store.situation.certificate)
+    }
+
+    /// Checks the local servers last found down. False once none is down.
+    private func probeDownLocals() async -> Bool {
+        let keys = localWatch.downKeys(rules: store.situation.status.rules)
+        guard !keys.isEmpty else { return false }
+        let answers = await answers(of: keys)
+        guard !Task.isCancelled else { return false }
+        localWatch.update(answers: answers)
+        apply(status: store.situation.status, certificate: store.situation.certificate)
+        return !localWatch.downKeys(rules: store.situation.status.rules).isEmpty
+    }
+
+    /// `targets` and the result are keyed by `TargetProbe.key`.
+    private func answers(of targets: [String]) async -> [String: Bool] {
         let client = http
-        let answers = await withTaskGroup(of: (String, Bool).self) { group in
+        return await withTaskGroup(of: (String, Bool).self) { group in
             for target in targets {
                 guard let url = URL(string: target) else { continue }
                 group.addTask {
@@ -195,10 +210,6 @@ final class AppModel: PanelActions {
             for await (target, answered) in group { found[target] = answered }
             return found
         }
-        guard !Task.isCancelled else { return }
-        store.reachAnswers = answers
-        localWatch.record(answers: answers)
-        apply(status: store.situation.status, certificate: store.situation.certificate)
     }
 
     private func refreshSettings() {
@@ -227,6 +238,7 @@ final class AppModel: PanelActions {
     func setPower(_ on: Bool) {
         store.busy = true
         store.pendingPower = on
+        render()
         Task {
             var failure: ControlError?
             if on {

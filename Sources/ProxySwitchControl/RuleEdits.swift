@@ -6,6 +6,8 @@ public struct MapRequest: Equatable, Sendable {
     public var pattern: String
     public var target: String
     public var name: String?
+    /// Stored as `RuleBook.normalizedNote` gives it back.
+    public var note: String?
     public var regex: Bool = false
     /// Regex rules: the hosts the PAC file sends to the engine.
     public var hosts: [String] = []
@@ -57,7 +59,8 @@ public enum RuleEdits {
             }
             match = .pattern(request.pattern, stripPath: request.strip)
         }
-        let rule = Rule(id: id, name: request.name, enabled: true, source: .cli, match: match, target: try target(request.target),
+        let rule = Rule(id: id, name: request.name, note: RuleBook.normalizedNote(request.note), enabled: true, source: .cli,
+                        match: match, target: try target(request.target),
                         keepHost: request.keepHost, rewriteOrigin: request.rewriteOrigin, headers: request.headers)
         let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
         guard problems.isEmpty else {
@@ -68,7 +71,9 @@ public enum RuleEdits {
 
     /// Adds the rule and switches it on. The same --name replaces that rule;
     /// another rule on the same match with a different target or options is a
-    /// conflict. "Same" and "conflict" are the import's own judgments.
+    /// conflict. "Same" and "conflict" are the import's own judgments, which
+    /// leave the note out: a rule already there takes the note given here,
+    /// and keeps its own when none is.
     public static func map(_ request: MapRequest, into config: ConfigFile, newID: () -> String) throws(ControlError) -> (ConfigFile, Rule, MapOutcome) {
         var rules = config.rules
         var replacedIndex: Int?
@@ -78,6 +83,7 @@ public enum RuleEdits {
             if let plan = try? ImportPlan.make(importing: ConfigFile(rules: [again]).encoded(), into: [rules[index]], mode: .append, newID: newID),
                !plan.duplicates.isEmpty {
                 rules[index].enabled = true
+                if let note = again.note { rules[index].note = note }
                 return (ConfigFile(rules: rules), rules[index], .alreadyPresent)
             }
             id = rules[index].id
@@ -95,6 +101,7 @@ public enum RuleEdits {
             }
             if !plan.duplicates.isEmpty, replacedIndex == nil || existing.name == rule.name {
                 rules[index].enabled = true
+                if let note = rule.note { rules[index].note = note }
                 return (ConfigFile(rules: rules), rules[index], .alreadyPresent)
             }
             if let conflict = plan.conflicts.first {
@@ -138,6 +145,7 @@ public enum RuleEdits {
         var object: [String: JSONValue] = ["id": .string(rule.id), "match": .string(matchText(rule.match)), "target": .string(targetText(rule.target)),
                                            "enabled": .bool(rule.enabled), "source": .string(rule.source.rawValue)]
         if let name = rule.name { object["name"] = .string(name) }
+        if let note = rule.note { object["note"] = .string(note) }
         return .object(object)
     }
 

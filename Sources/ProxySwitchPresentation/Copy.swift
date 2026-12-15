@@ -27,6 +27,8 @@ public enum Copy {
             ProblemText(cause: "요청이 프록시를 거치지 않아서 켜지 않았어요", action: "VPN이나 다른 프록시 앱을 끄고 다시 켜 보세요")
         case .systemProxyFailed:
             ProblemText(cause: "네트워크 프록시 설정을 바꾸지 못했어요", action: "잠시 뒤 다시 켜 보세요")
+        case .systemProxyChanged:
+            ProblemText(cause: "네트워크 프록시 설정이 다른 곳에서 바뀌어서 껐어요", action: "다시 켜 보세요. 또 꺼지면 VPN이나 다른 프록시 앱을 확인해 주세요")
         case .restoreIncomplete:
             ProblemText(cause: "네트워크 프록시 설정을 다 되돌리지 못했어요", action: "터미널에서 pxs restore 를 실행해 주세요")
         }
@@ -63,7 +65,9 @@ public enum Copy {
     // MARK: Accessibility names
 
     public static let powerSwitchLabel = "Proxy Switch 켜기"
-    public static func ruleSwitchLabel(_ pattern: String) -> String { "\(pattern) 규칙 켜기" }
+    public static func ruleSwitchLabel(_ pattern: String, note: String?) -> String {
+        note.map { "\($0), \(pattern) 규칙 켜기" } ?? "\(pattern) 규칙 켜기"
+    }
 
     public static let trustLost = ProblemText(cause: "인증서 신뢰가 사라졌어요", action: "인증서를 다시 설치해 주세요")
     public static func localServerDown(_ targets: [String]) -> ProblemText {
@@ -108,6 +112,7 @@ public enum Copy {
         case .idEmpty, .idDuplicate: idProblem
         case .nameInvalid: nameInvalid
         case .nameDuplicate: nameDuplicate
+        case .noteInvalid: noteInvalid
         case .pattern(let error): patternError(error)
         case .regexDoesNotCompile: regexDoesNotCompile
         case .regexHostsEmpty: regexHostsEmpty
@@ -177,7 +182,13 @@ public enum Copy {
     public static let regexPlaceholder = "https://app\\.example\\.com/v[0-9]+/.*"
     public static let targetLabel = "대상"
     public static let targetPlaceholder = "localhost:3000"
-    public static let targetHint = "포트, localhost:포트, https:// 주소, 또는 passthrough(실서버 유지)"
+    public static let targetHint = "포트, localhost:포트 또는 https:// 주소"
+    public static let targetModeLabel = "보낼 곳"
+    public static let targetModeServer = "다른 서버"
+    public static let targetModePassthrough = passthroughTarget
+    public static let passthroughExplained = "요청을 원래 서버로 그대로 보내요. 고급에서 헤더를 바꿀 수 있어요"
+    public static let noteLabel = "메모"
+    public static let notePlaceholder = "이 규칙이 무엇인지 적어 두세요 (선택)"
     public static let advanced = "고급"
     public static let savingRule = "저장하는 중"
     public static let moveUp = "위로 옮기기"
@@ -223,6 +234,7 @@ public enum Copy {
     public static let targetInvalid = "포트, localhost:포트, http(s) 주소, passthrough 중 하나를 적어 주세요"
     public static let nameInvalid = "이름이 너무 길거나 쓸 수 없는 글자가 있어요"
     public static let nameDuplicate = "같은 이름의 규칙이 이미 있어요"
+    public static let noteInvalid = "메모는 줄바꿈 없이 \(RuleBook.noteLimit)자까지 적을 수 있어요"
     public static let regexDoesNotCompile = "정규식을 읽지 못했어요"
     public static let regexHostsEmpty = "정규식 규칙은 적용할 사이트를 하나 이상 적어야 해요"
     public static let stripPathWithoutPath = "패턴에 빼고 보낼 경로가 없어요"

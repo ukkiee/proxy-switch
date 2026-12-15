@@ -55,6 +55,9 @@ public struct Problem: Equatable, Sendable, Codable {
         case engineStartFailed
         case reachCheckFailed
         case systemProxyFailed
+        /// While on, something else changed the services' proxy settings and
+        /// requests no longer reach the engine; those services are left as found.
+        case systemProxyChanged
         /// Turning off could not put every service back.
         case restoreIncomplete
     }
@@ -223,6 +226,8 @@ public struct RuleUpdate: Equatable, Sendable {
     public var target: String?
     /// .some(nil) removes the name.
     public var name: String??
+    /// .some(nil) removes the note.
+    public var note: String??
     public var strip: Bool?
     public var keepHost: Bool?
     public var rewriteOrigin: Bool?

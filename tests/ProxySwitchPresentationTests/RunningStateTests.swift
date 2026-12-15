@@ -6,7 +6,7 @@ import Testing
 
 /// Findings 10 and 11: the header counts what the confirmed engine runs, says
 /// when project rules are in force, and turns a local server that does not
-/// answer into the problem state while the answer is fresh.
+/// answer into the problem state until it answers.
 @Suite struct RunningStateTests {
     func engine(_ ids: [String]) -> EngineInfo {
         EngineInfo(pid: 1, port: 50001, pacURL: "http://127.0.0.1:50001/x.pac", engineID: "e", hosts: [], ruleIDs: ids, checkedURL: "",
@@ -32,27 +32,23 @@ import Testing
         #expect(HeaderModel(situation(.on)).projectLine == nil)
     }
 
-    @Test func aLocalServerThatDoesNotAnswerIsAProblemWhileTheAnswerIsFresh() {
+    @Test func aLocalServerThatDoesNotAnswerIsAProblemUntilItAnswers() {
         let rules = [rule("a", "a.example.com", .local(port: 3000)), rule("r", "r.example.com", .remote("https://staging.example.com"))]
-        let start = Date(timeIntervalSince1970: 1_000_000)
         var watch = LocalTargetWatch()
         watch.record(answers: ["http://localhost:3000/": false, "https://staging.example.com/": false])
-        #expect(watch.down(at: start, rules: rules) == ["localhost:3000"])
+        #expect(watch.down(rules: rules) == ["localhost:3000"])
         var situation = AppSituation(status: ControllerStatus(power: .on, engine: engine(["a", "r"]), rules: rules), certificate: .ready)
-        situation.localServersDown = watch.down(at: start, rules: rules)
+        situation.localServersDown = watch.down(rules: rules)
         #expect(situation.iconState == .problem)
         #expect(HeaderModel(situation).problem == Copy.localServerDown(["localhost:3000"]))
 
         // A rule switched off has no server to miss.
-        #expect(watch.down(at: start, rules: [rule("a", "a.example.com", .local(port: 3000), enabled: false)]) == [])
+        #expect(watch.down(rules: [rule("a", "a.example.com", .local(port: 3000), enabled: false)]) == [])
 
-        // Closed panel: the answer goes stale and the state clears.
-        watch.panelClosed(at: start)
-        #expect(watch.down(at: start.addingTimeInterval(LocalTargetWatch.staleAfter - 1), rules: rules) == ["localhost:3000"])
-        #expect(watch.down(at: start.addingTimeInterval(LocalTargetWatch.staleAfter), rules: rules) == [])
-        // A server that answers again clears it at once.
-        watch.record(answers: ["http://localhost:3000/": true])
-        #expect(watch.down(at: start, rules: rules) == [])
+        // Closed panel: only the server found down is checked on, and its answer joins the rest.
+        #expect(watch.downKeys(rules: rules) == ["http://localhost:3000/"])
+        watch.update(answers: ["http://localhost:3000/": true])
+        #expect(watch.down(rules: rules) == [])
         // Off: nothing to warn about.
         situation.status.power = .off
         situation.localServersDown = ["localhost:3000"]
@@ -67,5 +63,22 @@ import Testing
         #expect(text.contains("규칙 wide: " + Copy.patternError(.wildcardTooBroad("*.localhost"))))
         let header = HeaderModel(AppSituation(status: ControllerStatus(power: .off, rules: [], configIssue: issue), certificate: .ready))
         #expect(header.configIssue == text)
+    }
+
+    @Test func theIconPulsesFromTheMomentTheSwitchIsSet() {
+        #expect(IconLooks.shown(.off, pendingPower: true) == .turningOn)
+        #expect(IconLooks.shown(.on, pendingPower: false) == .turningOff)
+        #expect(IconLooks.shown(.turningOn, pendingPower: false) == .turningOff)
+        #expect(IconLooks.look(.turningOn).animates)
+        #expect(IconLooks.look(.turningOff).animates)
+        // Already where the switch points, or a problem that outlasts the switch: nothing to wait for.
+        #expect(IconLooks.shown(.on, pendingPower: true) == .on)
+        #expect(IconLooks.shown(.off, pendingPower: false) == .off)
+        #expect(IconLooks.shown(.problem, pendingPower: true) == .problem)
+        #expect(IconLooks.shown(.problem, pendingPower: false) == .problem)
+        // The Controller's answer is in: its state, as it is.
+        for state in IconState.allCases {
+            #expect(IconLooks.shown(state, pendingPower: nil) == state)
+        }
     }
 }

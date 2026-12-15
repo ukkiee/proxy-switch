@@ -13,6 +13,8 @@ public enum ReachDot: Equatable, Sendable {
 
 public struct RuleRow: Identifiable, Equatable, Sendable {
     public let id: String
+    /// Shown above the pattern when there is one.
+    public let note: String?
     public let pattern: String
     public let isRegex: Bool
     public let target: String
@@ -44,7 +46,7 @@ public enum RuleRows {
             case .pattern(let text, _): (text, false)
             case .regex(let source, _, _): (source, true)
             }
-            return RuleRow(id: rule.id, pattern: pattern, isRegex: isRegex, target: targetText(rule.target), enabled: rule.enabled,
+            return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target), enabled: rule.enabled,
                            isCLI: rule.source == .cli, reach: reach, saving: rule.id == saving?.id)
         }
     }
@@ -85,36 +87,41 @@ public enum TargetProbe {
     }
 }
 
-/// Local servers that did not answer the panel's target check. The checks
-/// run only while the panel is open, so after it closes an answer counts
-/// for `staleAfter` and then no longer: no check runs in the background.
+/// Local servers that did not answer the last target check. The panel
+/// checks every target while it is open; once it closes, only the servers
+/// found down are checked on, until they answer.
 public struct LocalTargetWatch: Equatable, Sendable {
-    public static let staleAfter: TimeInterval = 60
-
     private var answers: [String: Bool] = [:]
-    private var closedAt: Date?
 
     public init() {}
 
-    /// `answers`: keyed by `TargetProbe.key`.
+    /// A whole check. `answers`: keyed by `TargetProbe.key`.
     public mutating func record(answers: [String: Bool]) {
         self.answers = answers
-        closedAt = nil
     }
 
-    public mutating func panelClosed(at time: Date) {
-        closedAt = time
+    /// Newer answers for some targets; the others stand.
+    public mutating func update(answers: [String: Bool]) {
+        self.answers.merge(answers) { _, newer in newer }
     }
 
     /// Only the enabled local targets of `rules` count, as they are now:
     /// a rule switched off since the check no longer has a server to miss.
-    public func down(at now: Date, rules: [Rule]) -> [String] {
-        if let closedAt, now.timeIntervalSince(closedAt) >= Self.staleAfter { return [] }
+    public func down(rules: [Rule]) -> [String] {
+        missing(rules).map(\.name)
+    }
+
+    /// The `TargetProbe.key` of each server in `down(rules:)`.
+    public func downKeys(rules: [Rule]) -> [String] {
+        missing(rules).map(\.key)
+    }
+
+    private func missing(_ rules: [Rule]) -> [(name: String, key: String)] {
         var seen = Set<String>()
-        return rules.filter(\.enabled).compactMap { rule -> String? in
-            guard case .local(let port) = rule.target, let key = TargetProbe.key(rule.target), answers[key] == false else { return nil }
-            let name = "localhost:\(port)"
-            return seen.insert(name).inserted ? name : nil
+        return rules.filter(\.enabled).compactMap { rule in
+            guard case .local(let port) = rule.target, let key = TargetProbe.key(rule.target), answers[key] == false,
+                  seen.insert(key).inserted else { return nil }
+            return ("localhost:\(port)", key)
         }
     }
 }

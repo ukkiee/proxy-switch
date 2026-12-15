@@ -136,14 +136,24 @@ import Testing
         #expect(network.value("Corp PAC") == AutoProxy(url: "http://pac.corp.example/proxy.pac", enabled: true))
     }
 
+    @Test func applyingAgainWritesNothingWhereTheValueAlreadyStands() async throws {
+        let network = FakeNetworkSetup.standard()
+        let fs = FakeFileSystem()
+        let first = try await make(network, fs).apply(pacURL: ours, writer: "test")
+        let writes = network.writes.count
+        let again = try await make(network, fs).apply(pacURL: ours, writer: "test", again: true)
+        #expect(network.writes.count == writes)
+        #expect(again.appliedServices == first.appliedServices && !again.appliedServices.isEmpty)
+    }
+
     @Test func theEngineSideRestoreRunsToTheEndBeforeReturning() async throws {
         let network = FakeNetworkSetup.standard()
         let fs = FakeFileSystem()
         _ = try await make(network, fs).apply(pacURL: ours, writer: "test")
-        let result = await Task.detached {
+        let result = await onOwnThread {
             ControlHost.restoreAfterOwnerGone(recordPath: "/fake/system-proxy.json", pacURL: "http://127.0.0.1:50001/0123456789abcdef0123456789abcdef.pac",
                                               commands: network, fileSystem: fs)
-        }.value
+        }
         #expect(try result.get().isComplete)
         #expect(network.value("Corp PAC") == AutoProxy(url: "http://pac.corp.example/proxy.pac", enabled: true))
         #expect((try? fs.read(recordPath)) == nil)

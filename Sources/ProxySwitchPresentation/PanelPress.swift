@@ -54,7 +54,7 @@ public struct PanelPress: Equatable, Sendable {
         case screen(CGPoint)
     }
 
-    /// The panel's window is taller than the surface it shows, which hangs
+    /// The panel's window can be taller than the surface it shows, which hangs
     /// from its top edge; below the surface the window is see-through and a
     /// press there is outside the panel. `surfaceHeight` nil: not measured
     /// yet, so the whole window counts.

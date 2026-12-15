@@ -16,10 +16,12 @@ final class ProxyPanel: NSPanel {
 /// Opens the panel under the menu-bar item and closes it on a click
 /// elsewhere, Esc, or the item's click.
 ///
-/// The window is see-through and takes its size once, when it opens: the
-/// surface's cap (`PanelLook.maxHeight`) or the room under the menu bar.
-/// The surface hangs from its top edge and changes height inside it
-/// (`PanelRootView`), so the window's frame never moves while screens change.
+/// The surface hangs from the window's top edge and changes height inside
+/// a view as tall as it may grow: the surface's cap (`PanelLook.maxHeight`)
+/// or the room under the menu bar (`PanelRootView`). The see-through window
+/// is as tall as the surface whenever the surface rests, so a picture of the
+/// window shows the panel and nothing under it; while the surface eases
+/// between two heights the window has the taller of them.
 @MainActor
 final class PanelController {
     private let store: PanelStore
@@ -29,6 +31,9 @@ final class PanelController {
     private var press = PanelPress()
     /// The height the surface is heading to; nil until it is first measured.
     private var surfaceHeight: CGFloat?
+    private var hosting: NSView?
+    /// The height the surface may grow to, as the last opening found it.
+    private var cap = PanelLook.maxHeight
     /// Open and done fading in: only then does the surface ease between heights.
     private var settled = false
     private var shadowTimer: Timer?
@@ -84,6 +89,8 @@ final class PanelController {
         let height = min(PanelLook.maxHeight, top - visible.minY - Self.screenMargin)
         let frame = NSRect(x: x, y: top - height, width: PanelLook.width, height: height)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        cap = height
+        hosting?.frame = NSRect(x: 0, y: 0, width: frame.width, height: height)
         panel.alphaValue = 0
         panel.setFrame(reduceMotion ? frame : frame.offsetBy(dx: 0, dy: PanelLook.openDrop), display: false)
         panel.makeKeyAndOrderFront(nil)
@@ -98,6 +105,7 @@ final class PanelController {
             MainActor.assumeIsolated {
                 guard let self, self.isOpen else { return }
                 self.settled = true
+                self.fitWindow()
             }
         })
         watch()
@@ -147,15 +155,40 @@ final class PanelController {
         // offers the window's height as its cap.
         let hosting = NSHostingView(rootView: root.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
         hosting.sizingOptions = []
-        hosting.autoresizingMask = [.width, .height]
-        panel.contentView = hosting
+        // Placed by `setWindowHeight`: it keeps the cap's height while the window around it changes.
+        hosting.autoresizingMask = []
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: PanelLook.width, height: PanelLook.maxHeight))
+        hosting.frame = content.bounds
+        content.addSubview(hosting)
+        panel.contentView = content
+        self.hosting = hosting
         self.panel = panel
         return panel
     }
 
     private func surfaceChanged(_ height: CGFloat) {
         surfaceHeight = height
+        // Room to grow into before the surface starts; a shorter surface is fitted once it rests.
+        if settled, let panel, height > panel.frame.height { setWindowHeight(height) }
         followShadow()
+    }
+
+    private func fitWindow() {
+        guard isOpen, settled, let surfaceHeight else { return }
+        setWindowHeight(surfaceHeight)
+    }
+
+    /// The window's top edge stays; the hosting view hangs from it at the cap's height.
+    private func setWindowHeight(_ wanted: CGFloat) {
+        guard let panel, let hosting else { return }
+        let height = min(wanted.rounded(.up), cap)
+        var frame = panel.frame
+        guard frame.height != height else { return }
+        frame.origin.y = frame.maxY - height
+        frame.size.height = height
+        panel.setFrame(frame, display: true)
+        hosting.frame = NSRect(x: 0, y: height - cap, width: frame.width, height: cap)
+        panel.invalidateShadow()
     }
 
     /// AppKit draws the window's shadow from what the window showed when the
@@ -178,6 +211,7 @@ final class PanelController {
         guard Date() >= end else { return }
         shadowTimer?.invalidate()
         shadowTimer = nil
+        fitWindow()
     }
 
     private func watch() {

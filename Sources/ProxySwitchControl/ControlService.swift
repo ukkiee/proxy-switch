@@ -64,6 +64,7 @@ public struct ControlService: Sendable {
         case "map":
             var map = MapRequest(pattern: try arguments.requiredString("pattern"), target: try arguments.requiredString("target"))
             map.name = try arguments.string("name")
+            map.note = try arguments.string("note")
             map.regex = try arguments.bool("regex") ?? false
             map.hosts = try arguments.strings("hosts") ?? []
             map.strip = try arguments.bool("strip") ?? false
@@ -101,6 +102,11 @@ public struct ControlService: Sendable {
             if try arguments.bool("clearName") == true {
                 guard change.name == nil else { throw ControlError(.usage, "name and clearName together") }
                 change.name = .some(nil)
+            }
+            if let note = try arguments.string("note") { change.note = .some(note) }
+            if try arguments.bool("clearNote") == true {
+                guard change.note == nil else { throw ControlError(.usage, "note and clearNote together") }
+                change.note = .some(nil)
             }
             change.strip = try arguments.bool("strip")
             change.keepHost = try arguments.bool("keepHost")

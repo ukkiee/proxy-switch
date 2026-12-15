@@ -98,13 +98,14 @@ extension ConfigFile: Codable {
 
 extension Rule: Codable {
     enum Keys: String, CodingKey {
-        case id, name, enabled, source, match, target, keepHost, rewriteOrigin, headers
+        case id, name, note, enabled, source, match, target, keepHost, rewriteOrigin, headers
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         id = try container.decode(String.self, forKey: .id)
         name = try container.decodeIfPresent(String.self, forKey: .name)
+        note = try container.decodeIfPresent(String.self, forKey: .note)
         enabled = try container.decode(Bool.self, forKey: .enabled)
         source = container.contains(.source) ? try decodeChoice(RuleSource.self, in: container, forKey: .source) : .app
         match = try container.decode(RuleMatch.self, forKey: .match)
@@ -118,6 +119,7 @@ extension Rule: Codable {
         var container = encoder.container(keyedBy: Keys.self)
         try container.encode(id, forKey: .id)
         try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(note, forKey: .note)
         try container.encode(enabled, forKey: .enabled)
         try container.encode(source, forKey: .source)
         try container.encode(match, forKey: .match)

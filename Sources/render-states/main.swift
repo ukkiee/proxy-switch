@@ -22,7 +22,7 @@ try FileManager.default.createDirectory(atPath: folder, withIntermediateDirector
 enum Fake {
     static let rules: [Rule] = [
         Rule(id: "r-1", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)),
-        Rule(id: "r-2", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://staging.example.com"),
+        Rule(id: "r-2", note: "결제 API는 스테이징 서버로 보내 확인", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://staging.example.com"),
              rewriteOrigin: true, headers: [HeaderSetting(name: "X-Debug", value: "1")]),
         Rule(id: "r-3", enabled: false, source: .cli, match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
         Rule(id: "r-4", source: .cli,
@@ -145,6 +145,26 @@ func allCases() -> [RenderCase] { [
             store.form.pattern = "shop.example.com/cart"
             store.form.target = "localhost:30000"
             store.formErrors.add(.target, Copy.localPortOutOfRange)
+        }
+    },
+    RenderCase(name: "07a-add-note-too-long") {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "shop.example.com/cart"
+            store.form.target = "3000"
+            store.form.note = String(repeating: "장바구니 화면을 로컬에서 고칠 때 ", count: 12)
+            store.formErrors.add(.note, Copy.noteInvalid)
+        }
+    },
+    RenderCase(name: "07b-add-passthrough", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "app.example.com/login"
+            store.form.target = "localhost:3000"
+            store.form.targetMode = .passthrough
+            store.form.showsAdvanced = true
+            store.form.keepHost = true
+            store.form.headers = [HeaderField(name: "X-Debug", value: "1")]
         }
     },
     RenderCase(name: "08-add-advanced", height: .underCap) {

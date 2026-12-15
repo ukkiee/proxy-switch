@@ -28,6 +28,8 @@ struct RuleFormScreen: View {
             .onChange(of: store.form.useRegex) { store.formErrors.edited(.pattern) }
             .onChange(of: store.form.regexHosts) { store.formErrors.edited(.regexHosts) }
             .onChange(of: store.form.target) { store.formErrors.edited(.target) }
+            .onChange(of: store.form.targetMode) { store.formErrors.edited(.target) }
+            .onChange(of: store.form.note) { store.formErrors.edited(.note) }
             .onChange(of: store.form.headers) { store.formErrors.edited(.headers) }
     }
 
@@ -52,8 +54,31 @@ struct RuleFormScreen: View {
                         .panelField()
                 }
             }
-            FieldBlock(label: Copy.targetLabel, errors: store.formErrors.of(.target), hint: Copy.targetHint) {
-                TextField(Copy.targetPlaceholder, text: $store.form.target)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(Copy.targetLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    ModeSwitch(label: Copy.targetModeLabel, off: Copy.targetModeServer, on: Copy.targetModePassthrough,
+                               isOn: passthroughChosen, segmentWidth: 64)
+                }
+                switch store.form.targetMode {
+                case .server:
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField(Copy.targetPlaceholder, text: $store.form.target)
+                            .panelField()
+                        FieldNotes(errors: store.formErrors.of(.target), hint: Copy.targetHint)
+                    }
+                case .passthrough:
+                    Text(Copy.passthroughExplained)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            FieldBlock(label: Copy.noteLabel, errors: store.formErrors.of(.note)) {
+                TextField(Copy.notePlaceholder, text: $store.form.note)
                     .panelField()
             }
             Button {
@@ -82,6 +107,10 @@ struct RuleFormScreen: View {
                 ErrorLine(failure)
             }
         }
+    }
+
+    private var passthroughChosen: Binding<Bool> {
+        Binding { store.form.targetMode == .passthrough } set: { store.form.targetMode = $0 ? .passthrough : .server }
     }
 
     private var actions: some View {
@@ -127,42 +156,14 @@ struct AdvancedFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Toggle(Copy.keepHost, isOn: $store.form.keepHost)
-            HintedToggle(title: Copy.rewriteOrigin, hint: Copy.rewriteOriginHint, isOn: $store.form.rewriteOrigin)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(Copy.headersLabel)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                ForEach($store.form.headers) { $header in
-                    HStack(spacing: 6) {
-                        TextField(Copy.headerNamePlaceholder, text: $header.name)
-                            .panelField()
-                            .frame(width: 120)
-                            .focused($focusedHeader, equals: header.id)
-                        TextField(Copy.headerValuePlaceholder, text: $header.value)
-                            .panelField()
-                        Button {
-                            store.removeHeaderRow(header.id)
-                        } label: {
-                            Image(systemName: "minus.circle")
-                        }
-                        .buttonStyle(HoverButtonStyle(inset: 3))
-                    }
-                }
-                Button {
-                    // One unnamed row at a time: asking again goes to it.
-                    let unnamed = store.form.headers.first { $0.name.trimmingCharacters(in: .whitespaces).isEmpty }
-                    let row = unnamed?.id ?? store.addHeaderRow()
-                    // The new row's field exists only after this update.
-                    DispatchQueue.main.async { focusedHeader = row }
-                } label: {
-                    Label(Copy.addHeader, systemImage: "plus")
-                        .font(.callout)
-                }
-                .buttonStyle(HoverButtonStyle())
-                ForEach(store.formErrors.of(.headers), id: \.self) { message in
-                    ErrorLine(message)
-                }
+            if store.form.targetMode.uses(.keepHost) {
+                Toggle(Copy.keepHost, isOn: $store.form.keepHost)
+            }
+            if store.form.targetMode.uses(.rewriteOrigin) {
+                HintedToggle(title: Copy.rewriteOrigin, hint: Copy.rewriteOriginHint, isOn: $store.form.rewriteOrigin)
+            }
+            if store.form.targetMode.uses(.headers) {
+                headerRows
             }
         }
         .toggleStyle(PanelCheckboxStyle())
@@ -170,6 +171,44 @@ struct AdvancedFields: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var headerRows: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(Copy.headersLabel)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            ForEach($store.form.headers) { $header in
+                HStack(spacing: 6) {
+                    TextField(Copy.headerNamePlaceholder, text: $header.name)
+                        .panelField()
+                        .frame(width: 120)
+                        .focused($focusedHeader, equals: header.id)
+                    TextField(Copy.headerValuePlaceholder, text: $header.value)
+                        .panelField()
+                    Button {
+                        store.removeHeaderRow(header.id)
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(HoverButtonStyle(inset: 3))
+                }
+            }
+            Button {
+                // One unnamed row at a time: asking again goes to it.
+                let unnamed = store.form.headers.first { $0.name.trimmingCharacters(in: .whitespaces).isEmpty }
+                let row = unnamed?.id ?? store.addHeaderRow()
+                // The new row's field exists only after this update.
+                DispatchQueue.main.async { focusedHeader = row }
+            } label: {
+                Label(Copy.addHeader, systemImage: "plus")
+                    .font(.callout)
+            }
+            .buttonStyle(HoverButtonStyle())
+            ForEach(store.formErrors.of(.headers), id: \.self) { message in
+                ErrorLine(message)
+            }
+        }
     }
 }
 
@@ -179,11 +218,12 @@ struct ModeSwitch: View {
     let off: String
     let on: String
     @Binding var isOn: Bool
+    /// Wide enough for the longer of the two titles.
+    var segmentWidth: CGFloat = 46
 
     /// The side under the pointer.
     @State private var hovered: Bool?
 
-    private static let segmentWidth: CGFloat = 46
     private static let height: CGFloat = 20
 
     var body: some View {
@@ -194,8 +234,8 @@ struct ModeSwitch: View {
         .background(alignment: .leading) {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(BrandColor.color)
-                .frame(width: Self.segmentWidth, height: Self.height)
-                .offset(x: isOn ? Self.segmentWidth : 0)
+                .frame(width: segmentWidth, height: Self.height)
+                .offset(x: isOn ? segmentWidth : 0)
                 .animation(.snappy(duration: 0.22), value: isOn)
         }
         .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -211,7 +251,7 @@ struct ModeSwitch: View {
                 .onHover { inside in
                     if inside { hovered = value } else if hovered == value { hovered = nil }
                 }
-                .frame(width: Self.segmentWidth, height: Self.height)
+                .frame(width: segmentWidth, height: Self.height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -254,14 +294,24 @@ struct FieldBlock<Field: View>: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
             field
-            if errors.isEmpty, let hint {
-                Text(hint)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(errors, id: \.self) { ErrorLine($0) }
+            FieldNotes(errors: errors, hint: hint)
         }
+    }
+}
+
+/// What sits under a field: its errors, or its hint while there are none.
+struct FieldNotes: View {
+    let errors: [String]
+    var hint: String?
+
+    var body: some View {
+        if errors.isEmpty, let hint {
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        ForEach(errors, id: \.self) { ErrorLine($0) }
     }
 }
 

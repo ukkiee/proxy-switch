@@ -59,4 +59,37 @@ import Testing
         }
         #expect(range.kind == .usage)
     }
+
+    @Test func notesAreSetTrimmedAndCleared() async throws {
+        let rig = Rig(rules: [localRule("a", "a.example.com", name: "first")])
+        _ = await rig.controller.start()
+        let service = ControlService(controller: rig.controller)
+        func note() async -> String? { await rig.controller.status().rules.first?.note }
+
+        guard case .success = await run(service, "rules.set", ["rule": .string("first"), "note": .string("  front end  ")]) else {
+            Issue.record("set failed")
+            return
+        }
+        #expect(await note() == "front end")
+        #expect(try ConfigFile.parse(try rig.fs.read(rig.paths.settings)).rules.first?.note == "front end")
+
+        guard case .failure(let both) = await run(service, "rules.set", ["rule": .string("first"), "note": .string("x"), "clearNote": .bool(true)]) else {
+            Issue.record("accepted note and clearNote together")
+            return
+        }
+        #expect(both.kind == .usage)
+        guard case .failure(let long) = await run(service, "rules.set", ["rule": .string("first"),
+                                                                         "note": .string(String(repeating: "x", count: RuleBook.noteLimit + 1))]) else {
+            Issue.record("accepted a note over the limit")
+            return
+        }
+        #expect(long.kind == .invalidRule)
+        #expect(await note() == "front end")
+
+        guard case .success = await run(service, "rules.set", ["rule": .string("first"), "clearNote": .bool(true)]) else {
+            Issue.record("clearing failed")
+            return
+        }
+        #expect(await note() == nil)
+    }
 }

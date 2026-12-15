@@ -76,6 +76,16 @@ import Testing
         #expect(errors(named, others: others).of(.general) == [Copy.nameDuplicate])
     }
 
+    @Test func theNoteIsTrimmedDroppedWhenBlankAndCheckedUnderItsField() throws {
+        var noted = form("app.example.com", "3000")
+        noted.note = "  front end  "
+        #expect(try checked(noted).note == "front end")
+        noted.note = "   "
+        #expect(try checked(noted).note == nil)
+        noted.note = String(repeating: "가", count: RuleBook.noteLimit + 1)
+        #expect(errors(noted).of(.note) == [Copy.noteInvalid])
+    }
+
     @Test func blankHeaderRowsAreLeftOut() throws {
         var withBlank = form("app.example.com", "3000")
         withBlank.headers = [HeaderField(), HeaderField(name: "X-Debug", value: "1")]
@@ -84,7 +94,7 @@ import Testing
     }
 
     @Test func editingARuleGivesTheSameRuleBack() throws {
-        let original = Rule(id: "r-9", name: "api", enabled: false, source: .cli,
+        let original = Rule(id: "r-9", name: "api", note: "staging API", enabled: false, source: .cli,
                             match: .regex("https://api\\.example\\.com/v[0-9]+/.*", hosts: ["api.example.com", "*.api.example.com"], stripPrefix: "/v1"),
                             target: .remote("https://staging.example.com"), keepHost: true, rewriteOrigin: true,
                             headers: [HeaderSetting(name: "X-Debug", value: "1")])
@@ -95,6 +105,53 @@ import Testing
         let plain = rule("p", "app.example.com", .passthrough)
         #expect(RuleForm(rule: plain).showsAdvanced == false)
         #expect(try RuleFormCheck.check(RuleForm(rule: plain), id: "p", source: .app, others: []).get() == plain)
+    }
+
+    @Test func passthroughModeSavesTheRealServerWithOnlyWhatItActsOn() throws {
+        var kept = form("app.example.com/login", "nowhere")
+        kept.targetMode = .passthrough
+        kept.keepHost = true
+        kept.rewriteOrigin = true
+        kept.strip = true
+        kept.headers = [HeaderField(name: "X-Debug", value: "1")]
+        #expect(try checked(kept) == Rule(id: "new", match: .pattern("app.example.com/login", stripPath: false), target: .passthrough,
+                                          headers: [HeaderSetting(name: "X-Debug", value: "1")]))
+
+        kept.targetMode = .server
+        #expect(errors(kept).of(.target) == [Copy.targetInvalid])
+
+        // The word typed in the field, as pxs takes it, still keeps the real server.
+        kept.target = "passthrough"
+        #expect(try checked(kept).target == .passthrough)
+        #expect(!(try checked(kept).keepHost))
+
+        let opened = RuleForm(rule: Rule(id: "p", match: .pattern("app.example.com", stripPath: false), target: .passthrough, rewriteOrigin: true))
+        #expect(opened.targetMode == .passthrough)
+        #expect(!opened.showsAdvanced)
+    }
+
+    // The form hides and drops what TargetMode says a target kind ignores; this
+    // holds that table against what the rules actually do with each setting.
+    @Test(arguments: [RuleTarget.local(port: 3000), .remote("https://staging.example.com"), .passthrough])
+    func targetModeUsesWhatDecideActsOn(target: RuleTarget) throws {
+        let url = try #require(RequestURL(string: "https://shop.example.com/app/x"))
+        func decision(_ change: (inout Rule) -> Void) throws -> Decision {
+            var one = Rule(id: "r", match: .pattern("shop.example.com/app", stripPath: false), target: target)
+            change(&one)
+            return try RuleBook(ConfigFile(rules: [one])).decide(url)
+        }
+        let plain = try decision { _ in }
+        for option in RuleOption.allCases {
+            let changed = try decision { rule in
+                switch option {
+                case .keepHost: rule.keepHost = true
+                case .rewriteOrigin: rule.rewriteOrigin = true
+                case .headers: rule.headers = [HeaderSetting(name: "X-Debug", value: "1")]
+                case .stripPath: rule.match = .pattern("shop.example.com/app", stripPath: true)
+                }
+            }
+            #expect((changed != plain) == TargetMode(target).uses(option), "\(option) on \(target)")
+        }
     }
 }
 

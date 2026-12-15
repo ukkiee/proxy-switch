@@ -150,6 +150,26 @@ import Testing
         #expect(await rig.controller.status().rules.count == 1)
     }
 
+    @Test func mapAgainTakesTheGivenNoteAndKeepsItWhenNoneIsGiven() async throws {
+        let rig = Rig()
+        _ = await rig.controller.start()
+        var request = mapRequest("app.example.com", "3000", name: "agent")
+        _ = try await rig.controller.map(request).get()
+        request.note = "front end"
+        let (noted, outcome, _) = try await rig.controller.map(request).get()
+        #expect(outcome == .alreadyPresent)
+        #expect(noted.note == "front end")
+        request.note = nil
+        _ = try await rig.controller.map(request).get()
+        #expect(await rig.controller.status().rules.map(\.note) == ["front end"])
+
+        var unnamed = mapRequest("api.example.com", "4000")
+        _ = try await rig.controller.map(unnamed).get()
+        unnamed.note = "api"
+        _ = try await rig.controller.map(unnamed).get()
+        #expect(await rig.controller.status().rules.map(\.note) == ["front end", "api"])
+    }
+
     @Test func samePatternWithAnotherTargetConflicts() async throws {
         let rig = Rig()
         _ = await rig.controller.start()
