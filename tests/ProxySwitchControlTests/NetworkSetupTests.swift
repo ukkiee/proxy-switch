@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 /// Output shapes copied from this Mac's networksetup (service names replaced).
 @Suite struct NetworkSetupOutputTests {

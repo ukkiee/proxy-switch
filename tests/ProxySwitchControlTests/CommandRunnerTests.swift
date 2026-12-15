@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import ProxySwitchAdapters
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 /// The real ProcessCommandRunner on real programs. Each body runs against a
 /// time limit, so a runner that waits forever fails here instead of hanging

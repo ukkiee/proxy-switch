@@ -1,5 +1,5 @@
 import SwiftUI
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchPresentation
 
 /// The onboarding window: a window of its own, since the keychain's password

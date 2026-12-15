@@ -2,7 +2,7 @@ import Foundation
 import ProxySwitchCore
 import Testing
 @testable import ProxySwitchAdapters
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 final class FakeNetworkMonitor: NetworkChangeMonitor, Sendable {
     let callback = Shared<(@Sendable () -> Void)?>(nil)

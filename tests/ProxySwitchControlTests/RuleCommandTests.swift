@@ -2,7 +2,7 @@ import Foundation
 import ProxySwitchCore
 import Testing
 @testable import ProxySwitchAdapters
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 /// rules enable, disable, move and set, through the socket's command layer.
 @Suite struct RuleCommandTests {

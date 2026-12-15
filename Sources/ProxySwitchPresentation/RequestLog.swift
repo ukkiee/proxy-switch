@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 
 /// One line of the request log screen.
 public struct RequestRow: Identifiable, Equatable, Sendable {

@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 import Security
 import ProxySwitchCore
 

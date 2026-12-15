@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 import ProxySwitchAdapters
+import ProxySwitchApplication
 import ProxySwitchCLI
-import ProxySwitchControl
 import ProxySwitchEngine
 
 let arguments = Array(CommandLine.arguments.dropFirst())

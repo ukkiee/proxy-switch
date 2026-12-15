@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 
 /// The looks of the menu-bar icon.

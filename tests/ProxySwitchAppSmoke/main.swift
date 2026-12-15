@@ -1,6 +1,6 @@
 import AppKit
 import ProxySwitchAdapters
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 import ProxySwitchPresentation
 import ProxySwitchShell

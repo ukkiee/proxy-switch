@@ -2,7 +2,7 @@ import Foundation
 import ProxySwitchCore
 import Testing
 @testable import ProxySwitchAdapters
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 /// The review's orders of events (findings 1, 2, 4, 5, 10, 11), through the
 /// Controller over fakes.

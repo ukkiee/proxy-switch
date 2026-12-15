@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 
 /// Assembles the real control layer. Fakes are never chosen here: tests and

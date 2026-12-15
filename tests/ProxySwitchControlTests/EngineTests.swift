@@ -2,8 +2,8 @@ import Foundation
 import ProxySwitchCore
 import ProxySwitchEngine
 import Testing
+@testable import ProxySwitchApplication
 @testable import ProxySwitchCLI
-@testable import ProxySwitchControl
 
 @Suite struct EngineContractTests {
     /// The control layer keeps its own copy of the engine's exit codes.

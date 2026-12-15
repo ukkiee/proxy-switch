@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 
 /// What an import would do, shown before it does it. Each line is read from

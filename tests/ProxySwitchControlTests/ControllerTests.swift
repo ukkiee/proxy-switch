@@ -1,8 +1,8 @@
 import Foundation
 import ProxySwitchCore
 import Testing
+@testable import ProxySwitchApplication
 @testable import ProxySwitchCLI
-@testable import ProxySwitchControl
 
 @Suite struct ControllerTests {
     @Test func mapTurnsOnAfterTheReachCheck() async throws {

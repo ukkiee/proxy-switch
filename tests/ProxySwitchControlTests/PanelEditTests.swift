@@ -1,7 +1,7 @@
 import Foundation
 import ProxySwitchCore
 import Testing
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 /// The panel's own edits: `add` and `replace`.
 @Suite struct PanelEditTests {

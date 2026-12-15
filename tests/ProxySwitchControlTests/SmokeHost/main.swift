@@ -1,7 +1,7 @@
 import Foundation
 import ProxySwitchAdapters
+import ProxySwitchApplication
 import ProxySwitchCLI
-import ProxySwitchControl
 import ProxySwitchCore
 
 // Test-only host: the real Controller, socket, engine process, settings folder

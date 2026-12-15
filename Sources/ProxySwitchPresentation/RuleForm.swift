@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 
 public struct HeaderField: Equatable, Identifiable, Sendable {

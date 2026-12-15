@@ -1,6 +1,6 @@
 import Foundation
 import ProxySwitchCore
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 /// A value behind a lock, for fakes shared with tasks.
 final class Shared<Value>: @unchecked Sendable {

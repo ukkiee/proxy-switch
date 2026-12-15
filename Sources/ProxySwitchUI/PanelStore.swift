@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 import ProxySwitchPresentation
 

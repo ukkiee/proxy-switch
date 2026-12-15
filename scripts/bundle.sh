@@ -23,9 +23,9 @@ fi
 
 # The bundle ID has one source, ControlConstants.appBundleID, which pxs opens
 # the app by. Exactly one such line must be there.
-id_lines="$(grep -E '^[[:space:]]*public static let appBundleID = "[^"]+"$' Sources/ProxySwitchControl/Paths.swift || true)"
+id_lines="$(grep -E '^[[:space:]]*public static let appBundleID = "[^"]+"$' Sources/ProxySwitchApplication/Paths.swift || true)"
 if [ "$(printf '%s\n' "$id_lines" | grep -c .)" != "1" ]; then
-    echo "error: expected one appBundleID line in Sources/ProxySwitchControl/Paths.swift" >&2
+    echo "error: expected one appBundleID line in Sources/ProxySwitchApplication/Paths.swift" >&2
     exit 1
 fi
 bundle_id="$(printf '%s\n' "$id_lines" | sed -E 's/.*"([^"]+)"$/\1/')"

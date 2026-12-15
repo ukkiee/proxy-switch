@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 
 /// Turns socket requests into Controller calls. Each command reads exactly

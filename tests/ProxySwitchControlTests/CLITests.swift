@@ -2,8 +2,8 @@ import Foundation
 import ProxySwitchCore
 import Testing
 @testable import ProxySwitchAdapters
+@testable import ProxySwitchApplication
 @testable import ProxySwitchCLI
-@testable import ProxySwitchControl
 
 @Suite struct CLIParserTests {
     @Test func mapCarriesEveryOption() throws {

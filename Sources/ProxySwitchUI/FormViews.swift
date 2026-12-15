@@ -1,5 +1,5 @@
 import SwiftUI
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 import ProxySwitchPresentation
 

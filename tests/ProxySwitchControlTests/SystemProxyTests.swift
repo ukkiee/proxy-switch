@@ -2,7 +2,7 @@ import Foundation
 import ProxySwitchCore
 import Testing
 @testable import ProxySwitchAdapters
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 @Suite struct SystemProxyTests {
     let ours = "http://127.0.0.1:50001/0123456789abcdef0123456789abcdef.pac"

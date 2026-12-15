@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 
 /// The only three things the app posts a notification for.
 public enum AppAlert: Equatable, Sendable {

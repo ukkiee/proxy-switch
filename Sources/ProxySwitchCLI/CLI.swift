@@ -1,6 +1,6 @@
 import Foundation
 import ProxySwitchAdapters
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchCore
 
 /// `pxs` exit codes, one per failure an agent acts on differently. Kept

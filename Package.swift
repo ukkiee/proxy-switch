@@ -12,7 +12,7 @@ let package = Package(
     products: [
         .library(name: "ProxySwitchCore", targets: ["ProxySwitchCore"]),
         .library(name: "ProxySwitchEngine", targets: ["ProxySwitchEngine"]),
-        .library(name: "ProxySwitchControl", targets: ["ProxySwitchControl"]),
+        .library(name: "ProxySwitchApplication", targets: ["ProxySwitchApplication"]),
         .executable(name: "pxs", targets: ["pxs"]),
         .executable(name: "ProxySwitchApp", targets: ["ProxySwitchApp"]),
     ],
@@ -46,7 +46,7 @@ let package = Package(
         // sockets or real adapters. Processes, commands, files, HTTP, time, the
         // keychain and network changes arrive through protocols.
         .target(
-            name: "ProxySwitchControl",
+            name: "ProxySwitchApplication",
             dependencies: ["ProxySwitchCore"]
         ),
         // The real ports behind those protocols, the control socket and its
@@ -54,17 +54,17 @@ let package = Package(
         // link it; render-states draws from made-up data and must not.
         .target(
             name: "ProxySwitchAdapters",
-            dependencies: ["ProxySwitchControl", "ProxySwitchCore"]
+            dependencies: ["ProxySwitchApplication", "ProxySwitchCore"]
         ),
         // The pxs command line: arguments, exit codes, `pxs host` and the real
         // CLI wiring. Kept out of the app: only pxs and pxs-smoke-host link it.
         .target(
             name: "ProxySwitchCLI",
-            dependencies: ["ProxySwitchAdapters", "ProxySwitchControl", "ProxySwitchCore"]
+            dependencies: ["ProxySwitchAdapters", "ProxySwitchApplication", "ProxySwitchCore"]
         ),
         .executableTarget(
             name: "pxs",
-            dependencies: ["ProxySwitchEngine", "ProxySwitchCLI", "ProxySwitchAdapters", "ProxySwitchControl"],
+            dependencies: ["ProxySwitchEngine", "ProxySwitchCLI", "ProxySwitchAdapters", "ProxySwitchApplication"],
             swiftSettings: engineSettings
         ),
         // What the app shows, computed without AppKit or SwiftUI so it runs
@@ -72,42 +72,42 @@ let package = Package(
         // onboarding steps, notifications, the import preview, pxs links.
         .target(
             name: "ProxySwitchPresentation",
-            dependencies: ["ProxySwitchControl", "ProxySwitchCore"]
+            dependencies: ["ProxySwitchApplication", "ProxySwitchCore"]
         ),
         // The SwiftUI screens, drawn by the app and by render-states alike.
         // No NIO: the engine runs as the bundled pxs.
         .target(
             name: "ProxySwitchUI",
-            dependencies: ["ProxySwitchPresentation", "ProxySwitchControl", "ProxySwitchCore"]
+            dependencies: ["ProxySwitchPresentation", "ProxySwitchApplication", "ProxySwitchCore"]
         ),
         // The app's wiring: menu-bar item, panel, onboarding window, keychain,
         // notifications. Assembled by ProxySwitchApp for real and by the
         // test-only proxy-switch-app-smoke with a temporary folder.
         .target(
             name: "ProxySwitchShell",
-            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchAdapters", "ProxySwitchControl", "ProxySwitchCore"]
+            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchAdapters", "ProxySwitchApplication", "ProxySwitchCore"]
         ),
         .executableTarget(
             name: "ProxySwitchApp",
-            dependencies: ["ProxySwitchShell", "ProxySwitchControl"]
+            dependencies: ["ProxySwitchShell", "ProxySwitchApplication"]
         ),
         // Test-only: the app's real wiring on a temporary settings folder, an
         // in-memory networksetup and a trust reader that says yes. Never bundled.
         .executableTarget(
             name: "proxy-switch-app-smoke",
-            dependencies: ["ProxySwitchShell", "ProxySwitchPresentation", "ProxySwitchAdapters", "ProxySwitchControl", "ProxySwitchCore"],
+            dependencies: ["ProxySwitchShell", "ProxySwitchPresentation", "ProxySwitchAdapters", "ProxySwitchApplication", "ProxySwitchCore"],
             path: "tests/ProxySwitchAppSmoke"
         ),
         // Draws the panel's states as PNGs from made-up data, for design review.
         .executableTarget(
             name: "render-states",
-            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchControl", "ProxySwitchCore"]
+            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchApplication", "ProxySwitchCore"]
         ),
         // Test-only: `pxs host --foreground` assembled with a fake system
         // proxy, for the socket and CLI smoke run. Never part of a bundle.
         .executableTarget(
             name: "pxs-smoke-host",
-            dependencies: ["ProxySwitchCLI", "ProxySwitchAdapters", "ProxySwitchControl", "ProxySwitchCore"],
+            dependencies: ["ProxySwitchCLI", "ProxySwitchAdapters", "ProxySwitchApplication", "ProxySwitchCore"],
             path: "tests/ProxySwitchControlTests/SmokeHost"
         ),
         .testTarget(
@@ -134,7 +134,7 @@ let package = Package(
         .testTarget(
             name: "ProxySwitchControlTests",
             // The engine is linked only to compare its exit codes and PAC path with this target's copies.
-            dependencies: ["ProxySwitchControl", "ProxySwitchAdapters", "ProxySwitchCLI", "ProxySwitchCore", "ProxySwitchEngine"],
+            dependencies: ["ProxySwitchApplication", "ProxySwitchAdapters", "ProxySwitchCLI", "ProxySwitchCore", "ProxySwitchEngine"],
             path: "tests/ProxySwitchControlTests",
             exclude: ["SmokeHost"]
         ),
@@ -142,13 +142,13 @@ let package = Package(
         // keychain's reference only, never its items or trust.
         .testTarget(
             name: "ProxySwitchShellTests",
-            dependencies: ["ProxySwitchShell", "ProxySwitchAdapters", "ProxySwitchControl", "ProxySwitchPresentation"],
+            dependencies: ["ProxySwitchShell", "ProxySwitchAdapters", "ProxySwitchApplication", "ProxySwitchPresentation"],
             path: "tests/ProxySwitchShellTests"
         ),
         .testTarget(
             name: "ProxySwitchPresentationTests",
             // The engine is linked only to hold the request log's words against its failure codes.
-            dependencies: ["ProxySwitchPresentation", "ProxySwitchControl", "ProxySwitchCore", "ProxySwitchEngine"],
+            dependencies: ["ProxySwitchPresentation", "ProxySwitchApplication", "ProxySwitchCore", "ProxySwitchEngine"],
             path: "tests/ProxySwitchPresentationTests"
         ),
     ]

@@ -3,7 +3,7 @@ import ProxySwitchCore
 import ProxySwitchEngine
 import Testing
 @testable import ProxySwitchAdapters
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 @Suite struct CertificateStatusTests {
     let paths = ControlPaths(directory: "/fake")

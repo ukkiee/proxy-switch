@@ -1,6 +1,6 @@
 import Foundation
 import ProxySwitchAdapters
-import ProxySwitchControl
+import ProxySwitchApplication
 import ProxySwitchPresentation
 import Security
 

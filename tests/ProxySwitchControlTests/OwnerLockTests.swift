@@ -3,7 +3,7 @@ import Foundation
 import ProxySwitchCore
 import Testing
 @testable import ProxySwitchAdapters
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 /// The owner lock outlives the Controller's shutdown, and `pxs restore`
 /// without an owner runs only while it holds that lock.

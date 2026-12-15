@@ -3,7 +3,7 @@ import Foundation
 import ProxySwitchCore
 import Testing
 @testable import ProxySwitchAdapters
-@testable import ProxySwitchControl
+@testable import ProxySwitchApplication
 
 @Suite struct FileWatcherTests {
     /// The real watcher sees both an atomic save (rename into the folder) and an in-place write.

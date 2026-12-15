@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchControl
+import ProxySwitchApplication
 
 /// What a name in a PATH folder holds now.
 public enum LinkEntry: Equatable, Sendable {
