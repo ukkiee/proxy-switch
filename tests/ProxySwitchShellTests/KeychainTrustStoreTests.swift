@@ -1,7 +1,6 @@
 import Foundation
 import ProxySwitchAdapters
 import ProxySwitchApplication
-import ProxySwitchPresentation
 import Security
 import Testing
 @testable import ProxySwitchShell

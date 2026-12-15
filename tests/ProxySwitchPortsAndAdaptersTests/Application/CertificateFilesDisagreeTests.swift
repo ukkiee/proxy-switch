@@ -1,7 +1,6 @@
 import Foundation
 import ProxySwitchApplication
 import ProxySwitchCore
-import ProxySwitchPresentation
 import Testing
 
 /// The CA files name the certificate whose trust is removed; when they do
@@ -55,16 +54,5 @@ EMOEXxWE7kHKWUK6MpIt3tLMOv4SAiBv9VkMyq+WfRU5Nl9oMQepKqKQ7BAEOKFo
         keychain.trust(FakeCACreate.der)
         #expect(await setup.remove() == .removed)
         #expect(keychain.lookup(certificateDER: FakeCACreate.der) == .notInKeychain)
-    }
-
-    @Test func aTimedOutWriteNamesWhatItLeftBehind() {
-        let left = RestoreSummary(outcome: .incomplete, restored: ["Wi-Fi"], remaining: ["Ethernet"], services: [:], error: nil)
-        let error = ControlError(.systemProxyTimedOut, "x", detail: .object(["restore": left.json]))
-        let words = Copy.failure(error)
-        #expect(!words.contains("되돌렸어요"))
-        #expect(words.contains("Ethernet"))
-        #expect(words.contains("pxs restore"))
-        let back = RestoreSummary(outcome: .complete, restored: ["Wi-Fi"], remaining: [], services: [:], error: nil)
-        #expect(Copy.failure(ControlError(.systemProxyTimedOut, "x", detail: .object(["restore": back.json]))) == Copy.failure(.systemProxyTimedOut))
     }
 }

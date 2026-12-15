@@ -1,7 +1,6 @@
 import Foundation
 import ProxySwitchAdapters
 import ProxySwitchApplication
-import ProxySwitchPresentation
 import Security
 
 /// User-domain trust in the login keychain through the Security framework.

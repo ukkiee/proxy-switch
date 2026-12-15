@@ -1,7 +1,6 @@
 import Foundation
 import ProxySwitchApplication
 import ProxySwitchCore
-import ProxySwitchPresentation
 import Testing
 
 /// Finding 3: the CA files stay until the keychain has let go of the CA, so a

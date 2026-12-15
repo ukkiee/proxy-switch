@@ -19,7 +19,7 @@ final class AppModel: PanelActions {
     private let installer: CLIInstaller
     private let notifier = Notifier()
     private let loginItem = LoginItem()
-    private let http = URLSessionHTTPClient()
+    private let http: any HTTPClient
     let store: PanelStore
     private var statusItem: StatusItemController?
     private var panel: PanelController?
@@ -42,7 +42,8 @@ final class AppModel: PanelActions {
         self.server = server
         environment = assembly.environment
         defaults = assembly.defaults
-        let files = LocalFileSystem()
+        http = assembly.environment.http
+        let files = assembly.environment.fileSystem
         inspector = CertificateInspector(fileSystem: files, trust: assembly.trustReader, paths: assembly.paths)
         certificateSetup = CertificateSetup(paths: assembly.paths, pxs: assembly.pxs, commands: assembly.commands, fileSystem: files,
                                             trust: assembly.trustStore, inspector: inspector)

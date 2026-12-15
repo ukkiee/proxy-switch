@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProxySwitchApplication
 import ProxySwitchPresentation
 import ServiceManagement
 import UserNotifications

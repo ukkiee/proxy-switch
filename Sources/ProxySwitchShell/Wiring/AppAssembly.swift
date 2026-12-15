@@ -1,7 +1,6 @@
 import Foundation
 import ProxySwitchAdapters
 import ProxySwitchApplication
-import ProxySwitchPresentation
 
 /// Everything the app reaches the world through. `production` is the real
 /// one; a test tool builds its own.

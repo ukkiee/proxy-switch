@@ -44,8 +44,10 @@ let package = Package(
         ),
         // The use cases and the ports they run on: no NIO, AppKit, SwiftUI,
         // sockets or real adapters. Processes, commands, files, HTTP, time, the
-        // keychain and network changes arrive through protocols. Paths.swift
-        // stays at the folder's top: scripts/bundle.sh reads the bundle ID there.
+        // keychain, PATH folders and network changes arrive through protocols.
+        // AppSetup/ holds the use cases only the app runs: certificate setup and
+        // the pxs links. Paths.swift stays at the folder's top: scripts/bundle.sh
+        // reads the bundle ID there.
         .target(
             name: "ProxySwitchApplication",
             dependencies: ["ProxySwitchCore"]
@@ -70,7 +72,7 @@ let package = Package(
         ),
         // What the app shows, computed without AppKit or SwiftUI so it runs
         // under swift test: icon states, status lines, rule rows, forms,
-        // onboarding steps, notifications, the import preview, pxs links.
+        // onboarding steps, notifications, the import preview.
         .target(
             name: "ProxySwitchPresentation",
             dependencies: ["ProxySwitchApplication", "ProxySwitchCore"]
@@ -147,7 +149,7 @@ let package = Package(
         // keychain's reference only, never its items or trust.
         .testTarget(
             name: "ProxySwitchShellTests",
-            dependencies: ["ProxySwitchShell", "ProxySwitchAdapters", "ProxySwitchApplication", "ProxySwitchPresentation"],
+            dependencies: ["ProxySwitchShell", "ProxySwitchAdapters", "ProxySwitchApplication"],
             path: "tests/ProxySwitchShellTests"
         ),
         .testTarget(
