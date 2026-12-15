@@ -1,51 +1,6 @@
 import AppKit
 import ProxySwitchAdapters
 import ProxySwitchApplication
-import ProxySwitchCore
-import ProxySwitchPresentation
-
-/// Everything the app reaches the world through. `production` is the real
-/// one; a test tool builds its own.
-public struct AppAssembly {
-    public var paths: ControlPaths
-    public var environment: ControllerEnvironment
-    /// The pxs that makes the CA and that the CLI links point to.
-    public var pxs: String
-    /// Holds pxs and proxy-switch links, for the PATH line fallback.
-    public var bundleBin: String
-    public var trustReader: any TrustReader
-    public var trustStore: any TrustStore
-    /// Runs `pxs ca create`.
-    public var commands: any CommandRunner
-    public var links: any LinkFileSystem
-    public var pathVariable: String
-    public var defaults: UserDefaults
-
-    public init(paths: ControlPaths, environment: ControllerEnvironment, pxs: String, bundleBin: String, trustReader: any TrustReader,
-                trustStore: any TrustStore, commands: any CommandRunner, links: any LinkFileSystem, pathVariable: String, defaults: UserDefaults) {
-        self.paths = paths
-        self.environment = environment
-        self.pxs = pxs
-        self.bundleBin = bundleBin
-        self.trustReader = trustReader
-        self.trustStore = trustStore
-        self.commands = commands
-        self.links = links
-        self.pathVariable = pathVariable
-        self.defaults = defaults
-    }
-
-    /// The settings folder in Application Support, real networksetup, the
-    /// login keychain, PATH folders.
-    @MainActor
-    public static func production() -> AppAssembly {
-        let paths = ControlPaths(directory: ControlPaths.defaultDirectory)
-        return AppAssembly(paths: paths, environment: ControlHost.productionEnvironment(paths: paths, engineExecutable: AppLocations.pxs),
-                           pxs: AppLocations.pxs, bundleBin: AppLocations.bundleBin, trustReader: KeychainTrustReader(),
-                           trustStore: KeychainTrustStore(), commands: ProcessCommandRunner(), links: LocalLinkFileSystem(),
-                           pathVariable: ProcessInfo.processInfo.environment["PATH"] ?? "", defaults: .standard)
-    }
-}
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -143,17 +98,4 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The panel's window, for a test tool to draw.
     public var panelWindow: NSWindow? { model?.panelWindow }
-}
-
-public enum AppLocations {
-    /// The bundled pxs sits beside the app's executable (Contents/MacOS); in a
-    /// `swift build` folder it is beside it too.
-    public static var pxs: String {
-        let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        return executable.deletingLastPathComponent().appendingPathComponent("pxs").path
-    }
-
-    public static var bundleBin: String {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/bin").path
-    }
 }

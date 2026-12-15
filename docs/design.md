@@ -133,7 +133,20 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 ## 9. 기술 기반
 
 - SwiftPM만 쓴다. 번들은 스크립트로 조립한다
-- 타깃 셋: Core(화면 코드 없음: 규칙 판정, 설정 파일, PAC, 시스템 프록시), 앱(외부 의존 0), `pxs`(CLI와 엔진, SwiftNIO는 여기만)
+- **층은 포트와 어댑터 구조다.** 의존은 안쪽으로만 향한다(Core ← Application ← 어댑터·화면 ← 실행 파일). 앱은 Engine(NIO)과 CLI를 링크하지 않는다
+
+  | 타깃 | 하는 일 | 의존 |
+  |---|---|---|
+  | Core | 도메인: 규칙 판정, 설정 파일, PAC, 가져오기·내보내기 | 없음 |
+  | Application | 유스케이스와 포트(프로세스·명령·파일·HTTP·시간·키체인·네트워크 변화는 프로토콜로) | Core |
+  | Adapters | 제어 소켓, 실제 포트 구현, 실제 조립 | Application, Core |
+  | CLI | `pxs` 명령줄과 `pxs host` | Adapters, Application, Core |
+  | Engine | 별도 프로세스로 도는 엔진. SwiftNIO는 여기만, Swift 5 모드 | Core |
+  | Presentation, UI, Shell | 화면 상태 계산, SwiftUI 화면, AppKit과 앱 조립 | Application, Core (UI는 Presentation, Shell은 UI·Presentation·Adapters도) |
+
+  실행 파일은 `pxs`(CLI, Adapters, Engine)와 `ProxySwitchApp`(Shell)이다. 정확한 의존은 `Package.swift` 가 원천이다
+- **폴더 규칙:** Application은 `Controller/`·`Ports/`·`Services/`·`Values/`, Adapters와 Shell은 `Inbound/`(요청이 들어오는 쪽)·`Outbound/`(포트 구현)·`Wiring/`(실제 객체 조립)로 나눈다. `Paths.swift` 는 `scripts/bundle.sh` 가 번들 ID를 읽으므로 Application 폴더 바로 아래에 둔다. 테스트는 `ProxySwitchPortsAndAdaptersTests` 한 타깃에 `Application/`·`Adapters/`·`CLI/` 폴더로 나눈다
+- **import 검사:** 기본 빌드 시스템은 선언하지 않은 타깃을 옆으로 import 해도 통과시킨다. `swift scripts/check-imports.swift` 가 `Package.swift` 의 의존과 각 파일의 import 를 대조해 어긋나면 실패한다
 - 로그인 시 실행은 설정에서 켠다(기본 끔)
 - 측정값: 엔진 arm64 8.7MiB, 유니버설 19MB, 대기 메모리 3.3MB(`research/PSR2-D-swiftnio.report.md`)
 

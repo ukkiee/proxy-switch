@@ -16,7 +16,7 @@ import ProxySwitchShell
 // this process the reopen Apple event that Finder and `open` send, then
 // reports which windows are up. SIGTERM and SIGINT are the app's own.
 
-// The fakes below are the ones in tests/ProxySwitchControlTests/SmokeHost/main.swift.
+// The fakes below are the ones in tests/ProxySwitchPortsAndAdaptersTests/SmokeHost/main.swift.
 /// networksetup over four in-memory services; nothing reaches the real system.
 final class MemoryNetworkSetup: CommandRunner, @unchecked Sendable {
     private let lock = NSLock()

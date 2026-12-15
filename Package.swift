@@ -44,13 +44,14 @@ let package = Package(
         ),
         // The use cases and the ports they run on: no NIO, AppKit, SwiftUI,
         // sockets or real adapters. Processes, commands, files, HTTP, time, the
-        // keychain and network changes arrive through protocols.
+        // keychain and network changes arrive through protocols. Paths.swift
+        // stays at the folder's top: scripts/bundle.sh reads the bundle ID there.
         .target(
             name: "ProxySwitchApplication",
             dependencies: ["ProxySwitchCore"]
         ),
-        // The real ports behind those protocols, the control socket and its
-        // protocol, and the production wiring. The app, pxs and the smoke hosts
+        // The control socket and its protocol (Inbound), the real ports behind
+        // those protocols (Outbound) and the production wiring (Wiring). The app, pxs and the smoke hosts
         // link it; render-states draws from made-up data and must not.
         .target(
             name: "ProxySwitchAdapters",
@@ -80,8 +81,9 @@ let package = Package(
             name: "ProxySwitchUI",
             dependencies: ["ProxySwitchPresentation", "ProxySwitchApplication", "ProxySwitchCore"]
         ),
-        // The app's wiring: menu-bar item, panel, onboarding window, keychain,
-        // notifications. Assembled by ProxySwitchApp for real and by the
+        // The app's AppKit side: menu-bar item, panel and onboarding window
+        // (Inbound), keychain, notifications and login item (Outbound), and
+        // AppAssembly (Wiring). Assembled by ProxySwitchApp for real and by the
         // test-only proxy-switch-app-smoke with a temporary folder.
         .target(
             name: "ProxySwitchShell",
@@ -108,7 +110,7 @@ let package = Package(
         .executableTarget(
             name: "pxs-smoke-host",
             dependencies: ["ProxySwitchCLI", "ProxySwitchAdapters", "ProxySwitchApplication", "ProxySwitchCore"],
-            path: "tests/ProxySwitchControlTests/SmokeHost"
+            path: "tests/ProxySwitchPortsAndAdaptersTests/SmokeHost"
         ),
         .testTarget(
             name: "ProxySwitchCoreTests",
@@ -131,11 +133,14 @@ let package = Package(
             path: "tests/ProxySwitchEngineTests",
             swiftSettings: engineSettings
         ),
+        // The use cases, the adapters and the CLI in one target, one folder
+        // each (Application, Adapters, CLI), so they share the rig and fakes
+        // in Support.swift. The engine is linked only to compare its exit
+        // codes and PAC path with the Application target's copies.
         .testTarget(
-            name: "ProxySwitchControlTests",
-            // The engine is linked only to compare its exit codes and PAC path with this target's copies.
+            name: "ProxySwitchPortsAndAdaptersTests",
             dependencies: ["ProxySwitchApplication", "ProxySwitchAdapters", "ProxySwitchCLI", "ProxySwitchCore", "ProxySwitchEngine"],
-            path: "tests/ProxySwitchControlTests",
+            path: "tests/ProxySwitchPortsAndAdaptersTests",
             exclude: ["SmokeHost"]
         ),
         // The keychain store's steps over a fake keychain; reads the login
