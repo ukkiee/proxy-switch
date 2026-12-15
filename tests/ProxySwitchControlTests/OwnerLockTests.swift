@@ -18,7 +18,10 @@ import Testing
         let server = try ControlSocketServer.start(paths: paths) { _ in .success(.null) }
         #expect(throws: SocketError.ownerAlreadyRunning) { _ = try OwnerLock.acquire(path: paths.ownerLock) }
         server.stop()
-        let lock = try OwnerLock.acquire(path: paths.ownerLock)
+        // A process another test is spawning at this instant still shares the
+        // lock's file until its exec closes it, so the lock is asked for
+        // with a short wait rather than once.
+        let lock = try OwnerLock.acquire(path: paths.ownerLock, waiting: .seconds(2))
         lock.release()
     }
 
@@ -35,7 +38,15 @@ import Testing
         #expect(error.kind == .ownerAlreadyRunning)
         #expect(network.value("Corp PAC") == AutoProxy(url: ours, enabled: true))
         held.release()
-        let summary = try await ControlHost.restoreWithoutOwner(paths: paths, commands: network, fileSystem: fs).get()
+        // A process another test is spawning at this instant still shares the
+        // lock's file until its exec closes it, so a refusal is asked again.
+        var freed = await ControlHost.restoreWithoutOwner(paths: paths, commands: network, fileSystem: fs)
+        for _ in 0..<40 {
+            guard case .failure(let error) = freed, error.kind == .ownerAlreadyRunning else { break }
+            try await Task.sleep(for: .milliseconds(50))
+            freed = await ControlHost.restoreWithoutOwner(paths: paths, commands: network, fileSystem: fs)
+        }
+        let summary = try freed.get()
         #expect(summary.outcome == .complete)
         #expect(network.value("Corp PAC") == AutoProxy(url: "http://pac.corp.example/proxy.pac", enabled: true))
     }
