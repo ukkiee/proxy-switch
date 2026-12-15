@@ -28,17 +28,17 @@ The certificate is needed to handle HTTPS requests. It is created on your Mac an
 
 ## Usage
 
-Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on. The app's interface is in Korean.
+Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on. The app is in Korean when Korean is the first language in your Mac's preferred languages, and in English otherwise.
 
 ![Rule editor](docs/images/edit.png)
 
 | Field | What it is | Examples |
 |---|---|---|
-| Pattern (패턴) | The domain or path the rule applies to | `app.example.com`, `*.example.com/api` |
-| Target (대상) | The server address or port to send requests to | `3000`, `localhost:3000`, `https://staging.example.com` |
-| Note (메모) | A name shown above the pattern in the rule list | Local dev, Staging test |
+| Pattern | The domain or path the rule applies to | `app.example.com`, `*.example.com/api` |
+| Target | The server address or port to send requests to | `3000`, `localhost:3000`, `https://staging.example.com` |
+| Note | A name shown above the pattern in the rule list | Local dev, Staging test |
 
-To keep sending requests to the original server and change only the headers, choose "실서버 유지" (keep real server) as the target.
+To keep sending requests to the original server and change only the headers, choose "Original" next to Target.
 
 ## Command-line tool
 
