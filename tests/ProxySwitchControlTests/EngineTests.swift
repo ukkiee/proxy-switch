@@ -2,6 +2,7 @@ import Foundation
 import ProxySwitchCore
 import ProxySwitchEngine
 import Testing
+@testable import ProxySwitchCLI
 @testable import ProxySwitchControl
 
 @Suite struct EngineContractTests {

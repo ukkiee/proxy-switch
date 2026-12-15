@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProxySwitchControl
 
 extension ControlHost {
     /// Runs the Controller and the socket until SIGTERM or SIGINT, then turns

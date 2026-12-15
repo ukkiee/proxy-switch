@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProxySwitchCLI
 import ProxySwitchControl
 import ProxySwitchEngine
 

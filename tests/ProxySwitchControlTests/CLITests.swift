@@ -1,6 +1,7 @@
 import Foundation
 import ProxySwitchCore
 import Testing
+@testable import ProxySwitchCLI
 @testable import ProxySwitchControl
 
 @Suite struct CLIParserTests {

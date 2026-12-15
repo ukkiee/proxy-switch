@@ -48,9 +48,15 @@ let package = Package(
             name: "ProxySwitchControl",
             dependencies: ["ProxySwitchCore"]
         ),
+        // The pxs command line: arguments, exit codes, `pxs host` and the real
+        // CLI wiring. Kept out of the app: only pxs and pxs-smoke-host link it.
+        .target(
+            name: "ProxySwitchCLI",
+            dependencies: ["ProxySwitchControl", "ProxySwitchCore"]
+        ),
         .executableTarget(
             name: "pxs",
-            dependencies: ["ProxySwitchEngine", "ProxySwitchControl"],
+            dependencies: ["ProxySwitchEngine", "ProxySwitchCLI", "ProxySwitchControl"],
             swiftSettings: engineSettings
         ),
         // What the app shows, computed without AppKit or SwiftUI so it runs
@@ -93,7 +99,7 @@ let package = Package(
         // proxy, for the socket and CLI smoke run. Never part of a bundle.
         .executableTarget(
             name: "pxs-smoke-host",
-            dependencies: ["ProxySwitchControl", "ProxySwitchCore"],
+            dependencies: ["ProxySwitchCLI", "ProxySwitchControl", "ProxySwitchCore"],
             path: "tests/ProxySwitchControlTests/SmokeHost"
         ),
         .testTarget(
@@ -120,7 +126,7 @@ let package = Package(
         .testTarget(
             name: "ProxySwitchControlTests",
             // The engine is linked only to compare its exit codes and PAC path with this target's copies.
-            dependencies: ["ProxySwitchControl", "ProxySwitchCore", "ProxySwitchEngine"],
+            dependencies: ["ProxySwitchControl", "ProxySwitchCLI", "ProxySwitchCore", "ProxySwitchEngine"],
             path: "tests/ProxySwitchControlTests",
             exclude: ["SmokeHost"]
         ),
