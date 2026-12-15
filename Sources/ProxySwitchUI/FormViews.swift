@@ -162,6 +162,18 @@ struct AdvancedFields: View {
             if store.form.targetMode.uses(.rewriteOrigin) {
                 HintedToggle(title: Copy.rewriteOrigin, hint: Copy.rewriteOriginHint, isOn: $store.form.rewriteOrigin)
             }
+            if store.form.targetMode.uses(.cors) {
+                HintedToggle(title: Copy.cors, hint: Copy.corsHint, isOn: $store.form.cors)
+            }
+            if store.form.targetMode.uses(.cacheOff) {
+                HintedToggle(title: Copy.cacheOff, hint: Copy.cacheOffHint, isOn: $store.form.cacheOff)
+            }
+            if store.form.targetMode.uses(.responseHeaders), !store.form.responseHeaders.isEmpty {
+                Text(Copy.responseHeadersSetWithPxs(store.form.responseHeaders.count))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if store.form.targetMode.uses(.headers) {
                 headerRows
             }

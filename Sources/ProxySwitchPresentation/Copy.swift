@@ -246,6 +246,19 @@ public enum Copy {
     public static var keepHost: String { t("Host 헤더를 원래 사이트 이름으로 보내기", "Send the original site name in the Host header") }
     public static var rewriteOrigin: String { t("Origin·Referer 를 대상 주소로 바꾸기", "Rewrite Origin and Referer to the target") }
     public static var rewriteOriginHint: String { t("대상 서버가 요청이나 HMR을 막을 때 켜세요", "Turn on if the target server blocks requests or HMR") }
+    public static var cors: String { t("CORS 허용", "Allow CORS") }
+    public static var corsHint: String {
+        t("다른 출처에서 부를 때 켜세요. 규칙에 적은 사이트와 localhost 만 허용해요",
+          "For cross-origin calls from rule sites and localhost only")
+    }
+    public static var cacheOff: String { t("캐시 끄기", "Disable caching") }
+    public static var cacheOffHint: String {
+        t("고친 파일이 안 보일 때 켜세요. 남은 캐시는 강력 새로고침으로 비워요",
+          "Turn on if changes don't show. Hard-reload clears old cache")
+    }
+    public static func responseHeadersSetWithPxs(_ count: Int) -> String {
+        t("응답 헤더 \(count)개는 pxs 로 설정해요", (count == 1 ? "1 response header is" : "\(count) response headers are") + " set with pxs")
+    }
     public static var headersLabel: String { t("요청 헤더", "Request headers") }
     public static var headerNamePlaceholder: String { t("이름", "Name") }
     public static var headerValuePlaceholder: String { t("값", "Value") }

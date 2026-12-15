@@ -32,6 +32,9 @@ public enum TargetMode: Equatable, Sendable {
         case (.passthrough, .headers): true
         // A passthrough's plan keeps Host, Origin, Referer and the path as sent.
         case (.passthrough, .keepHost), (.passthrough, .rewriteOrigin), (.passthrough, .stripPath): false
+        // The real server's answer reaches the browser untouched; Core refuses
+        // these on a passthrough rule.
+        case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .responseHeaders): false
         }
     }
 }
@@ -41,6 +44,9 @@ public enum RuleOption: CaseIterable, Sendable {
     case keepHost, rewriteOrigin, headers
     /// Set with pxs: `stripPath` or `stripPrefix`.
     case stripPath
+    case cors, cacheOff
+    /// Set with pxs only.
+    case responseHeaders
 }
 
 /// The add and edit screens' fields as typed. Nothing is checked here; `check` does.
@@ -61,6 +67,11 @@ public struct RuleForm: Equatable, Sendable {
     public var keepHost = false
     public var rewriteOrigin = false
     public var headers: [HeaderField] = []
+    public var cors = false
+    public var cacheOff = false
+    /// Set with pxs; the panel only says how many there are and keeps them
+    /// while the target kind applies them.
+    public var responseHeaders: [ResponseHeader] = []
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
     public var enabled = true
@@ -87,6 +98,9 @@ public struct RuleForm: Equatable, Sendable {
         keepHost = rule.keepHost
         rewriteOrigin = rule.rewriteOrigin
         headers = rule.headers.map { HeaderField(name: $0.name, value: $0.value ?? "") }
+        cors = rule.cors
+        cacheOff = rule.cacheOff
+        responseHeaders = rule.responseHeaders
         name = rule.name
         note = rule.note ?? ""
         enabled = rule.enabled
@@ -94,13 +108,15 @@ public struct RuleForm: Equatable, Sendable {
     }
 
     /// Whether the panel's field for `option` holds something set. Path
-    /// stripping has no field.
+    /// stripping and response headers have no field.
     func shows(_ option: RuleOption) -> Bool {
         switch option {
         case .keepHost: keepHost
         case .rewriteOrigin: rewriteOrigin
         case .headers: !headers.isEmpty
-        case .stripPath: false
+        case .cors: cors
+        case .cacheOff: cacheOff
+        case .stripPath, .responseHeaders: false
         }
     }
 }
@@ -163,7 +179,9 @@ public enum RuleFormCheck {
             }
             // A placeholder target lets the other checks run while the target is wrong.
             return Rule(id: id, name: form.name, note: RuleBook.normalizedNote(form.note), enabled: form.enabled, source: source, match: match, target: target ?? .passthrough,
-                        keepHost: mode.uses(.keepHost) && form.keepHost, rewriteOrigin: mode.uses(.rewriteOrigin) && form.rewriteOrigin, headers: headers)
+                        keepHost: mode.uses(.keepHost) && form.keepHost, rewriteOrigin: mode.uses(.rewriteOrigin) && form.rewriteOrigin, headers: headers,
+                        cors: mode.uses(.cors) && form.cors, cacheOff: mode.uses(.cacheOff) && form.cacheOff,
+                        responseHeaders: mode.uses(.responseHeaders) ? form.responseHeaders : [])
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
             RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)

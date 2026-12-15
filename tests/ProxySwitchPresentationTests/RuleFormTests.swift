@@ -97,10 +97,19 @@ import Testing
         let original = Rule(id: "r-9", name: "api", note: "staging API", enabled: false, source: .cli,
                             match: .regex("https://api\\.example\\.com/v[0-9]+/.*", hosts: ["api.example.com", "*.api.example.com"], stripPrefix: "/v1"),
                             target: .remote("https://staging.example.com"), keepHost: true, rewriteOrigin: true,
-                            headers: [HeaderSetting(name: "X-Debug", value: "1")])
+                            headers: [HeaderSetting(name: "X-Debug", value: "1")], cors: true, cacheOff: true,
+                            responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "SAMEORIGIN")])
         let edited = RuleForm(rule: original)
         #expect(edited.showsAdvanced)
         #expect(try RuleFormCheck.check(edited, id: original.id, source: original.source, others: []).get() == original)
+
+        // A response header has no field, so it alone leaves Advanced shut.
+        let responseOnly = Rule(id: "s", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000),
+                                responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")])
+        #expect(!RuleForm(rule: responseOnly).showsAdvanced)
+        #expect(try RuleFormCheck.check(RuleForm(rule: responseOnly), id: "s", source: .app, others: []).get() == responseOnly)
+        let corsOnly = Rule(id: "c", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000), cors: true)
+        #expect(RuleForm(rule: corsOnly).showsAdvanced)
 
         let plain = rule("p", "app.example.com", .passthrough)
         #expect(RuleForm(rule: plain).showsAdvanced == false)
@@ -125,6 +134,16 @@ import Testing
         #expect(try checked(kept).target == .passthrough)
         #expect(!(try checked(kept).keepHost))
 
+        // Response settings are dropped on the real server and come back with another server.
+        let served = Rule(id: "new", match: .pattern("app.example.com/login", stripPath: false), target: .local(port: 3000), cors: true, cacheOff: true,
+                          responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")])
+        var switched = RuleForm(rule: served)
+        switched.targetMode = .passthrough
+        let saved = try checked(switched)
+        #expect(!saved.cors && !saved.cacheOff && saved.responseHeaders.isEmpty)
+        switched.targetMode = .server
+        #expect(try checked(switched) == served)
+
         let opened = RuleForm(rule: Rule(id: "p", match: .pattern("app.example.com", stripPath: false), target: .passthrough, rewriteOrigin: true))
         #expect(opened.targetMode == .passthrough)
         #expect(!opened.showsAdvanced)
@@ -135,22 +154,26 @@ import Testing
     @Test(arguments: [RuleTarget.local(port: 3000), .remote("https://staging.example.com"), .passthrough])
     func targetModeUsesWhatDecideActsOn(target: RuleTarget) throws {
         let url = try #require(RequestURL(string: "https://shop.example.com/app/x"))
-        func decision(_ change: (inout Rule) -> Void) throws -> Decision {
+        func decision(_ change: (inout Rule) -> Void) throws(RuleProblems) -> Decision {
             var one = Rule(id: "r", match: .pattern("shop.example.com/app", stripPath: false), target: target)
             change(&one)
             return try RuleBook(ConfigFile(rules: [one])).decide(url)
         }
         let plain = try decision { _ in }
         for option in RuleOption.allCases {
-            let changed = try decision { rule in
+            // A rule Core refuses does nothing either: it is never decided with.
+            let changed = try? decision { rule in
                 switch option {
                 case .keepHost: rule.keepHost = true
                 case .rewriteOrigin: rule.rewriteOrigin = true
                 case .headers: rule.headers = [HeaderSetting(name: "X-Debug", value: "1")]
                 case .stripPath: rule.match = .pattern("shop.example.com/app", stripPath: true)
+                case .cors: rule.cors = true
+                case .cacheOff: rule.cacheOff = true
+                case .responseHeaders: rule.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY")]
                 }
             }
-            #expect((changed != plain) == TargetMode(target).uses(option), "\(option) on \(target)")
+            #expect((changed.map { $0 != plain } ?? false) == TargetMode(target).uses(option), "\(option) on \(target)")
         }
     }
 }
