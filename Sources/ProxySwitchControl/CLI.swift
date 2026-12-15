@@ -256,7 +256,7 @@ public enum PXSCLI {
             } else {
                 switch await environment.restoreWithoutOwner() {
                 case .success(let summary):
-                    guard summary.isComplete else { return fail(ControlService.restoreFailure(summary), json: json, environment) }
+                    guard summary.isComplete else { return fail(RestoreSummary.restoreFailure(summary), json: json, environment) }
                     show(.object(["restore": summary.json, "owner": .bool(false)]), command: "restore", json: json, environment)
                     return CLIExitCode.ok.rawValue
                 case .failure(let error):

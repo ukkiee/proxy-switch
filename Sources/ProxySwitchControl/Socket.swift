@@ -268,7 +268,7 @@ private struct LineReader {
 
 /// Runs async work from a plain thread and waits for it. Only for threads
 /// outside the concurrency pool, such as the socket's connection threads.
-func blockingAwait<T: Sendable>(_ body: @escaping @Sendable () async -> T) -> T {
+package func blockingAwait<T: Sendable>(_ body: @escaping @Sendable () async -> T) -> T {
     let box = Mutex<T?>(nil)
     let done = DispatchSemaphore(value: 0)
     Task {

@@ -59,7 +59,7 @@ public struct ControlService: Sendable {
         case "restore":
             try arguments.finish()
             let summary = try await controller.restore().get()
-            guard summary.isComplete else { throw Self.restoreFailure(summary) }
+            guard summary.isComplete else { throw RestoreSummary.restoreFailure(summary) }
             return .object(["restore": summary.json])
         case "map":
             var map = MapRequest(pattern: try arguments.requiredString("pattern"), target: try arguments.requiredString("target"))
@@ -150,12 +150,6 @@ public struct ControlService: Sendable {
             throw ControlError(.usage, "unknown command", detail: .object(["command": .string(request.command),
                                                                           "known": .array(Self.commands.map(JSONValue.string))]))
         }
-    }
-
-    static func restoreFailure(_ summary: RestoreSummary) -> ControlError {
-        let message = summary.outcome == .unavailable ? "the system proxy record or the service list could not be read; nothing was put back"
-            : "some network services still hold Proxy Switch settings"
-        return ControlError(.restoreIncomplete, message, detail: summary.json)
     }
 
     /// "Name=value"; the name is everything before the first "=".

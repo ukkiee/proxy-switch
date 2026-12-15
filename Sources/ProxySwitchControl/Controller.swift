@@ -321,7 +321,7 @@ public actor Controller {
     public func beginCertificateChange() async -> Result<RestoreSummary, ControlError> {
         await change {
             let summary = await turnOffNow()
-            guard summary.isComplete else { return .failure(ControlService.restoreFailure(summary)) }
+            guard summary.isComplete else { return .failure(RestoreSummary.restoreFailure(summary)) }
             certificateChanging = true
             return .success(summary)
         }

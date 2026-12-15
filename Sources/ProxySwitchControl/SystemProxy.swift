@@ -537,3 +537,11 @@ public struct RestoreSummary: Codable, Equatable, Sendable {
 
     public var json: JSONValue { JSONValue(encoding: self) }
 }
+
+extension RestoreSummary {
+    package static func restoreFailure(_ summary: RestoreSummary) -> ControlError {
+        let message = summary.outcome == .unavailable ? "the system proxy record or the service list could not be read; nothing was put back"
+            : "some network services still hold Proxy Switch settings"
+        return ControlError(.restoreIncomplete, message, detail: summary.json)
+    }
+}
