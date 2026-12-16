@@ -123,6 +123,8 @@ enum Fake {
         ReleaseVersion(tag: "v3.2.0").map { LatestRelease(version: $0, page: ReleaseSource.releasesPage) }
     }
 
+    static let appVersion = ReleaseVersion(bundleVersion: "3.1.3")
+
     static let hitsReadAt = Date(timeIntervalSince1970: 1_800_000_000)
     /// Each wording of the age: just now, minutes, hours, days.
     static var hits: RuleHitsSeen {
@@ -258,6 +260,7 @@ struct RenderCase {
 func panel(_ status: ControllerStatus, certificate: CertificateStatus = .ready, _ configure: (PanelStore) -> Void = { _ in }) -> AnyView {
     let store = PanelStore(situation: AppSituation(status: status, certificate: certificate), surface: .standIn)
     store.reachAnswers = Fake.answers
+    store.appVersion = Fake.appVersion
     configure(store)
     // Unframed: each screen draws at the surface's own height.
     return AnyView(PanelRootView(store: store))
@@ -578,6 +581,42 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) { store in
             store.openCertificateRenewal()
             store.settings.cliFolder = "~/.local/bin"
+        }
+    },
+    // The version line at the bottom of settings, through one asked check.
+    RenderCase(name: "10d-settings-version", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+        }
+    },
+    RenderCase(name: "10e-settings-version-checking", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+            store.updateCheckShown = .checking
+        }
+    },
+    RenderCase(name: "10f-settings-version-up-to-date", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+            store.updateCheckShown = .answered(.upToDate)
+        }
+    },
+    RenderCase(name: "10g-settings-version-not-checked", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+            store.updateCheckShown = .answered(.notChecked)
+        }
+    },
+    RenderCase(name: "10h-settings-version-newer", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+            store.newVersion = Fake.newVersion
+            store.updateCheckShown = .answered(.newer(ReleaseVersion(bundleVersion: "3.2.0")!))
         }
     },
     RenderCase(name: "11-settings-no-cli-folder") {

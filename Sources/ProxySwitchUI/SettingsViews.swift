@@ -172,6 +172,9 @@ struct SettingsScreen: View {
                     ShellLineView(line: line) { store.actions?.copy(line) }
                 }
             }
+            if let version = store.appVersion {
+                VersionLine(version: version, shown: store.updateCheckShown) { store.actions?.checkForUpdateNow() }
+            }
         }
     }
 
@@ -187,6 +190,34 @@ struct SettingsScreen: View {
             Label(Copy.certificateUnreadable(reason), systemImage: "questionmark.circle").foregroundStyle(.orange).lineLimit(2)
         case nil:
             Text(Copy.reachUnknown).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// This app's version and the button that checks for a newer one now. The
+/// answer stays until settings is opened again.
+private struct VersionLine: View {
+    let version: ReleaseVersion
+    let shown: UpdateCheckShown
+    let check: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(Copy.appVersion(version.description))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(Copy.checkForUpdates, action: check)
+                    .disabled(shown == .checking)
+            }
+            switch shown {
+            case .idle: EmptyView()
+            case .checking: Note(Copy.updateChecking)
+            case .answered(.newer(let newer)): Note(Copy.newVersion(newer.description))
+            case .answered(.upToDate): Note(Copy.updateUpToDate)
+            case .answered(.notChecked): Note(Copy.updateNotChecked)
+            }
         }
     }
 }

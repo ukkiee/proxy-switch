@@ -640,6 +640,12 @@ public enum Copy {
     public static var newVersionDownload: String { t("내려받기", "Download") }
     public static var newVersionSkip: String { t("건너뛰기", "Skip") }
     public static var updateInstall: String { t("설치하고 다시 열기", "Install and Relaunch") }
+    /// The settings line with this app's version and the button that checks now.
+    public static func appVersion(_ version: String) -> String { t("버전 \(version)", "Version \(version)") }
+    public static var checkForUpdates: String { t("업데이트 확인", "Check for Updates") }
+    public static var updateChecking: String { t("확인하는 중…", "Checking…") }
+    public static var updateUpToDate: String { t("최신 버전이에요", "You’re up to date") }
+    public static var updateNotChecked: String { t("확인하지 못했어요", "Couldn’t check for updates") }
     /// The notice's text while an install runs, in place of `newVersion`.
     public static func updateStage(_ stage: UpdateStage, version: String) -> String {
         switch stage {

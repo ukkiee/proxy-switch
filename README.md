@@ -27,7 +27,7 @@ Requires macOS 26 or later. Runs on Apple Silicon and Intel.
 
 The certificate is needed to handle HTTPS requests. It is created on your Mac and never leaves it.
 
-The app sends one request of its own: once a day it reads the latest release number from GitHub, to tell you when a new version is out. The request carries the app's name and version and nothing else. It can't be turned off. If a check fails, the app tries again an hour later, then once a day.
+The app sends one request of its own: once a day it reads the latest release number from GitHub, to tell you when a new version is out. The request carries the app's name and version and nothing else. It can't be turned off. If a check fails, the app tries again an hour later, then once a day. To check right away, click "Check for Updates" at the bottom of Settings. This also brings back a version you skipped. If GitHub has asked the app to wait, nothing is sent and the line says it couldn't check.
 
 To update, click "Install and Relaunch" on the new-version line in the panel. The app downloads the release, checks its signature, quits (turning the proxy off), and opens the new version. Nothing is installed until you click. If the app can't replace itself (for example, it isn't in a folder you can write to), the line offers the release page instead.
 

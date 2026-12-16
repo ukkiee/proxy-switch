@@ -36,11 +36,10 @@ final class AppModel: PanelActions {
     /// The Controller-clock deadline `store.autoOffEndsAt` was worked out from.
     private var autoOffDeadline: Duration?
     /// Nil when the app has no version to compare (a bare `swift build`): nothing is sent then.
-    private let updateChecker: UpdateChecker?
+    private let updateCheck: UpdateCheckFlight?
+    private let appVersion: ReleaseVersion?
     private let updateRecord: UpdateCheckDefaults
-    /// The check in flight, so a start and a panel opening send one request between them.
-    private var updateCheck: Task<Void, Never>?
-    /// Nil without a version to compare, as `updateChecker`.
+    /// Nil without a version to compare, as `updateCheck`.
     private let updatePreparer: SelfUpdatePreparer?
     private let updateInstall: UpdateInstallDefaults
     private var installing: Task<Void, Never>?
@@ -66,14 +65,18 @@ final class AppModel: PanelActions {
         installer = CLIInstaller(home: NSHomeDirectory(), path: assembly.pathVariable, target: assembly.pxs, bundleBin: assembly.bundleBin,
                                  files: assembly.links)
         let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap(ReleaseVersion.init(bundleVersion:))
-        updateChecker = version.map { UpdateChecker(feed: assembly.releaseFeed, current: $0) }
-        updateRecord = UpdateCheckDefaults(defaults: assembly.defaults)
+        appVersion = version
+        let record = UpdateCheckDefaults(defaults: assembly.defaults)
+        updateRecord = record
+        updateCheck = version.map { UpdateCheckFlight(checker: UpdateChecker(feed: assembly.releaseFeed, current: $0), record: record) }
         updatePreparer = version.map {
             SelfUpdatePreparer(downloader: assembly.updateDownloader, files: assembly.updateFiles, commands: assembly.commands, current: $0)
         }
         updateInstall = UpdateInstallDefaults(defaults: assembly.defaults)
         store = PanelStore(situation: AppSituation(status: ControllerStatus(power: .off, rules: []), certificate: nil))
         store.actions = self
+        store.appVersion = version
+        updateCheck?.finished = { [weak self] answer in self?.updateCheckFinished(answer) }
         store.settings.showRuleCount = defaults.bool(forKey: Self.showRuleCountKey)
         // Only the app writes it; a value it would not write reads as never.
         store.settings.autoOff = (defaults.object(forKey: Self.autoOffMinutesKey) as? Int).flatMap(AutoOffLength.init(minutes:)).map(AutoOffSetting.after) ?? .never
@@ -556,23 +559,22 @@ final class AppModel: PanelActions {
     /// Sends the check when the record says it is due; called only at start
     /// and when the panel opens.
     private func checkForNewVersion() {
-        guard updateCheck == nil, let checker = updateChecker else { return }
-        let record = updateRecord.load()
-        guard UpdateSchedule.isDue(record, now: Date()) else { return }
-        updateCheck = Task { [weak self] in
-            let run = await checker.runIfDue(record, now: Date())
-            guard let self, !Task.isCancelled else { return }
-            self.updateCheck = nil
-            // Read again: a version may have been skipped meanwhile.
-            let now = self.updateRecord.load()
-            guard case .ran(let outcome) = run else { return }
-            self.updateRecord.save(now.after(outcome, at: Date()))
-            self.showNewVersion()
-        }
+        updateCheck?.check(.scheduled)
+    }
+
+    func checkForUpdateNow() {
+        guard let updateCheck else { return }
+        store.updateCheckShown = .checking
+        updateCheck.check(.asked)
+    }
+
+    private func updateCheckFinished(_ answer: UpdateCheckAnswer?) {
+        if let answer { store.updateCheckShown = .answered(answer) }
+        showNewVersion()
     }
 
     private func showNewVersion() {
-        store.newVersion = updateChecker.flatMap { updateRecord.load().notice(current: $0.current) }
+        store.newVersion = appVersion.flatMap { updateRecord.load().notice(current: $0) }
         if store.newVersion == nil { store.confirmingUpdate = false }
     }
 
