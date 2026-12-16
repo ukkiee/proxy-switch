@@ -111,6 +111,7 @@ public struct PanelRootView: View {
         case .settings: SettingsScreen(store: store)
         case .importPreview: ImportPreviewScreen(store: store)
         case .log: LogScreen(store: store)
+        case .phone: PhoneScreen(store: store)
         }
     }
 
@@ -359,7 +360,7 @@ struct NoticesView: View {
     var body: some View {
         let header = store.header
         let timerEndsAt = header.isOn ? store.autoOffEndsAt : nil
-        if header.problem != nil || header.configIssue != nil || header.projectLine != nil || store.actionFailure != nil
+        if header.problem != nil || header.configIssue != nil || header.projectLine != nil || header.phoneLine != nil || store.actionFailure != nil
             || timerEndsAt != nil || store.autoOffEndedAt != nil {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -376,6 +377,12 @@ struct NoticesView: View {
                         Label(project, systemImage: "folder")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let phone = header.phoneLine {
+                        Label(phone, systemImage: store.situation.status.phone == nil ? "iphone.slash" : "iphone.radiowaves.left.and.right")
+                            .font(.caption)
+                            .foregroundStyle(store.situation.status.phone == nil ? Color.orange : Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let endsAt = timerEndsAt {

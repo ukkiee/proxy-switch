@@ -8,6 +8,8 @@ public enum PanelScreen: Hashable, Sendable {
     case settings
     case importPreview
     case log
+    /// Inside settings: the phone connection's switch, QR code and devices.
+    case phone
 }
 
 /// A stack of screens. Deeper screens slide in from the right.
@@ -36,7 +38,7 @@ public struct PanelNavigation: Equatable, Sendable {
     public mutating func panelClosed() {
         switch screen {
         case .add, .edit: break
-        case .main, .settings, .importPreview, .log: reset()
+        case .main, .settings, .importPreview, .log, .phone: reset()
         }
     }
 

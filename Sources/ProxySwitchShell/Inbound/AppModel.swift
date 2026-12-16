@@ -430,6 +430,46 @@ final class AppModel: PanelActions {
         }
     }
 
+    func setPhone(_ on: Bool) {
+        store.pendingPhone = on
+        Task {
+            if on {
+                switch await controller.phoneOn(port: nil) {
+                case .success: store.phoneFailure = nil
+                case .failure(let error): store.phoneFailure = Copy.failure(error.kind)
+                }
+            } else {
+                _ = await controller.phoneOff()
+                store.phoneFailure = nil
+            }
+            await showAnswer()
+            store.pendingPhone = nil
+            if on, store.situation.status.phone?.state == .open { newPhonePairing() }
+        }
+    }
+
+    func newPhonePairing() {
+        Task {
+            // notFound: the connection closed meanwhile, which the screen already shows.
+            if case .failure(let error) = await controller.phonePairing(), error.kind != .notFound { store.phoneFailure = Copy.failure(error.kind) }
+            await showAnswer()
+        }
+    }
+
+    func disconnectPhone(_ device: String) {
+        Task {
+            if case .failure(let error) = await controller.phoneDisconnect(device) { store.phoneFailure = Copy.failure(error.kind) }
+            await showAnswer()
+        }
+    }
+
+    func refreshPhone() {
+        Task {
+            await controller.refreshPhone()
+            await showAnswer()
+        }
+    }
+
     func setLaunchAtLogin(_ on: Bool) {
         loginItem.set(on)
         refreshSettings()

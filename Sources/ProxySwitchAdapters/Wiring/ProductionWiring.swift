@@ -10,7 +10,8 @@ public enum ControlHost {
         ControllerEnvironment(paths: paths, fileSystem: LocalFileSystem(), commands: ProcessCommandRunner(),
                               launcher: FoundationProcessLauncher(), engineExecutable: engineExecutable, http: URLSessionHTTPClient(),
                               clock: SystemClock(), trust: KeychainTrustReader(), watcher: DispatchFileWatcher(), parentPID: getpid(),
-                              networkMonitor: SystemConfigurationNetworkMonitor())
+                              networkMonitor: SystemConfigurationNetworkMonitor(), lanAddress: SystemLANAddressReader(),
+                              listeningPorts: LibprocListeningPorts())
     }
 
     /// This process's executable, which is also `pxs engine`.

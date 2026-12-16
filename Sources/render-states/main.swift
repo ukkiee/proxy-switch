@@ -91,6 +91,16 @@ enum Fake {
         ControllerStatus(power: power, problem: problem, rules: rules)
     }
 
+    /// `status` with the phone connection on, at a made-up LAN address.
+    static func phone(_ status: ControllerStatus, devices: [String], pairing: Bool = false, state: PhoneStatus.State = .open) -> ControllerStatus {
+        var with = status
+        let token = String(repeating: "7f", count: PhoneLink.tokenBytes)
+        with.phone = PhoneStatus(state: state, address: "192.168.0.10", port: PhoneLink.defaultPort, devices: devices,
+                                 pairURL: pairing ? PhoneLink.pairURL(address: "192.168.0.10", port: PhoneLink.defaultPort, token: token) : nil,
+                                 pairingRemaining: pairing ? PhoneLink.pairingLifetime : nil)
+        return with
+    }
+
     static var log: JSONValue {
         let base = Date(timeIntervalSince1970: 1_797_000_000)
         let formatter = ISO8601DateFormatter()
@@ -401,6 +411,41 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on)) { store in
             store.navigation.push(.log)
             store.logRows = RequestLog.rows(Fake.log, timeZone: TimeZone(identifier: "Asia/Seoul")!)
+        }
+    },
+    RenderCase(name: "04j-on-phone") {
+        panel(Fake.phone(Fake.status(.on), devices: ["192.168.0.31"]))
+    },
+    RenderCase(name: "10a-settings-phone-on") {
+        panel(Fake.phone(Fake.status(.on), devices: ["192.168.0.31"])) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+        }
+    },
+    RenderCase(name: "19-phone-off", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.navigation.push(.settings)
+            store.navigation.push(.phone)
+        }
+    },
+    // The tallest phone screen: a code waiting, two devices in, a failed action above.
+    RenderCase(name: "19a-phone-on", height: .underCap) {
+        panel(Fake.phone(Fake.status(.on), devices: ["192.168.0.31", "192.168.0.47"], pairing: true)) { store in
+            store.navigation.push(.settings)
+            store.navigation.push(.phone)
+            store.phoneFailure = Copy.failure(.engineFailed)
+        }
+    },
+    RenderCase(name: "19b-phone-waiting", height: .underCap) {
+        panel(Fake.phone(Fake.status(.on, rules: [Fake.rules[2]]), devices: [], state: .waiting)) { store in
+            store.navigation.push(.settings)
+            store.navigation.push(.phone)
+        }
+    },
+    RenderCase(name: "19c-phone-closed-network-changed", height: .underCap) {
+        panel({ var status = Fake.status(.on); status.phoneEnded = .networkChanged; return status }()) { store in
+            store.navigation.push(.settings)
+            store.navigation.push(.phone)
         }
     },
     RenderCase(name: "14-onboarding-intro") { onboarding(.intro) },

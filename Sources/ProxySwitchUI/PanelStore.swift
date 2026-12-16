@@ -31,6 +31,12 @@ public protocol PanelActions: AnyObject {
     func uninstallCLI()
     func copy(_ text: String)
     func quit()
+    func setPhone(_ on: Bool)
+    /// A new one-time code for the QR code; the earlier one stops working.
+    func newPhonePairing()
+    func disconnectPhone(_ device: String)
+    /// Reads which devices paired since; asked while the phone screen shows.
+    func refreshPhone()
 }
 
 public enum PanelSurface: Sendable {
@@ -136,6 +142,17 @@ public final class PanelStore {
         settings.exportMessage = nil
         settings.cliMessage = nil
         navigation.push(.settings)
+    }
+
+    /// A failed phone action, shown on the phone screen.
+    public var phoneFailure: String?
+    public var pendingPhone: Bool?
+
+    public func openPhone() {
+        phoneFailure = nil
+        navigation.push(.phone)
+        actions?.refreshPhone()
+        if situation.status.phone?.state == .open, situation.status.phone?.pairURL == nil { actions?.newPhonePairing() }
     }
 
     public func openLog() {

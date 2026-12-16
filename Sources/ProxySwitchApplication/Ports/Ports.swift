@@ -79,12 +79,15 @@ public struct HTTPRequest: Equatable, Sendable {
     public var url: URL
     public var route: HTTPRoute
     public var timeout: Duration
+    /// Sent as application/json when set.
+    public var body: Data?
 
-    public init(method: String = "GET", url: URL, route: HTTPRoute, timeout: Duration) {
+    public init(method: String = "GET", url: URL, route: HTTPRoute, timeout: Duration, body: Data? = nil) {
         self.method = method
         self.url = url
         self.route = route
         self.timeout = timeout
+        self.body = body
     }
 }
 
@@ -137,4 +140,10 @@ public protocol NetworkWatch: Sendable {
 
 public protocol FileWatch: Sendable {
     func cancel()
+}
+
+/// The IPv4 address of the interface the Mac reaches the network through.
+public protocol LANAddressReader: Sendable {
+    /// nil when no interface carries the default route over IPv4.
+    func primaryIPv4() -> String?
 }

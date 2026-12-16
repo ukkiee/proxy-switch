@@ -93,7 +93,7 @@ func proxyFor(_ script: String, host: String) throws -> String {
     }
 
     @Test func hostTextCannotBreakTheScript() throws {
-        let hostile = renderPAC(exact: ["a\"b", "c\\d", "e';alert(1);'", "</script>\u{2028}"], suffixes: [".x\"y"], proxyPort: 8080)
+        let hostile = renderPAC(exact: ["a\"b", "c\\d", "e';alert(1);'", "</script>\u{2028}"], suffixes: [".x\"y"], proxyHost: "127.0.0.1", proxyPort: 8080)
         #expect(try proxyFor(hostile, host: "a\"b") == "PROXY 127.0.0.1:8080")
         #expect(try proxyFor(hostile, host: "c\\d") == "PROXY 127.0.0.1:8080")
         #expect(try proxyFor(hostile, host: "e';alert(1);'") == "PROXY 127.0.0.1:8080")

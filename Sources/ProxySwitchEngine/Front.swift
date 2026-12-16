@@ -20,6 +20,10 @@ enum FrontMode {
     case listener(reserved: Bool)
     /// Inside a CONNECT to a rule host; origin-form requests for that host.
     case tunnel(host: String, port: Int, secure: Bool)
+    /// The phone listener, from `device`. A device not let in gets one
+    /// request, to the pairing path or the public certificate only; any
+    /// other request closes the connection unanswered.
+    case phone(device: String)
 }
 
 /// The first handler on a connection. A TLS record as the first byte means a
@@ -32,6 +36,7 @@ final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
     enum Mode {
         case listener(reserved: Bool)
         case tunnel(host: String, port: Int, tls: NIOSSLContext)
+        case phone(device: String)
     }
 
     private let proxy: ProxyContext
@@ -71,6 +76,12 @@ final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
         case .tunnel(let host, let port, let tls):
             if startsTLS { handlers.append(NIOSSLServerHandler(context: tls)) }
             frontMode = .tunnel(host: host, port: port, secure: startsTLS)
+        case .phone(let device):
+            guard !startsTLS else {
+                context.close(promise: nil)
+                return
+            }
+            frontMode = .phone(device: device)
         }
         do {
             let operations = context.pipeline.syncOperations
@@ -151,6 +162,34 @@ final class LocalExchange: Exchange {
     }
 }
 
+/// Answers from the engine itself that need the request body, at most
+/// `limit` bytes; a longer body gets nil.
+final class BodyExchange: Exchange {
+    private let limit: Int
+    private let reply: (Data?) -> Void
+    private var body = Data()
+    private var tooLong = false
+
+    init(limit: Int, reply: @escaping (Data?) -> Void) {
+        self.limit = limit
+        self.reply = reply
+    }
+
+    override func clientPart(_ part: HTTPServerRequestPart) {
+        guard case .body(let buffer) = part, !tooLong else { return }
+        if body.count + buffer.readableBytes > limit {
+            tooLong = true
+            body = Data()
+            return
+        }
+        body.append(contentsOf: buffer.readableBytesView)
+    }
+
+    override func clientEnded() {
+        reply(tooLong ? nil : body)
+    }
+}
+
 /// Reads requests from a client and runs each one. Requests on one connection
 /// run one at a time; a request that arrives early waits in `queue`, and the
 /// socket is not read again until the current response is done.
@@ -181,6 +220,8 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
     private var bodyTimeLeft: TimeAmount?
     /// The last response write, so a close waits until it is out.
     private var lastWrite: EventLoopFuture<Void>?
+    /// A phone not let in: the connection ends after its one answer.
+    private var oneShot = false
 
     init(proxy: ProxyContext, mode: FrontMode) {
         self.proxy = proxy
@@ -398,7 +439,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         exchange = nil
         answeringHEAD = false
         guard context != nil else { return }
-        if !keepAlive || receiving || isReserved {
+        if !keepAlive || receiving || isReserved || oneShot {
             closeAfterWrites()
             return
         }
@@ -448,16 +489,30 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
                 beginConnect(head)
             } else if head.uri.hasPrefix("/") {
                 beginEngineRequest(head)
-            } else if let url = RequestURL(string: head.uri), url.scheme == .http {
-                guard proxy.rules.routes(host: url.host) else {
-                    refuse(method: head.method.rawValue, url: logURL(url))
+            } else {
+                beginAbsolute(head)
+            }
+        case .phone(let device):
+            guard proxy.phone.access.isAllowed(device) else {
+                let path = splitOriginForm(head.uri).path
+                guard head.method == .GET || head.method == .HEAD, head.uri.hasPrefix("/"),
+                      path == PhoneLink.certificatePath || path.hasPrefix(PhoneLink.pairPrefix)
+                else {
+                    closing = true
+                    queue.removeAll()
+                    context?.close(promise: nil)
                     return
                 }
-                beginProxy(head, url: isWebSocketUpgrade(head) ? url.withScheme(.ws) : url)
+                oneShot = true
+                beginPhoneRequest(head, device: device, allowed: false)
+                return
+            }
+            if head.method == .CONNECT {
+                beginConnect(head)
+            } else if head.uri.hasPrefix("/") {
+                beginPhoneRequest(head, device: device, allowed: true)
             } else {
-                exchange = LocalExchange { [unowned self] in
-                    self.sendSimple(status: .badRequest, body: "not a proxy request\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
-                }
+                beginAbsolute(head)
             }
         case .tunnel(let host, let port, let secure):
             let (path, query) = splitOriginForm(head.uri)
@@ -474,16 +529,155 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         }
     }
 
+    /// An absolute-form request: plain http to a rule host, refused for any other host.
+    private func beginAbsolute(_ head: HTTPRequestHead) {
+        guard let url = RequestURL(string: head.uri), url.scheme == .http else {
+            exchange = LocalExchange { [unowned self] in
+                self.sendSimple(status: .badRequest, body: "not a proxy request\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+            }
+            return
+        }
+        guard proxy.rules.routes(host: url.host) else {
+            refuse(method: head.method.rawValue, url: logURL(url))
+            return
+        }
+        beginProxy(head, url: isWebSocketUpgrade(head) ? url.withScheme(.ws) : url)
+    }
+
+    private var isPhone: Bool {
+        if case .phone = mode { return true }
+        return false
+    }
+
+    /// The phone listener's own paths. The admin paths are not among them,
+    /// with or without their token.
+    private func beginPhoneRequest(_ head: HTTPRequestHead, device: String, allowed: Bool) {
+        let (path, _) = splitOriginForm(head.uri)
+        let keepAlive = head.isKeepAlive && allowed
+        exchange = LocalExchange { [unowned self] in
+            switch (head.method, path) {
+            case (.GET, PhoneLink.certificatePath), (.HEAD, PhoneLink.certificatePath):
+                self.sendBytes(status: .ok, body: self.proxy.certificateDER, contentType: "application/x-x509-ca-cert",
+                               extra: [("Content-Disposition", "attachment; filename=\"proxy-switch-ca.cer\"")], keepAlive: keepAlive)
+            case (.GET, let path) where path.hasPrefix(PhoneLink.pairPrefix):
+                let token = String(path.dropFirst(PhoneLink.pairPrefix.count))
+                switch self.proxy.phone.access.pair(token: token, from: device) {
+                case .paired, .alreadyAllowed:
+                    let local = self.context?.channel.localAddress
+                    let pac = PhoneLink.pacURL(address: local?.ipAddress ?? "", port: local?.port ?? 0)
+                    self.sendSimple(status: .ok, body: PhonePage.paired(pacURL: pac), contentType: "text/html; charset=utf-8", keepAlive: false)
+                case .full:
+                    self.sendSimple(status: .conflict, body: PhonePage.full(), contentType: "text/html; charset=utf-8", keepAlive: false)
+                case .refused:
+                    self.sendSimple(status: .notFound, body: "not found\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+                }
+            case (.GET, PhoneLink.pacPath) where allowed, (.HEAD, PhoneLink.pacPath) where allowed:
+                let local = self.context?.channel.localAddress
+                self.sendSimple(status: .ok, body: self.pacScript(host: local?.ipAddress ?? "127.0.0.1", port: local?.port ?? 0),
+                                contentType: "application/x-ns-proxy-autoconfig", keepAlive: keepAlive)
+            default:
+                self.sendSimple(status: .notFound, body: "not found\n", contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
+            }
+        }
+    }
+
+    /// Opening, closing and reading the phone listener: loopback admin paths
+    /// with a JSON body.
+    private func beginPhoneAdmin(_ head: HTTPRequestHead, path: String) {
+        let identity = proxy.identity
+        let keepAlive = head.isKeepAlive
+        exchange = BodyExchange(limit: 16 * 1024) { [unowned self] body in
+            guard let body else {
+                self.sendSimple(status: .payloadTooLarge, body: "body too large\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+                return
+            }
+            let phone = self.proxy.phone
+            switch (head.method, path) {
+            case (.GET, identity.phonePath):
+                self.sendJSON(.ok, AdminJSON.encode(phone.state), keepAlive: keepAlive)
+            case (.PUT, identity.phonePath):
+                guard let request = try? JSONDecoder().decode(PhoneOpenRequest.self, from: body) else {
+                    self.sendPhoneFailure(.badRequest, keepAlive: keepAlive)
+                    return
+                }
+                self.answerWhenDone(phone.open(request, proxy: self.proxy), keepAlive: keepAlive)
+            case (.DELETE, identity.phonePath):
+                self.answerWhenDone(phone.close(), keepAlive: keepAlive)
+            case (.POST, identity.phonePairingPath):
+                guard let request = try? JSONDecoder().decode(PhonePairingRequest.self, from: body),
+                      request.token.utf8.count == PhoneLink.tokenBytes * 2,
+                      (1...Int(PhoneLink.pairingLifetime.components.seconds)).contains(request.seconds)
+                else {
+                    self.sendPhoneFailure(.badRequest, keepAlive: keepAlive)
+                    return
+                }
+                phone.access.setPairing(token: request.token, lifetime: .seconds(Int64(request.seconds)))
+                self.sendJSON(.ok, AdminJSON.encode(phone.state), keepAlive: keepAlive)
+            case (.POST, identity.phoneRevokePath):
+                guard let request = try? JSONDecoder().decode(PhoneRevokeRequest.self, from: body) else {
+                    self.sendPhoneFailure(.badRequest, keepAlive: keepAlive)
+                    return
+                }
+                phone.access.revoke(request.device)
+                self.sendJSON(.ok, AdminJSON.encode(phone.state), keepAlive: keepAlive)
+            default:
+                self.sendSimple(status: .methodNotAllowed, body: "method not allowed\n", contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
+            }
+        }
+    }
+
+    private func answerWhenDone(_ future: EventLoopFuture<Void>, keepAlive: Bool) {
+        guard let loop = context?.eventLoop else { return }
+        let phone = proxy.phone
+        future.hop(to: loop).whenComplete { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success: self.sendJSON(.ok, AdminJSON.encode(phone.state), keepAlive: keepAlive)
+            case .failure(let error): self.sendPhoneFailure(error as? PhoneOpenFailure ?? .listenFailed, keepAlive: keepAlive)
+            }
+        }
+    }
+
+    private func sendPhoneFailure(_ failure: PhoneOpenFailure, keepAlive: Bool) {
+        struct Body: Encodable { let error: String }
+        let status: HTTPResponseStatus = switch failure {
+        case .badRequest, .addressNotAllowed, .portNotAllowed: .badRequest
+        case .portInUse: .conflict
+        case .addressUnavailable: .unprocessableEntity
+        case .listenFailed: .internalServerError
+        }
+        sendJSON(status, AdminJSON.encode(Body(error: failure.rawValue)), keepAlive: keepAlive)
+    }
+
+    /// A whole binary response with a length; ends the exchange.
+    private func sendBytes(status: HTTPResponseStatus, body: [UInt8], contentType: String, extra: [(String, String)], keepAlive: Bool) {
+        guard let context else { return }
+        var headers = HTTPHeaders()
+        headers.add(name: "Content-Type", value: contentType)
+        headers.add(name: "Content-Length", value: String(body.count))
+        headers.add(name: "Cache-Control", value: "no-store")
+        for (name, value) in extra { headers.add(name: name, value: value) }
+        if !keepAlive { headers.add(name: "Connection", value: "close") }
+        write(.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), flush: false)
+        if !answeringHEAD { write(.body(.byteBuffer(context.channel.allocator.buffer(bytes: body))), flush: false) }
+        write(.end(nil), flush: true)
+        finishExchange(keepAlive: keepAlive)
+    }
+
     /// The PAC file and the admin paths, on the engine's own port only.
     private func beginEngineRequest(_ head: HTTPRequestHead) {
         let identity = proxy.identity
         let (path, _) = splitOriginForm(head.uri)
         let keepAlive = head.isKeepAlive
+        if path == identity.phonePath || path == identity.phonePairingPath || path == identity.phoneRevokePath {
+            beginPhoneAdmin(head, path: path)
+            return
+        }
         exchange = LocalExchange { [unowned self] in
             switch (head.method, path) {
             case (.GET, identity.pacPath), (.HEAD, identity.pacPath):
                 let port = self.context?.channel.localAddress?.port ?? 0
-                self.sendSimple(status: .ok, body: self.pacScript(port: port), contentType: "application/x-ns-proxy-autoconfig",
+                self.sendSimple(status: .ok, body: self.pacScript(host: "127.0.0.1", port: port), contentType: "application/x-ns-proxy-autoconfig",
                                 keepAlive: keepAlive)
             case (.GET, identity.requestsPath):
                 self.sendJSON(.ok, AdminJSON.requests(self.proxy.log.records()), keepAlive: keepAlive)
@@ -513,8 +707,8 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     /// With no rule to route, the PAC file still loads and sends everything DIRECT.
-    private func pacScript(port: Int) -> String {
-        if case .script(let script)? = try? proxy.rules.pac(proxyPort: port) { return script }
+    private func pacScript(host: String, port: Int) -> String {
+        if case .script(let script)? = try? proxy.rules.pac(proxyPort: port, proxyHost: host) { return script }
         return "function FindProxyForURL(url, host) {\n  return \"DIRECT\";\n}\n"
     }
 
@@ -524,7 +718,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
     private func beginProxy(_ head: HTTPRequestHead, url: RequestURL) {
         let started = DispatchTime.now()
-        if url.path == proxy.identity.verifyPath {
+        if url.path == proxy.identity.verifyPath, !isPhone {
             let keepAlive = head.isKeepAlive
             exchange = LocalExchange { [unowned self] in
                 self.sendJSON(.ok, AdminJSON.verified(engineID: self.proxy.identity.engineID), keepAlive: keepAlive)

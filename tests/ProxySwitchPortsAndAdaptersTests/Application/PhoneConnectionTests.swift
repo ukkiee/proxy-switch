@@ -1,0 +1,198 @@
+import Foundation
+import ProxySwitchCore
+import Testing
+@testable import ProxySwitchAdapters
+@testable import ProxySwitchApplication
+
+@Suite struct PhoneConnectionTests {
+    static func on(_ rig: Rig) async throws {
+        _ = await rig.controller.start()
+        _ = try await rig.controller.map(mapRequest("app.example.com", "3000")).get()
+    }
+
+    static func phoneRequests(_ rig: Rig) -> [HTTPRequest] {
+        rig.http.requests.get.filter { $0.url.path.contains("/admin/phone") }
+    }
+
+    @Test func itOpensOnlyWhileRoutingIsOn() async throws {
+        let rig = Rig()
+        _ = await rig.controller.start()
+        let result = await rig.controller.phoneOn(port: nil)
+        #expect(result.failureKind == .phoneNeedsRouting)
+        #expect(Self.phoneRequests(rig).isEmpty)
+        #expect(await rig.controller.status().phone == nil)
+    }
+
+    @Test func itOpensOnTheMacsPrivateAddressAtTheDefaultPort() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        let phone = try await rig.controller.phoneOn(port: nil).get()
+        #expect(phone.state == .open)
+        #expect(phone.address == "192.168.1.20")
+        #expect(phone.port == 9117)
+        #expect(phone.pacURL == "http://192.168.1.20:9117/proxy.pac")
+        let put = try #require(Self.phoneRequests(rig).first { $0.method == "PUT" })
+        let body = try JSONDecoder().decode(PhoneOpenRequest.self, from: try #require(put.body))
+        #expect(body == PhoneOpenRequest(address: "192.168.1.20", port: 9117, devices: []))
+        #expect(put.url.host == "127.0.0.1")
+    }
+
+    @Test(arguments: [nil, "8.8.8.8", "100.64.0.1", "172.32.0.1"] as [String?])
+    func aMacWithoutAPrivateAddressDoesNotOpen(address: String?) async throws {
+        let rig = Rig()
+        rig.lan.set(address)
+        try await Self.on(rig)
+        #expect(await rig.controller.phoneOn(port: nil).failureKind == .phoneNoNetwork)
+        #expect(Self.phoneRequests(rig).isEmpty)
+    }
+
+    @Test(arguments: [80, 1023, 49152, 65535])
+    func aPortOutsideTheFixedRangeIsAUsageError(port: Int) async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        #expect(await rig.controller.phoneOn(port: port).failureKind == .usage)
+    }
+
+    @Test func aPortAnotherProcessListensOnIsReportedAndNotSwapped() async throws {
+        let rig = Rig(listening: [ListeningSocket(port: 9117, address: .wildcard, pid: 777, process: "devserver", directory: nil)])
+        try await Self.on(rig)
+        #expect(await rig.controller.phoneOn(port: nil).failureKind == .phonePortInUse)
+        #expect(Self.phoneRequests(rig).isEmpty)
+        #expect(await rig.controller.status().phone == nil)
+        // Only on loopback: no clash with the LAN address.
+        let loopbackOnly = Rig(listening: [ListeningSocket(port: 9117, address: .loopback, pid: 777, process: "devserver", directory: nil)])
+        try await Self.on(loopbackOnly)
+        #expect(try await loopbackOnly.controller.phoneOn(port: nil).get().port == 9117)
+    }
+
+    @Test func theEngineRefusingThePortIsPortInUse() async throws {
+        let rig = Rig()
+        rig.http.takenPhonePorts.with { _ = $0.insert(9200) }
+        try await Self.on(rig)
+        #expect(await rig.controller.phoneOn(port: 9200).failureKind == .phonePortInUse)
+        #expect(await rig.controller.status().phone == nil)
+    }
+
+    @Test func thePairingCodeReachesTheScreenButNeverTheSocket() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        let url = try await rig.controller.phonePairing().get()
+        let token = try #require(url.split(separator: "/").last.map(String.init))
+        #expect(url == "http://192.168.1.20:9117/pair/\(token)")
+        let status = await rig.controller.status()
+        #expect(status.phone?.pairURL == url)
+        #expect(!status.json.line().contains(token))
+        let service = ControlService(controller: rig.controller)
+        for command in ["status", "phone.status"] {
+            guard case .success(let answer) = await service.handle(ControlRequest(command: command)) else {
+                Issue.record("\(command) failed")
+                continue
+            }
+            #expect(!answer.line().contains(token), "\(command)")
+        }
+    }
+
+    @Test func aPairedDeviceShowsAfterARefreshAndCanBeDisconnected() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        let url = try await rig.controller.phonePairing().get()
+        let enginePort = try #require(await rig.controller.status().engine?.port)
+        #expect(rig.http.pair(enginePort: enginePort, token: String(url.split(separator: "/").last!), device: "192.168.1.30"))
+        await rig.controller.refreshPhone()
+        let phone = try #require(await rig.controller.status().phone)
+        #expect(phone.devices == ["192.168.1.30"])
+        #expect(phone.pairURL == nil)
+        _ = try await rig.controller.phoneDisconnect("192.168.1.30").get()
+        #expect(await rig.controller.status().phone?.devices == [])
+    }
+
+    /// The new engine starts while the old one still holds the port: the
+    /// devices move over only after the old one stopped.
+    @Test func aRuleChangeThatRestartsTheEngineKeepsTheDevices() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        let url = try await rig.controller.phonePairing().get()
+        let first = try #require(rig.launcher.last)
+        #expect(rig.http.pair(enginePort: first.ready!.port, token: String(url.split(separator: "/").last!), device: "192.168.1.30"))
+
+        _ = try await rig.controller.map(mapRequest("api.example.com", "4000")).get()
+        let second = try #require(rig.launcher.last)
+        #expect(second.ready?.port != first.ready?.port)
+        #expect(first.process.hasEnded)
+        let status = await rig.controller.status()
+        #expect(status.power == .on)
+        #expect(status.phone?.state == .open)
+        #expect(status.phone?.devices == ["192.168.1.30"])
+        #expect(rig.http.phones.get[second.ready!.port]?.devices == ["192.168.1.30"])
+        #expect(status.phoneEnded == nil)
+    }
+
+    @Test func aPortTakenDuringARestartEndsThePhoneConnectionAndSaysSo() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        rig.http.takenPhonePorts.with { _ = $0.insert(9117) }
+        _ = try await rig.controller.map(mapRequest("api.example.com", "4000")).get()
+        let status = await rig.controller.status()
+        #expect(status.power == .on)
+        #expect(status.phone == nil)
+        #expect(status.phoneEnded == .reopenFailed)
+    }
+
+    @Test func turningRoutingOffClosesItAndTurningOnAgainDoesNotReopenIt() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        _ = await rig.controller.turnOff()
+        #expect(await rig.controller.status().phone == nil)
+        _ = try await rig.controller.turnOn(project: nil, autoOff: nil).get()
+        #expect(await rig.controller.status().phone == nil)
+        let live = try #require(rig.launcher.last?.ready?.port)
+        #expect(rig.http.phones.get[live] == nil)
+    }
+
+    @Test func aNetworkChangeToAnotherAddressClosesItForGood() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        rig.lan.set("192.168.7.40")
+        let status = await rig.controller.recheck()
+        #expect(status.phone == nil)
+        #expect(status.phoneEnded == .networkChanged)
+        #expect(Self.phoneRequests(rig).last?.method == "DELETE")
+        // Back on the first network: it stays closed until turned on by hand.
+        rig.lan.set("192.168.1.20")
+        #expect(await rig.controller.recheck().phone == nil)
+    }
+
+    @Test func aNetworkChangeOnTheSameAddressKeepsIt() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        #expect(await rig.controller.recheck().phone?.state == .open)
+    }
+
+    @Test func onWithNothingRoutedWaitsAndOpensWhenARuleRoutes() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        let rule = try #require(await rig.controller.status().rules.first)
+        _ = try await rig.controller.setEnabled(rule.id, false).get()
+        #expect(await rig.controller.status().engine == nil)
+        let waiting = try await rig.controller.phoneOn(port: nil).get()
+        #expect(waiting.state == .waiting)
+        _ = try await rig.controller.setEnabled(rule.id, true).get()
+        let engine = try #require(rig.launcher.last?.ready?.port)
+        #expect(await rig.controller.status().phone?.state == .open)
+        #expect(rig.http.phones.get[engine]?.port == 9117)
+    }
+}
+
+extension Result {
+    var failureKind: ControlErrorKind? {
+        if case .failure(let error) = self { return (error as? ControlError)?.kind }
+        return nil
+    }
+}

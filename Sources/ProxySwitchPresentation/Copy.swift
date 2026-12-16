@@ -193,6 +193,10 @@ public enum Copy {
         case .shuttingDown: t("Proxy Switch 를 끄는 중이라 바꿀 수 없어요", "Proxy Switch is quitting, so nothing can be changed")
         case .changedSincePreview: t("미리 본 뒤 규칙이 바뀌었어요. 바뀐 내용으로 다시 확인해 주세요", "The rules changed after the preview. Review the changes and try again")
         case .certificateChanging: t("인증서를 바꾸는 중이라 지금은 켤 수 없어요", "The certificate is being changed, so the proxy can’t turn on right now")
+        case .phoneNeedsRouting: t("Proxy Switch 를 켠 동안에만 휴대폰을 연결할 수 있어요", "Phones can connect only while Proxy Switch is on")
+        case .phoneNoNetwork: t("집이나 사무실 같은 사설 네트워크에 연결되어 있지 않아요", "This Mac isn’t on a private network, like one at home or the office")
+        case .phonePortInUse: t("다른 앱이 이 포트를 쓰고 있어요. pxs phone on --port 로 다른 포트를 골라 주세요",
+                                "Another app is using this port. Choose another with pxs phone on --port")
         case .protocolError, .internalFailure: t("알 수 없는 문제가 생겼어요", "Something went wrong")
         }
     }
@@ -659,4 +663,57 @@ public enum Copy {
     }
     public static var alertTrustLostTitle: String { t("인증서 신뢰가 사라졌어요", "The certificate is no longer trusted") }
     public static var alertTrustLostBody: String { t("https 요청을 보내려면 인증서를 다시 설치해 주세요.", "Reinstall the certificate to keep sending https requests.") }
+
+    // MARK: Phone connection
+
+    public static var phoneTitle: String { t("휴대폰 연결", "Phone Connection") }
+    public static var phoneSettingsRow: String { t("휴대폰 연결", "Phone connection") }
+    public static var phoneOpenScreen: String { t("열기", "Open") }
+    public static var phoneToggle: String { t("같은 Wi-Fi의 휴대폰에서 이 규칙 쓰기", "Use these rules from a phone on this Wi-Fi") }
+    public static var phoneIntro: String {
+        t("켜 둔 동안만 이 Mac이 같은 Wi-Fi의 휴대폰을 받아요. Proxy Switch 를 끄거나 네트워크가 바뀌면 닫혀요.",
+          "While this is on, the Mac accepts phones on the same Wi-Fi. It closes when Proxy Switch turns off or the network changes.")
+    }
+    public static var phoneWarning: String {
+        t("공용 Wi-Fi에서는 켜지 마세요. 같은 네트워크의 누군가가 연결된 기기를 흉내 낼 수 있어요.",
+          "Don’t turn this on over public Wi-Fi. Someone on the same network could pose as a connected phone.")
+    }
+    public static var phoneWaiting: String {
+        t("보낼 규칙이 없어서 아직 기다리는 중이에요. 규칙을 켜면 열려요.", "No rule routes anything yet, so nothing is listening. Turn on a rule to open it.")
+    }
+    public static var phoneStepScan: String { t("휴대폰 카메라로 QR 코드를 열어요", "Open this QR code with the phone’s camera") }
+    public static func phoneCodeNote(minutes: Int) -> String {
+        t("한 번만 쓸 수 있고 \(minutes)분 뒤 만료돼요", "Works once and expires in \(minutes) minutes")
+    }
+    public static var phoneNewCode: String { t("새 코드", "New Code") }
+    public static var phoneCodeExpired: String { t("코드가 만료됐거나 이미 쓰였어요", "The code expired or was already used") }
+    public static var phoneStepCertificate: String { t("열린 페이지에서 인증서를 받아 설치해요", "Get the certificate on the page that opens and install it") }
+    public static var phoneStepIOS: String {
+        t("iPhone: 설정에서 프로필을 설치하고, 일반 → 정보 → 인증서 신뢰 설정에서 신뢰를 켜요",
+          "iPhone: install the profile in Settings, then turn on trust in General → About → Certificate Trust Settings")
+    }
+    public static var phoneStepAndroid: String {
+        t("Android: 보안 설정에서 CA 인증서로 설치해요. 브라우저 확인용이고, 앱은 그 앱이 사용자 인증서를 허용할 때만 돼요",
+          "Android: install it as a CA certificate in the security settings. It’s for checking in a browser; an app works only if it allows user certificates")
+    }
+    public static var phoneStepProxy: String { t("Wi-Fi 프록시를 ‘자동’으로 두고 이 주소를 넣어요", "Set the Wi-Fi proxy to Automatic with this URL") }
+    public static var phoneFirewall: String {
+        t("Mac에서 방화벽 확인 창이 뜨면 허용해요. 다 쓰면 휴대폰에서 인증서 프로필을 지워 주세요.",
+          "If the Mac asks about the firewall, allow it. When you’re done, remove the certificate profile from the phone.")
+    }
+    public static var phoneDevices: String { t("연결된 기기", "Connected Devices") }
+    public static var phoneNoDevices: String { t("아직 없어요", "None yet") }
+    public static var phoneDisconnect: String { t("끊기", "Disconnect") }
+    public static func phoneOnLine(devices: Int) -> String {
+        t("휴대폰 연결 켜짐 · 기기 \(devices)대", "Phone connection on · " + (devices == 1 ? "1 device" : "\(devices) devices"))
+    }
+    public static func phoneSettingsState(on: Bool, devices: Int) -> String {
+        on ? t("켜짐 · 기기 \(devices)대", "On · " + (devices == 1 ? "1 device" : "\(devices) devices")) : t("꺼짐", "Off")
+    }
+    public static func phoneEnded(_ end: PhoneEnd) -> String {
+        switch end {
+        case .networkChanged: t("네트워크가 바뀌어 휴대폰 연결을 닫았어요", "The network changed, so the phone connection closed")
+        case .reopenFailed: t("규칙을 바꾼 뒤 포트를 다시 열지 못해 휴대폰 연결을 닫았어요", "After the rule change the port couldn’t be opened again, so the phone connection closed")
+        }
+    }
 }

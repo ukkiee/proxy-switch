@@ -307,6 +307,10 @@ public struct URLSessionHTTPClient: HTTPClient {
         defer { session.finishTasksAndInvalidate() }
         var urlRequest = URLRequest(url: request.url)
         urlRequest.httpMethod = request.method
+        if let body = request.body {
+            urlRequest.httpBody = body
+            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         do {
             let (data, response) = try await session.data(for: urlRequest)
             guard let http = response as? HTTPURLResponse else { return .failure(HTTPFailure(detail: "not an HTTP response")) }

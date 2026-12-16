@@ -124,6 +124,8 @@ public struct HeaderModel: Equatable, Sendable {
     public let configIssue: String?
     /// Project rules from `pxs on --config`, in force until off. Read-only here.
     public let projectLine: String?
+    /// The phone connection while it is on, or why it closed on its own.
+    public let phoneLine: String?
 
     public init(_ situation: AppSituation) {
         let status = situation.status
@@ -131,6 +133,7 @@ public struct HeaderModel: Equatable, Sendable {
         switchEnabled = status.power != .turningOn
         configIssue = status.configIssue.map { Copy.configIssue($0) }
         projectLine = status.projectRules.map { Copy.projectRules(count: $0.rules.count, path: $0.path) }
+        phoneLine = status.phone.map { Copy.phoneOnLine(devices: $0.devices.count) } ?? status.phoneEnded.map(Copy.phoneEnded)
         switch status.power {
         case .problem:
             problem = status.problem.map(Copy.problem)

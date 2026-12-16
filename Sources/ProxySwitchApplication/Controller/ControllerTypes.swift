@@ -20,13 +20,20 @@ public struct ControllerEnvironment: Sendable {
     public var reachLabel: @Sendable () -> String
     /// While on, a change rewrites the system proxy settings and checks again.
     public var networkMonitor: (any NetworkChangeMonitor)?
+    /// Where the phone listener opens; nil leaves the phone connection unavailable.
+    public var lanAddress: (any LANAddressReader)?
+    /// Tells whether another process already listens on the phone port.
+    public var listeningPorts: (any ListeningPorts)?
+    /// A pairing token: `PhoneLink.tokenBytes` random bytes in hex.
+    public var pairingToken: @Sendable () -> String
 
     public init(paths: ControlPaths, fileSystem: any FileSystem, commands: any CommandRunner, launcher: any ProcessLauncher,
                 engineExecutable: String, http: any HTTPClient, clock: any ControlClock, trust: any TrustReader,
                 watcher: (any FileWatcher)?, parentPID: Int32,
                 newID: @escaping @Sendable () -> String = { "r-" + UUID().uuidString.lowercased().prefix(8) },
                 reachLabel: @escaping @Sendable () -> String = { ReachCheck.defaultLabel() },
-                networkMonitor: (any NetworkChangeMonitor)? = nil) {
+                networkMonitor: (any NetworkChangeMonitor)? = nil, lanAddress: (any LANAddressReader)? = nil,
+                listeningPorts: (any ListeningPorts)? = nil, pairingToken: @escaping @Sendable () -> String = { PhoneLink.randomToken() }) {
         self.paths = paths
         self.fileSystem = fileSystem
         self.commands = commands
@@ -40,6 +47,9 @@ public struct ControllerEnvironment: Sendable {
         self.newID = newID
         self.reachLabel = reachLabel
         self.networkMonitor = networkMonitor
+        self.lanAddress = lanAddress
+        self.listeningPorts = listeningPorts
+        self.pairingToken = pairingToken
     }
 }
 
@@ -195,10 +205,16 @@ public struct ControllerStatus: Equatable, Sendable {
     /// The last change of power was the timer turning routing off; false
     /// again from the next change of power.
     public var turnedOffByTimer: Bool
+    /// The phone connection while it is on.
+    public var phone: PhoneStatus?
+    /// Why the phone connection closed on its own, until it is turned on or off again.
+    public var phoneEnded: PhoneEnd?
 
     public init(power: PowerState, problem: Problem? = nil, engine: EngineInfo? = nil, rules: [Rule], projectRules: ProjectRules? = nil,
                 configIssue: ConfigIssue? = nil, notices: [Notice] = [], revision: Int = 0, autoOff: AutoOffStatus? = nil,
-                turnedOffByTimer: Bool = false) {
+                turnedOffByTimer: Bool = false, phone: PhoneStatus? = nil, phoneEnded: PhoneEnd? = nil) {
+        self.phone = phone
+        self.phoneEnded = phoneEnded
         self.revision = revision
         self.power = power
         self.problem = problem
@@ -226,6 +242,8 @@ public struct ControllerStatus: Equatable, Sendable {
             .object(["lengthMinutes": .int($0.length.minutes), "remainingSeconds": .int($0.remainingSeconds)])
         } ?? .null
         object["turnedOffByTimer"] = .bool(turnedOffByTimer)
+        object["phone"] = phone?.json ?? .null
+        object["phoneEnded"] = phoneEnded.map { .string($0.rawValue) } ?? .null
         object["projectRules"] = projectRules.map {
             .object(["path": .string($0.path), "rules": .array($0.rules.map { JSONValue(encoding: $0) })])
         } ?? .null

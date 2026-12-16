@@ -39,6 +39,15 @@ struct SettingsScreen: View {
                     .fixedSize()
                 }
             }
+            Section(title: nil) {
+                HStack {
+                    Label(Copy.phoneSettingsRow, systemImage: "iphone")
+                    Spacer()
+                    Text(Copy.phoneSettingsState(on: store.situation.status.phone != nil, devices: store.situation.status.phone?.devices.count ?? 0))
+                        .foregroundStyle(.secondary)
+                    Button(Copy.phoneOpenScreen) { store.openPhone() }
+                }
+            }
             Section(title: Copy.rulesSection) {
                 HStack(spacing: 8) {
                     Button(Copy.importRules) { store.actions?.chooseImportFile() }

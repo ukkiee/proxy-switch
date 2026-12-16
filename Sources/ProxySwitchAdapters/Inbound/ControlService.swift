@@ -13,7 +13,7 @@ public struct ControlService: Sendable {
 
     public static let commands: [String] = [
         "status", "on", "off", "restore", "map", "unmap", "rules.list", "rules.enable", "rules.disable", "rules.move", "rules.set",
-        "log", "doctor", "export", "import", "groups.list", "groups.use", "groups.off",
+        "log", "doctor", "export", "import", "groups.list", "groups.use", "groups.off", "phone.on", "phone.off", "phone.status",
     ]
 
     public func handle(_ request: ControlRequest) async -> ControlResponse {
@@ -159,6 +159,20 @@ public struct ControlService: Sendable {
             try arguments.finish()
             let group = request.command == "groups.use" ? await controller.useGroup(name) : await controller.groupOff(name)
             return .object(["group": Self.groupJSON(try group.get()), "rules": .array(await controller.status().rules.map { JSONValue(encoding: $0) })])
+        case "phone.on":
+            let port = try arguments.int("port")
+            try arguments.finish()
+            return .object(["phone": try await controller.phoneOn(port: port).get().json])
+        case "phone.off":
+            try arguments.finish()
+            try await controller.phoneOff().get()
+            return .object(["phone": .null])
+        case "phone.status":
+            try arguments.finish()
+            await controller.refreshPhone()
+            let status = await controller.status()
+            return .object(["phone": status.phone?.json ?? .null, "phoneEnded": status.phoneEnded.map { .string($0.rawValue) } ?? .null,
+                            "power": .string(status.power.rawValue)])
         case "log":
             try arguments.finish()
             return .object(["requests": try await controller.recentRequests().get()])

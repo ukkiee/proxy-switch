@@ -18,6 +18,7 @@ extension Controller {
                 await turnOffByTimer()
                 return snapshot()
             }
+            await phoneCheckNetwork()
             guard power == .on, var run = running else { return snapshot() }
             let applied: ApplyReport
             do {

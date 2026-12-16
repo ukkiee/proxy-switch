@@ -2,6 +2,8 @@ import Foundation
 import NIOCore
 import NIOSSL
 import ProxySwitchCore
+import SwiftASN1
+import X509
 import Synchronization
 
 /// The random names one engine run answers to. A new PAC path each run keeps
@@ -16,6 +18,10 @@ public struct EngineIdentity: Equatable, Sendable {
     public var pacPath: String { "/" + pacToken + ".pac" }
     public var requestsPath: String { "/" + adminToken + "/requests" }
     public var reloadPath: String { "/" + adminToken + "/reload" }
+    /// GET the phone listener's state, PUT to open it, DELETE to close it.
+    public var phonePath: String { "/" + adminToken + "/phone" }
+    public var phonePairingPath: String { phonePath + "/" + PhoneLink.adminPairingComponent }
+    public var phoneRevokePath: String { phonePath + "/" + PhoneLink.adminRevokeComponent }
 
     public static func random() -> EngineIdentity {
         EngineIdentity(engineID: randomHex(bytes: 16), pacToken: randomHex(bytes: 16), adminToken: randomHex(bytes: 16))
@@ -98,6 +104,10 @@ final class ProxyContext: @unchecked Sendable {
     let log = RequestLog()
     let upstreamTLS: NIOSSLContext
     let issuer: LeafIssuer
+    /// The CA's public certificate, the one thing a phone downloads. Made
+    /// from the loaded certificate, never read from a path.
+    let certificateDER: [UInt8]
+    let phone: PhoneListener
     private let book: RuleBox
     private let fileSystem: any FileSystem
     /// Held from reading the file to swapping the rules, so a reload that
@@ -105,8 +115,12 @@ final class ProxyContext: @unchecked Sendable {
     private let reloading = NSLock()
 
     init(configPath: String, book: RuleBook, authority: CertificateAuthority, options: EngineOptions,
-         identity: EngineIdentity, fileSystem: any FileSystem) throws {
+         identity: EngineIdentity, fileSystem: any FileSystem, group: EventLoopGroup) throws {
         self.configPath = configPath
+        var serializer = DER.Serializer()
+        try serializer.serialize(authority.certificate)
+        certificateDER = serializer.serializedBytes
+        phone = PhoneListener(group: group)
         self.identity = identity
         self.options = options
         self.fileSystem = fileSystem

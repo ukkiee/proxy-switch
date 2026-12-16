@@ -8,6 +8,7 @@ extension Controller {
         switch await launch(effective, hosts: hosts, again: false) {
         case .success(let run):
             running = run
+            await phoneMoved(to: run)
             setPower(.on)
             return .success(())
         case .failure(let failure):

@@ -11,7 +11,8 @@ public enum EngineStartError: Error, Equatable, Sendable {
 }
 
 /// The proxy on one loopback port: PAC file, plain proxy requests, CONNECT,
-/// the reach check and the admin paths all share it.
+/// the reach check and the admin paths all share it. A second listener for
+/// phones opens on a LAN address only when the owner asks (`PhoneListener`).
 public final class Engine: @unchecked Sendable {
     public let port: Int
     public let identity: EngineIdentity
@@ -66,14 +67,15 @@ public final class Engine: @unchecked Sendable {
         case .success(let loaded): book = loaded
         case .failure(let failure): throw .config(failure)
         }
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: max(1, options.eventLoopThreads))
         let proxy: ProxyContext
         do {
             proxy = try ProxyContext(configPath: configPath, book: book, authority: authority, options: options,
-                                     identity: .random(), fileSystem: fileSystem)
+                                     identity: .random(), fileSystem: fileSystem, group: group)
         } catch {
+            try? group.syncShutdownGracefully()
             throw .tls(String(describing: error))
         }
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: max(1, options.eventLoopThreads))
         let open = ConnectionCount(limit: options.maxClientConnections, reserve: options.reservedConnections)
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 256)
@@ -115,16 +117,19 @@ public final class Engine: @unchecked Sendable {
     public var readyLine: String {
         let ready = ReadyLine(event: "ready", pid: Int(getpid()), port: port, pacURL: pacURL, engineID: identity.engineID,
                               verifyPath: identity.verifyPath, requestsURL: "http://127.0.0.1:\(port)" + identity.requestsPath,
-                              reloadURL: "http://127.0.0.1:\(port)" + identity.reloadPath)
+                              reloadURL: "http://127.0.0.1:\(port)" + identity.reloadPath,
+                              phoneURL: "http://127.0.0.1:\(port)" + identity.phonePath)
         return AdminJSON.line(ready)
     }
 
     public func stop() async {
+        try? await proxy.phone.close().get()
         try? await server.close()
         try? await group.shutdownGracefully()
     }
 
     public func stopBlocking() {
+        try? proxy.phone.close().wait()
         try? server.close().wait()
         try? group.syncShutdownGracefully()
     }
@@ -176,6 +181,7 @@ struct ReadyLine: Encodable {
     let verifyPath: String
     let requestsURL: String
     let reloadURL: String
+    let phoneURL: String
 }
 
 /// JSON bodies of the engine's own answers.

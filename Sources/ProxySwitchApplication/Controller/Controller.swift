@@ -60,6 +60,10 @@ public actor Controller {
     var autoOffDefault: AutoOffSetting = .never
     /// The last change of power was the timer turning routing off.
     var turnedOffByTimer = false
+    /// The phone connection of this on period. Only while on: `setPower`
+    /// drops it on any other state, as it does the timer.
+    var phone: PhoneSession?
+    var phoneEnded: PhoneEnd?
 
     struct EngineRun {
         let process: any RunningProcess
@@ -172,14 +176,18 @@ public actor Controller {
         let now = env.clock.now()
         let timer = autoOff.map { AutoOffStatus(length: $0.length, deadline: $0.deadline, remaining: max(.zero, $0.deadline - now)) }
         return ControllerStatus(power: power, problem: problem, engine: engine, rules: config.rules, projectRules: project,
-                                configIssue: configIssue, notices: notices, revision: revision, autoOff: timer, turnedOffByTimer: turnedOffByTimer)
+                                configIssue: configIssue, notices: notices, revision: revision, autoOff: timer, turnedOffByTimer: turnedOffByTimer,
+                                phone: phoneStatus(), phoneEnded: phoneEnded)
     }
 
     func setPower(_ state: PowerState, problem: Problem? = nil) {
         power = state
         self.problem = problem
         turnedOffByTimer = false
-        if state == .off || state == .problem { armAutoOff(.never) }
+        if state == .off || state == .problem {
+            armAutoOff(.never)
+            phone = nil
+        }
         publish()
     }
 }

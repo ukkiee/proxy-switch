@@ -14,13 +14,13 @@ extension RuleBook {
     /// Sends the hosts of routed rules (`routedHostPatterns`) to the local
     /// proxy and everything else DIRECT. A PAC script sees only the host of an
     /// https request, so schemes, ports and paths are the engine's to judge.
-    public func pac(proxyPort: Int) throws(PACPortOutOfRange) -> PACFile {
+    public func pac(proxyPort: Int, proxyHost: String = "127.0.0.1") throws(PACPortOutOfRange) -> PACFile {
         guard (1...65535).contains(proxyPort) else { throw PACPortOutOfRange(port: proxyPort) }
         let hosts = routedHostPatterns
         guard !hosts.isEmpty else { return .nothingToRoute }
         let exact = Set(hosts.filter { !$0.isWildcard }.map(\.base)).sorted()
         let suffixes = Set(hosts.filter(\.isWildcard).map { "." + $0.base }).sorted()
-        return .script(renderPAC(exact: exact, suffixes: suffixes, proxyPort: proxyPort))
+        return .script(renderPAC(exact: exact, suffixes: suffixes, proxyHost: proxyHost, proxyPort: proxyPort))
     }
 }
 
@@ -43,8 +43,8 @@ extension RuleBook {
 
 /// Host names go in as JSON string arrays, which are valid JavaScript, so no
 /// host text can end a string or the script early.
-func renderPAC(exact: [String], suffixes: [String], proxyPort: Int) -> String {
-    let proxy = "PROXY 127.0.0.1:\(proxyPort)"
+func renderPAC(exact: [String], suffixes: [String], proxyHost: String, proxyPort: Int) -> String {
+    let proxy = "PROXY \(proxyHost):\(proxyPort)"
     return """
     function FindProxyForURL(url, host) {
       var exact = \(jsonArray(exact));

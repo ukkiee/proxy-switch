@@ -318,7 +318,7 @@ final class FakeLauncher: ProcessLauncher, Sendable {
             let process = FakeProcess(pid: Int32(9000 + number))
             let ready = EngineReady(pid: process.pid, port: port, pacURL: "http://127.0.0.1:\(port)/\(token).pac", engineID: id,
                                     verifyPath: "/.well-known/proxy-switch/" + id, requestsURL: "http://127.0.0.1:\(port)/admin/requests",
-                                    reloadURL: "http://127.0.0.1:\(port)/admin/reload")
+                                    reloadURL: "http://127.0.0.1:\(port)/admin/reload", phoneURL: "http://127.0.0.1:\(port)/admin/phone")
             process.say(String(decoding: try! JSONEncoder().encode(ready), as: UTF8.self))
             launched.with { $0.append((arguments, process, ready)) }
             return process
@@ -351,18 +351,81 @@ final class FakeHTTP: HTTPClient, Sendable {
     let reachable = Shared(true)
     let requests = Shared<[HTTPRequest]>([])
     let reloadStatus = Shared(200)
+    /// Each engine's phone listener by engine port, as the engine keeps it.
+    let phones = Shared<[Int: FakePhone]>([:])
+    /// Phone ports some other process holds: opening one fails as portInUse.
+    let takenPhonePorts = Shared<Set<Int>>([])
+
+    struct FakePhone: Equatable {
+        var address: String
+        var port: Int
+        var devices: [String]
+        var token: String?
+    }
 
     init(network: FakeNetworkSetup, launcher: FakeLauncher) {
         self.network = network
         self.launcher = launcher
     }
 
-    var reloads: Int { requests.get.filter { $0.method == "POST" }.count }
+    var reloads: Int { requests.get.filter { $0.method == "POST" && $0.url.path.hasSuffix("/reload") }.count }
+
+    /// A phone tries the QR code's token on the engine at `enginePort`.
+    func pair(enginePort: Int, token: String, device: String) -> Bool {
+        phones.with { phones in
+            guard var phone = phones[enginePort], phone.token == token else { return false }
+            phone.token = nil
+            phone.devices.append(device)
+            phones[enginePort] = phone
+            return true
+        }
+    }
+
+    private func phoneAnswer(_ request: HTTPRequest) -> HTTPReply {
+        let enginePort = request.url.port ?? 0
+        func state() -> HTTPReply {
+            let phone = phones.get[enginePort]
+            let body = PhoneState(open: phone != nil, address: phone?.address, port: phone?.port, devices: phone?.devices ?? [],
+                                  pairingPending: phone?.token != nil)
+            return HTTPReply(status: 200, body: try! JSONEncoder().encode(body))
+        }
+        switch (request.method, request.url.lastPathComponent) {
+        case ("GET", "phone"):
+            return state()
+        case ("PUT", "phone"):
+            let open = try! JSONDecoder().decode(PhoneOpenRequest.self, from: request.body ?? Data())
+            let alive = Set(launcher.launched.get.filter { !$0.process.hasEnded }.compactMap { $0.ready?.port })
+            let heldByOtherEngine = phones.get.contains { $0.key != enginePort && alive.contains($0.key) && $0.value.port == open.port }
+            if takenPhonePorts.get.contains(open.port) || heldByOtherEngine {
+                return HTTPReply(status: 409, body: Data(#"{"error":"portInUse"}"#.utf8))
+            }
+            phones.with { $0[enginePort] = FakePhone(address: open.address, port: open.port, devices: open.devices, token: open.pairingToken) }
+            return state()
+        case ("DELETE", "phone"):
+            phones.with { $0[enginePort] = nil }
+            return state()
+        case ("POST", PhoneLink.adminPairingComponent):
+            let pairing = try! JSONDecoder().decode(PhonePairingRequest.self, from: request.body ?? Data())
+            phones.with { $0[enginePort]?.token = pairing.token }
+            return state()
+        case ("POST", PhoneLink.adminRevokeComponent):
+            let revoke = try! JSONDecoder().decode(PhoneRevokeRequest.self, from: request.body ?? Data())
+            phones.with { $0[enginePort]?.devices.removeAll { $0 == revoke.device } }
+            return state()
+        default:
+            return HTTPReply(status: 404, body: Data())
+        }
+    }
 
     func send(_ request: HTTPRequest) async -> Result<HTTPReply, HTTPFailure> {
         requests.with { $0.append(request) }
         switch request.route {
         case .direct:
+            if request.url.path.contains("/admin/phone") {
+                let engine = launcher.launched.get.first { $0.ready?.port == request.url.port }
+                guard let engine, !engine.process.hasEnded else { return .failure(HTTPFailure(detail: "connection refused")) }
+                return .success(phoneAnswer(request))
+            }
             if request.method == "POST" { return .success(HTTPReply(status: reloadStatus.get, body: Data(#"{"reloaded":true}"#.utf8))) }
             if request.url.path.hasSuffix("/requests") { return .success(HTTPReply(status: 200, body: Data(#"{"requests":[]}"#.utf8))) }
             return .failure(HTTPFailure(detail: "connection refused"))
@@ -418,11 +481,12 @@ struct Rig {
     let http: FakeHTTP
     let clock = ScaledClock()
     let watcher = FakeWatcher()
+    let lan = FakeLAN("192.168.1.20")
     let controller: Controller
 
     /// `clock`: the Controller's, when not `self.clock`.
     init(trust: TrustLookup = .trustedForSSL, rules: [Rule] = [], caFiles: Bool = true, networkMonitor: (any NetworkChangeMonitor)? = nil,
-         clock: (any ControlClock)? = nil) {
+         clock: (any ControlClock)? = nil, listening: [ListeningSocket] = []) {
         fs = FakeFileSystem(log: log)
         network = FakeNetworkSetup.standard(log: log)
         http = FakeHTTP(network: network, launcher: launcher)
@@ -438,7 +502,8 @@ struct Rig {
         let environment = ControllerEnvironment(
             paths: paths, fileSystem: fs, commands: network, launcher: launcher, engineExecutable: "/fake/pxs",
             http: http, clock: clock ?? self.clock, trust: FakeTrust(answer: trust), watcher: watcher, parentPID: 4242,
-            newID: { "id-\(ids.with { $0 += 1; return $0 })" }, reachLabel: { "probe" }, networkMonitor: networkMonitor)
+            newID: { "id-\(ids.with { $0 += 1; return $0 })" }, reachLabel: { "probe" }, networkMonitor: networkMonitor,
+            lanAddress: lan, listeningPorts: FakeListeningPorts(.success(listening)), pairingToken: { String(format: "%032x", ids.with { $0 += 1; return $0 }) })
         controller = Controller(environment: environment)
     }
 
@@ -477,4 +542,12 @@ final class FakeListeningPorts: ListeningPorts, Sendable {
         scans.with { $0 += 1 }
         return result
     }
+}
+
+/// The Mac's primary IPv4 address, changed by the test.
+final class FakeLAN: LANAddressReader, Sendable {
+    let address: Shared<String?>
+    init(_ address: String?) { self.address = Shared(address) }
+    func primaryIPv4() -> String? { address.get }
+    func set(_ value: String?) { address.with { $0 = value } }
 }

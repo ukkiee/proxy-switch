@@ -96,6 +96,12 @@ public enum ControlErrorKind: String, Codable, CaseIterable, Sendable {
     case changedSincePreview
     /// The CA is being removed or replaced: routing stays off until it is done.
     case certificateChanging
+    /// The phone connection opens only while routing is on.
+    case phoneNeedsRouting
+    /// No private IPv4 address to listen on: no network, or a public address.
+    case phoneNoNetwork
+    /// Another process listens on the phone port; nothing was swapped.
+    case phonePortInUse
     case ownerAlreadyRunning
     case appUnreachable
     case protocolError

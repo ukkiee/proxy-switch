@@ -19,6 +19,12 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
     /// `restore` left some network services on Proxy Switch settings.
     case restoreIncomplete = 48
     case failure = 49
+    /// `phone on` while routing is off.
+    case phoneNeedsRouting = 46
+    /// `phone on` without a private IPv4 address to listen on.
+    case phoneNoNetwork = 50
+    /// `phone on` on a port another process listens on.
+    case phonePortInUse = 51
 
     public static func of(_ kind: ControlErrorKind) -> CLIExitCode {
         switch kind {
@@ -31,6 +37,9 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
         case .changedSincePreview: .ruleConflict
         case .notFound: .notFound
         case .projectNeedsApproval: .projectNeedsApproval
+        case .phoneNeedsRouting: .phoneNeedsRouting
+        case .phoneNoNetwork: .phoneNoNetwork
+        case .phonePortInUse: .phonePortInUse
         case .engineFailed, .systemProxyFailed, .systemProxyTimedOut, .settingsWriteFailed, .settingsUnavailable, .internalFailure: .failure
         }
     }
@@ -73,6 +82,7 @@ public enum CLIParser {
                                 [--keep-addresses | --no-keep-addresses] [--delay MS | --no-delay] [--status CODE | --no-status]
                                 [--group G | --no-group]
            pxs group list | use <group> | off <group>
+           pxs phone on [--port N] | phone off | phone status
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
            pxs ports [--all]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
@@ -85,6 +95,8 @@ public enum CLIParser {
     on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
     group use switches the group's rules on and every other group's rules off in one save; rules in no group stay as they are.
     group off switches only that group's rules off. a group name is up to \(RuleGroups.nameLimit) characters, without control characters
+    phone on listens on this Mac's private LAN address (port \(PhoneLink.defaultPort) unless --port) while routing is on; a phone joins only
+    by opening the QR code on the Mac's screen. it closes when routing turns off or the network changes
     """
 
     public static func parse(_ arguments: [String]) throws(ControlError) -> CLIInvocation {
@@ -145,6 +157,8 @@ public enum CLIParser {
             return try parseRules(tail)
         case "group":
             return try parseGroup(tail)
+        case "phone":
+            return try parsePhone(tail)
         case "export":
             let flags = try Flags(tail, positional: 0, switches: ["--omit-header-values"])
             return .request(ControlRequest(command: "export", arguments: flags.has("--omit-header-values") ? ["omitHeaderValues": .bool(true)] : [:]))
@@ -238,6 +252,28 @@ public enum CLIParser {
             return .request(ControlRequest(command: "rules.set", arguments: arguments))
         default:
             throw ControlError(.usage, "unknown rules subcommand: \(sub)")
+        }
+    }
+
+    private static func parsePhone(_ tail: [String]) throws(ControlError) -> CLICommand {
+        guard let sub = tail.first else { throw ControlError(.usage, "phone needs on, off or status") }
+        let rest = Array(tail.dropFirst())
+        switch sub {
+        case "on":
+            let flags = try Flags(rest, positional: 0, values: ["--port"])
+            var arguments: [String: JSONValue] = [:]
+            if let text = flags.value("--port") {
+                guard let port = Int(text), PhoneLink.allowedPorts.contains(port) else {
+                    throw ControlError(.usage, "--port takes \(PhoneLink.allowedPorts.lowerBound)-\(PhoneLink.allowedPorts.upperBound)", detail: .string(text))
+                }
+                arguments["port"] = .int(port)
+            }
+            return .request(ControlRequest(command: "phone.on", arguments: arguments))
+        case "off", "status":
+            _ = try Flags(rest, positional: 0)
+            return .request(ControlRequest(command: "phone." + sub))
+        default:
+            throw ControlError(.usage, "unknown phone subcommand: \(sub)")
         }
     }
 
@@ -523,6 +559,8 @@ public enum PXSCLI {
         case "groups.list":
             let groups = result["groups"]?.array ?? []
             environment.out(groups.isEmpty ? "no groups; pxs map --group or pxs rules set --group puts a rule in one" : groups.map(groupLine).joined(separator: "\n"))
+        case "phone.on", "phone.off", "phone.status":
+            environment.out(phoneLines(result))
         case "groups.use", "groups.off":
             let rules = result["rules"]?.array ?? []
             var lines = [groupLine(result["group"] ?? .null)]
@@ -591,11 +629,35 @@ public enum PXSCLI {
         }
         if let message = status["problem"]?["message"]?.string { line += "\nproblem: " + message }
         if let issue = status["configIssue"]?["kind"]?.string { line += "\nsettings: " + issue }
+        if let phone = status["phone"], phone != .null {
+            let devices = phone["devices"]?.array?.count ?? 0
+            line += "\nphone on · \(phone["pacURL"]?.string ?? "") · \(devices) device\(devices == 1 ? "" : "s")"
+        }
         let groups = RuleGroups.groups(rules.compactMap { $0.decoded(as: Rule.self) })
         if !groups.isEmpty {
             line += "\ngroups: " + groups.map { "\($0.name) (\(groupStateText($0.state.rawValue)))" }.joined(separator: ", ")
         }
         return line
+    }
+
+    /// The phone connection, from the socket's phone JSON. The pairing QR
+    /// code is never here: a phone joins from the Mac's screen.
+    static func phoneLines(_ result: JSONValue) -> String {
+        guard let phone = result["phone"], phone != .null else {
+            switch result["phoneEnded"]?.string {
+            case PhoneEnd.networkChanged.rawValue?: return "phone off: the network changed; pxs phone on opens it again"
+            case PhoneEnd.reopenFailed.rawValue?: return "phone off: after a rule change the port could not be taken again"
+            default: return "phone off"
+            }
+        }
+        let devices = phone["devices"]?.array?.compactMap(\.string) ?? []
+        var lines = [phone["state"]?.string == PhoneStatus.State.waiting.rawValue
+            ? "phone on · waiting: no rule routes anything, so nothing listens yet"
+            : "phone on · \(phone["address"]?.string ?? ""):\(phone["port"]?.int ?? 0)"]
+        lines.append("PAC URL (Wi-Fi proxy → Automatic): " + (phone["pacURL"]?.string ?? ""))
+        lines.append(devices.isEmpty ? "no devices yet; open Settings → Phone in the Proxy Switch panel and scan the QR code"
+            : "devices: " + devices.joined(separator: ", "))
+        return lines.joined(separator: "\n")
     }
 
     /// "staging · on · 3 rules", from the socket's group JSON.

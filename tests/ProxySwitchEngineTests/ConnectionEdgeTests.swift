@@ -1,5 +1,6 @@
 import Foundation
 import NIOCore
+import NIOPosix
 import NIOSSL
 import ProxySwitchCore
 import Synchronization
@@ -238,7 +239,7 @@ func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> B
         let ca = try TestCA.make()
         let fs = GatedFileSystem(ConfigFile(rules: [rule("a", "old.test", .local(port: 1))]).encoded())
         let proxy = try ProxyContext(configPath: "/c.json", book: try RuleBook(ConfigFile()), authority: ca.authority,
-                                     options: EngineOptions(), identity: .random(), fileSystem: fs)
+                                     options: EngineOptions(), identity: .random(), fileSystem: fs, group: MultiThreadedEventLoopGroup.singleton)
         let first = Task.detached { proxy.reload() }
         try await until("the first read") { fs.reads == 1 }
         fs.set(ConfigFile(rules: [rule("b", "new.test", .local(port: 1))]).encoded())
