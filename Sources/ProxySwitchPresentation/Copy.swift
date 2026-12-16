@@ -98,13 +98,58 @@ public enum Copy {
         let ago = timeAgo(seconds: Int(now.timeIntervalSince(hit.lastAt)))
         return t("\(ago) · \(hit.count)회", "\(ago) · \(hit.count) \(hit.count == 1 ? "request" : "requests")")
     }
-    /// Whole units, rounded down; a time ahead of now (the clock moved back) is "just now".
+    /// The row's own form of `ruleActivity`: "3m ago · 12×", "5h ago · 1.2k×".
+    /// Korean is short already and keeps its words.
+    public static func ruleActivityShort(_ hit: RuleHit?, now: Date) -> String {
+        guard let hit else { return t("아직 요청 없음", "No requests yet") }
+        return ruleActivityTime(hit, now: now) + " · " + countShort(hit.count)
+    }
+    /// `ruleActivityShort` without the count, for a row with no room for it.
+    public static func ruleActivityTime(_ hit: RuleHit?, now: Date) -> String {
+        guard let hit else { return t("아직 요청 없음", "No requests yet") }
+        return switch Age(seconds: Int(now.timeIntervalSince(hit.lastAt))) {
+        case .now: t("방금", "Just now")
+        case .minutes(let n): t("\(n)분 전", "\(n)m ago")
+        case .hours(let n): t("\(n)시간 전", "\(n)h ago")
+        case .days(let n): t("\(n)일 전", "\(n)d ago")
+        }
+    }
+    /// "12회", "12×"; from 1,000 (English) or 10,000 (Korean, which counts in
+    /// 만) one decimal rounded down, so a count never reads larger than it is.
+    static func countShort(_ count: Int) -> String {
+        func cut(_ value: Int, _ unit: Int) -> String {
+            let tenths = value * 10 / unit
+            return tenths % 10 == 0 || tenths >= 100 ? "\(tenths / 10)" : "\(tenths / 10).\(tenths % 10)"
+        }
+        let korean = count < 10_000 ? "\(count)회" : count < 100_000_000 ? cut(count, 10_000) + "만회" : cut(count, 100_000_000) + "억회"
+        let english = count < 1_000 ? "\(count)×" : count < 1_000_000 ? cut(count, 1_000) + "k×" : cut(count, 1_000_000) + "M×"
+        return t(korean, english)
+    }
+    /// The rule row's methods: three or more read "PUT 외 2", "PUT +2"; fewer as `RuleMethod.text` writes them.
+    public static func methodsShort(_ methods: Set<RuleMethod>) -> String {
+        let sorted = methods.sorted()
+        guard sorted.count >= 3, let first = sorted.first else { return RuleMethod.text(methods) }
+        return t("\(first.rawValue) 외 \(sorted.count - 1)", "\(first.rawValue) +\(sorted.count - 1)")
+    }
     static func timeAgo(seconds: Int) -> String {
-        switch seconds {
-        case ..<60: t("방금", "Just now")
-        case ..<3600: t("\(seconds / 60)분 전", "\(seconds / 60) min ago")
-        case ..<86400: t("\(seconds / 3600)시간 전", "\(seconds / 3600) hr ago")
-        default: t("\(seconds / 86400)일 전", seconds / 86400 == 1 ? "1 day ago" : "\(seconds / 86400) days ago")
+        switch Age(seconds: seconds) {
+        case .now: t("방금", "Just now")
+        case .minutes(let n): t("\(n)분 전", "\(n) min ago")
+        case .hours(let n): t("\(n)시간 전", "\(n) hr ago")
+        case .days(let n): t("\(n)일 전", n == 1 ? "1 day ago" : "\(n) days ago")
+        }
+    }
+    /// Whole units, rounded down; a time ahead of now (the clock moved back) is `now`.
+    private enum Age {
+        case now, minutes(Int), hours(Int), days(Int)
+
+        init(seconds: Int) {
+            switch seconds {
+            case ..<60: self = .now
+            case ..<3600: self = .minutes(seconds / 60)
+            case ..<86400: self = .hours(seconds / 3600)
+            default: self = .days(seconds / 86400)
+            }
         }
     }
     public static var removeHeader: String { t("헤더 지우기", "Remove header") }
@@ -952,5 +997,62 @@ public enum Copy {
                                   "Couldn’t identify the network’s router, so the phone connection closed. Turn it on again in a moment")
         case .reopenFailed: t("규칙을 바꾼 뒤 포트를 다시 열지 못해 휴대폰 연결을 닫았어요", "After the rule change the port couldn’t be opened again, so the phone connection closed")
         }
+    }
+
+    // MARK: Address test
+
+    public static var addressTestTitle: String { t("주소 시험", "Test an Address") }
+    public static var addressTestPlaceholder: String { "https://app.example.com/api" }
+    public static var addressTestFieldLabel: String { t("시험할 주소", "Address to test") }
+    public static var addressTestMethodLabel: String { t("메서드", "Method") }
+    public static var addressTestRun: String { t("시험", "Test") }
+    public static var addressTestNote: String {
+        t("저장된 규칙(켜져 있으면 프로젝트 규칙까지)이 이 요청을 어떻게 다루는지 보여 줘요. 요청은 보내지 않아요",
+          "Shows what the saved rules, and project rules while on, do with this request. Nothing is sent")
+    }
+    public static func addressTestInput(_ error: AddressInputError) -> String {
+        switch error {
+        case .noScheme: t("http:// 나 https:// 로 시작하는 주소를 넣어 주세요", "Enter an address starting with http:// or https://")
+        case .schemeNotAllowed(let scheme): t("http, https 주소만 시험할 수 있어요(\(scheme) 아님)", "Only http and https addresses can be tested, not \(scheme)")
+        case .invalid: t("주소를 읽지 못했어요. 호스트까지 넣어 주세요", "Couldn’t read the address. Include the host")
+        }
+    }
+    public static var addressTestClash: String {
+        t("저장된 규칙과 프로젝트 규칙이 서로 맞지 않아 시험하지 못했어요", "The saved rules and the project rules clash, so the test couldn’t run")
+    }
+    /// "2번 규칙(api.example.com/orders)", "프로젝트 규칙 1번(…)".
+    public static func addressTestRule(_ place: AddressTestReport.Place) -> String {
+        let what = place.rule.note ?? RuleRows.matchText(place.rule)
+        switch place.list {
+        case .saved: return t("\(place.position)번 규칙(\(what))", "Rule \(place.position) (\(what))")
+        case .project: return t("프로젝트 규칙 \(place.position)번(\(what))", "Project rule \(place.position) (\(what))")
+        }
+    }
+    public static func addressTestForward(_ rule: String, to target: String) -> String {
+        t("\(rule)이 받아서 보내요 → \(target)", "\(rule) takes it and sends it to \(target)")
+    }
+    public static func addressTestForced(_ rule: String, status: Int, body: Bool) -> String {
+        body ? t("\(rule)이 받아서 대상에 묻지 않고 정해 둔 본문을 담은 \(status) 응답을 바로 줘요", "\(rule) takes it and answers \(status) with its set body, without asking the target")
+             : t("\(rule)이 받아서 대상에 묻지 않고 \(status) 응답을 바로 줘요", "\(rule) takes it and answers \(status) without asking the target")
+    }
+    public static func addressTestPassthrough(_ rule: String) -> String {
+        t("\(rule)이 받아서 실서버로 그대로 보내요", "\(rule) takes it and sends it to the real server as is")
+    }
+    public static var addressTestNoRule: String { t("받는 규칙이 없어요. 실서버로 그대로 가요", "No rule takes it. It goes to the real server") }
+    public static var addressTestNotRouted: String {
+        t("이 호스트는 켜진 규칙에 없어서 브라우저가 프록시를 거치지 않고 바로 보내요", "No rule that’s on names this host, so the browser sends it straight to the server")
+    }
+    public static func addressTestNotRoutedMatch(_ rule: String) -> String {
+        t("\(rule)과 맞지만 요청이 프록시까지 오지 않아요", "\(rule) matches, but the request never reaches the proxy")
+    }
+    public static func addressTestUndecidable(_ rule: String) -> String {
+        t("\(rule)의 정규식을 이 주소에 돌리지 못해서 프록시가 요청을 막아요", "\(rule)’s regex couldn’t run on this address, so the proxy refuses the request")
+    }
+    public static var addressTestCORS: String { "CORS" }
+    public static func addressTestHeaders(_ count: Int) -> String { t("요청 헤더 \(count)개", count == 1 ? "1 request header" : "\(count) request headers") }
+    public static func addressTestOff(_ rules: String) -> String { t("꺼져 있음: \(rules)", "Off: \(rules)") }
+    public static func addressTestOtherMethods(_ rules: String) -> String { t("다른 메서드만 받음: \(rules)", "Other methods only: \(rules)") }
+    public static func addressTestHidden(_ rules: String, by rule: String) -> String {
+        t("\(rule)에 가려짐: \(rules)", "Below \(rule), which takes it first: \(rules)")
     }
 }

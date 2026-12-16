@@ -90,9 +90,12 @@ pxs map app.example.com 3000 --group local  # add a rule to the "local" group
 pxs group use local                         # turn that group's rules on, other groups' off
 pxs phone on                                # open the phone connection
 pxs log clear                               # clear the recent requests
+pxs test https://app.example.com/api/users  # which rule takes this request, and where it goes
 ```
 
 Without `--for`, `pxs on` uses the auto-off time from Settings. `pxs group use` leaves rules in no group alone, and once you have groups the panel shows a menu to switch between them. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
+
+`pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. Settings in the panel has the same test.
 
 Run `pxs --help` for every command and option. All commands accept `--json`, which makes them easy to script or hand to an AI agent.
 

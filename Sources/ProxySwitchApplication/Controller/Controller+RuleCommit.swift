@@ -15,7 +15,7 @@ extension Controller {
                                              detail: configIssue.map { .string($0.detail) }))
             }
             if let project {
-                if case .failure(let error) = check(ConfigFile(rules: fresh.rules + project.rules)) { return .failure(error) }
+                if case .failure(let error) = check(ProjectRules.effective(fresh, project)) { return .failure(error) }
                 if let error = Self.totalError(fresh.rules + project.rules, withProject: true) { return .failure(error) }
             }
             do throws(ConfigSaveError) {
@@ -62,7 +62,7 @@ extension Controller {
 
     func rulesChanged() async -> Result<Void, ControlError> {
         guard power == .on else { return .success(()) }
-        let effective = config.replacing(rules: config.rules + (project?.rules ?? []))
+        let effective = ProjectRules.effective(config, project)
         let book: RuleBook
         switch check(effective) {
         case .success(let checked): book = checked

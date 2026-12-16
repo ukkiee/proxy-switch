@@ -98,6 +98,7 @@ struct SettingsScreen: View {
                 }
                 if let message = store.settings.exportMessage { Note(message) }
             }
+            AddressTestSection(store: store)
             Section(title: Copy.certificateSection) {
                 HStack {
                     certificateLine

@@ -156,6 +156,11 @@ public struct ProjectRules: Equatable, Sendable {
         self.path = path
         self.rules = rules
     }
+
+    /// The list the engine runs: the saved rules first, then the project's.
+    public static func effective(_ config: ConfigFile, _ project: ProjectRules?) -> ConfigFile {
+        config.replacing(rules: config.rules + (project?.rules ?? []))
+    }
 }
 
 public struct EngineInfo: Equatable, Sendable, Codable {

@@ -14,6 +14,7 @@ public struct ControlService: Sendable {
     public static let commands: [String] = [
         "status", "on", "off", "restore", "map", "unmap", "rules.list", "rules.enable", "rules.disable", "rules.move", "rules.set", "rules.copy",
         "log", "log.clear", "doctor", "export", "import", "groups.list", "groups.use", "groups.off", "phone.on", "phone.off", "phone.status",
+        "test",
     ]
 
     public func handle(_ request: ControlRequest) async -> ControlResponse {
@@ -194,6 +195,21 @@ public struct ControlService: Sendable {
             let status = await controller.status()
             return .object(["phone": status.phone?.json ?? .null, "phoneEnded": status.phoneEnded.map { .string($0.rawValue) } ?? .null,
                             "power": .string(status.power.rawValue)])
+        case "test":
+            let url = try Self.address(try arguments.requiredString("url"))
+            let method = try Self.method(try arguments.string("method"))
+            let preflight = try arguments.bool("preflight") ?? false
+            let path = try arguments.string("projectPath")
+            let contents = try arguments.string("projectContents")
+            try arguments.finish()
+            var project: ProjectRules?
+            switch (path, contents) {
+            case (nil, nil): break
+            // No consent asked: a test sends nothing anywhere.
+            case (let path?, let contents?): project = try ProjectRules.projectRules(path: path, contents: contents)
+            default: throw ControlError(.usage, "projectPath and projectContents go together")
+            }
+            return Self.addressTestJSON(try await controller.testAddress(url, method: method, preflight: preflight, project: project).get())
         case "log":
             try arguments.finish()
             return .object(["requests": try await controller.recentRequests().get()])
@@ -279,6 +295,99 @@ public struct ControlService: Sendable {
         case .empty: return ControlError(.usage, "a method list needs at least one of \(allowed)")
         case .notAllowed(let word): return ControlError(.usage, "a method is one of \(allowed)", detail: .string(word))
         }
+    }
+
+    /// An http or https URL, read by `AddressTest.parse` for the socket and pxs alike.
+    public static func address(_ text: String) throws(ControlError) -> RequestURL {
+        switch AddressTest.parse(text) {
+        case .success(let url): return url
+        case .failure(.noScheme): throw ControlError(.usage, "the address needs http:// or https:// in front", detail: .string(text))
+        case .failure(.schemeNotAllowed(let scheme)):
+            throw ControlError(.usage, "the address must be http or https, not \(scheme)", detail: .string(text))
+        case .failure(.invalid): throw ControlError(.usage, "the address does not read as an http or https URL with a host", detail: .string(text))
+        }
+    }
+
+    /// One method, read as `--method` reads a list; GET when none is given.
+    public static func method(_ text: String?) throws(ControlError) -> RuleMethod {
+        guard let text else { return .GET }
+        let methods = try methods([text])
+        guard methods.count == 1, let method = methods.first else {
+            throw ControlError(.usage, "an address test takes one method", detail: .string(text))
+        }
+        return method
+    }
+
+    /// The test as `pxs test --json` prints it: each rule it names as
+    /// `RuleScopeText.json` with its list and position.
+    public static func addressTestJSON(_ report: AddressTestReport) -> JSONValue {
+        let test = report.test
+        func rule(_ ref: RuleRef) -> JSONValue {
+            let place = report.place(ref)
+            guard case .object(var object) = RuleScopeText.json(place.rule) else { return .null }
+            object["list"] = .string(place.list.rawValue)
+            object["position"] = .int(place.position)
+            return .object(object)
+        }
+        var answer: JSONValue = .null
+        switch test.decision {
+        case .forward(let forwarding):
+            let host: String = switch forwarding.headers.host {
+            case .keepOriginal: "original"
+            case .set: "target"
+            }
+            answer = .object([
+                "kind": .string("forward"),
+                "target": .string(forwarding.destination.url),
+                "requestHeaderNames": .array(forwarding.headers.set.map { .string($0.name) }),
+                "hostHeader": .string(host),
+                "rewritesOrigin": .bool(forwarding.headers.originRewrite != nil),
+                "cors": .bool(forwarding.response.cors != nil),
+                "cacheOff": .bool(forwarding.response.cacheOff),
+                "responseHeaderNames": .array(forwarding.response.set.map { .string($0.name) }),
+                "keepsResponseAddresses": .bool(forwarding.response.addresses == nil),
+                "delayMilliseconds": forwarding.delayMilliseconds.map(JSONValue.int) ?? .null,
+                "forcedStatus": forwarding.forcedStatus.map(JSONValue.int) ?? .null,
+                "forcedBodyBytes": forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null,
+            ])
+        case .passthrough(_, let plan):
+            answer = .object(["kind": .string("passthrough"), "requestHeaderNames": .array(plan.set.map { .string($0.name) })])
+        case .noMatch, .undecidable:
+            break
+        }
+        var undecidable: JSONValue = .null
+        if case .undecidable(_, let why) = test.decision {
+            let text: String = switch why {
+            case .tooLong: "tooLong"
+            case .timedOut: "timedOut"
+            }
+            undecidable = .string(text)
+        }
+        return .object([
+            "url": .string(test.url.matchText),
+            "method": .string(test.method.rawValue),
+            "preflight": .bool(test.preflight),
+            "verdict": .string(test.verdict.rawValue),
+            "routed": .bool(test.routed),
+            "rule": test.rule.map(rule) ?? .null,
+            "sentTo": test.sentTo.map(JSONValue.string) ?? .null,
+            "answer": answer,
+            "undecidable": undecidable,
+            "passedOver": .array(test.passedOver.map { passed in
+                var object: [String: JSONValue] = ["rule": rule(passed.rule)]
+                switch passed.reason {
+                case .disabled: object["reason"] = .string("disabled")
+                case .method(let methods):
+                    object["reason"] = .string("method")
+                    object["methods"] = .array(methods.sorted().map { .string($0.rawValue) })
+                case .hidden(let by):
+                    object["reason"] = .string("hidden")
+                    object["hiddenBy"] = rule(by)
+                }
+                return .object(object)
+            }),
+            "projectRules": report.projectPath.map(JSONValue.string) ?? .null,
+        ])
     }
 
     /// Read as `pxs on --for` reads it, so the socket accepts no other length.
