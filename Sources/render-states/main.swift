@@ -580,14 +580,6 @@ func allCases() -> [RenderCase] { [
             store.settings.cliFolder = "~/.local/bin"
         }
     },
-    // Checking for new versions turned off; its line says what it would send.
-    RenderCase(name: "10d-settings-update-check-off", height: .underCap) {
-        panel(Fake.status(.on)) { store in
-            store.openSettings()
-            store.settings.checksForUpdates = false
-            store.settings.cliFolder = "~/.local/bin"
-        }
-    },
     RenderCase(name: "11-settings-no-cli-folder") {
         panel(Fake.status(.off), certificate: .incomplete([.caKeyMissing, .caCertificateMissing, .certificateNotInKeychain, .sslTrustMissing])) { store in
             store.openSettings()

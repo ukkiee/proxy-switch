@@ -57,7 +57,6 @@ struct UpdateCheckDefaults {
     let defaults: UserDefaults
 
     private enum Key {
-        static let enabled = "updateCheckEnabled"
         static let lastChecked = "updateCheckLastChecked"
         static let lastFailed = "updateCheckLastFailed"
         static let failures = "updateCheckFailures"
@@ -75,8 +74,7 @@ struct UpdateCheckDefaults {
         let lastFailed = defaults.object(forKey: Key.lastFailed) as? Date
         // A failure time with no readable count was still one failure.
         let failures = lastFailed == nil ? 0 : max(1, defaults.object(forKey: Key.failures) as? Int ?? 1)
-        return UpdateCheckRecord(enabled: defaults.object(forKey: Key.enabled) as? Bool ?? true,
-                                 lastChecked: defaults.object(forKey: Key.lastChecked) as? Date,
+        return UpdateCheckRecord(lastChecked: defaults.object(forKey: Key.lastChecked) as? Date,
                                  lastFailed: lastFailed,
                                  failures: failures,
                                  notBefore: lastFailed == nil ? nil : defaults.object(forKey: Key.notBefore) as? Date,
@@ -90,7 +88,6 @@ struct UpdateCheckDefaults {
     }
 
     func save(_ record: UpdateCheckRecord) {
-        set(record.enabled ? nil : false, Key.enabled)
         set(record.lastChecked, Key.lastChecked)
         set(record.lastFailed, Key.lastFailed)
         set(record.failures > 0 ? record.failures : nil, Key.failures)

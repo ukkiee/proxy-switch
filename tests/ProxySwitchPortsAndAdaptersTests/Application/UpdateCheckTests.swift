@@ -250,10 +250,7 @@ import Testing
         record = record.after(.newer(later), at: start.addingTimeInterval(24 * hour))
         #expect(record.notice(current: current) == later)
 
-        record.enabled = false
-        #expect(record.notice(current: current) == nil)
         // Once this app is that version, there is nothing to tell.
-        record.enabled = true
         #expect(record.notice(current: version("3.2.1")) == nil)
     }
 
@@ -267,11 +264,9 @@ import Testing
 
     // MARK: Requests sent
 
-    @Test func turnedOffOrNotDueSendsNothing() async {
+    @Test func notDueSendsNothing() async {
         let feed = CountingFeed(answer: reply())
         let checker = UpdateChecker(feed: feed, current: version("3.1.3"))
-        #expect(await checker.runIfDue(UpdateCheckRecord(enabled: false), now: start) == .off)
-        #expect(await checker.runIfDue(UpdateCheckRecord(enabled: false, lastChecked: start.addingTimeInterval(-48 * hour)), now: start) == .off)
         #expect(await checker.runIfDue(UpdateCheckRecord().after(.noRelease, at: start), now: start.addingTimeInterval(hour)) == .notDue)
         #expect(await feed.sent.isEmpty)
 

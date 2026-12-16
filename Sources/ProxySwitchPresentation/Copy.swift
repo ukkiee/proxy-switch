@@ -686,11 +686,6 @@ public enum Copy {
         case .mount, .copy, .files, .waiter: t("설치를 준비하지 못했어요", "Couldn’t prepare the update")
         }
     }
-    public static var checkForUpdates: String { t("새 버전 확인", "Check for new versions") }
-    /// What the check sends and reads, beside its switch.
-    public static var checkForUpdatesNote: String {
-        t("하루에 한 번 GitHub 에서 최신 버전 정보만 읽어요. 설치는 누를 때만 해요", "Reads only the latest release’s details from GitHub, once a day. Installs only when you ask")
-    }
     public static var certificateRenewConfirm: String {
         t("새 인증서를 만들고 지금 인증서는 지워요. 되돌릴 수 없어요. 이 인증서를 설치한 휴대폰에는 새 인증서를 다시 설치해야 해요. 바꾸는 동안 프록시가 꺼지니 끝나면 다시 켜 주세요.",
           "This makes a new certificate and deletes the current one. It can’t be undone. Phones that installed this certificate need the new one installed again. The proxy turns off while it changes, so turn it on again afterwards.")

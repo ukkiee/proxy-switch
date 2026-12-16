@@ -48,8 +48,6 @@ public protocol PanelActions: AnyObject {
     func disconnectPhone(_ device: String)
     /// Reads which devices paired since; asked while the phone screen shows.
     func refreshPhone()
-    /// Off: no request at all, and the notice goes.
-    func setUpdateChecks(_ on: Bool)
     /// The notice's release page in the default browser.
     func openReleasePage()
     /// Downloads, checks and installs the noticed version, then relaunches;
@@ -83,7 +81,6 @@ public struct SettingsState: Equatable, Sendable {
     /// A CA file is left, so removal still has something to do, also when
     /// the certificate is not ready.
     public var certificateRemovable = false
-    public var checksForUpdates = true
 
     public init() {}
 }

@@ -77,7 +77,6 @@ final class AppModel: PanelActions {
         store.settings.showRuleCount = defaults.bool(forKey: Self.showRuleCountKey)
         // Only the app writes it; a value it would not write reads as never.
         store.settings.autoOff = (defaults.object(forKey: Self.autoOffMinutesKey) as? Int).flatMap(AutoOffLength.init(minutes:)).map(AutoOffSetting.after) ?? .never
-        store.settings.checksForUpdates = updateRecord.load().enabled
         showNewVersion()
         if case .notInstalled(let pending) = UpdateAftermath.after(pending: updateInstall.load(), current: version) {
             store.updateProblem = .notInstalled(pending)
@@ -564,9 +563,9 @@ final class AppModel: PanelActions {
             let run = await checker.runIfDue(record, now: Date())
             guard let self, !Task.isCancelled else { return }
             self.updateCheck = nil
-            // Read again: checking may have been turned off or a version skipped meanwhile.
+            // Read again: a version may have been skipped meanwhile.
             let now = self.updateRecord.load()
-            guard case .ran(let outcome) = run, now.enabled else { return }
+            guard case .ran(let outcome) = run else { return }
             self.updateRecord.save(now.after(outcome, at: Date()))
             self.showNewVersion()
         }
@@ -575,19 +574,6 @@ final class AppModel: PanelActions {
     private func showNewVersion() {
         store.newVersion = updateChecker.flatMap { updateRecord.load().notice(current: $0.current) }
         if store.newVersion == nil { store.confirmingUpdate = false }
-    }
-
-    func setUpdateChecks(_ on: Bool) {
-        var record = updateRecord.load()
-        record.enabled = on
-        updateRecord.save(record)
-        store.settings.checksForUpdates = on
-        if !on {
-            updateCheck?.cancel()
-            updateCheck = nil
-        }
-        showNewVersion()
-        if on { checkForNewVersion() }
     }
 
     func openReleasePage() {
