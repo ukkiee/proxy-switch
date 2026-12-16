@@ -95,12 +95,20 @@ import Testing
         // Port 1 has no listener on a Mac and cannot get one without root.
         try await Harness.with([rule("e", "down.test", .local(port: 1))]) { harness in
             let client = try await harness.client()
-            try await client.send("GET http://down.test/ HTTP/1.1\r\nHost: down.test\r\n\r\n")
+            try await client.send("GET http://down.test/?t=querysecret HTTP/1.1\r\nHost: evil.test\r\nCookie: s=cookiesecret\r\nAuthorization: Bearer tokensecret\r\n\r\n")
             let response = try await client.waitFor("</html>")
             #expect(response.hasPrefix("HTTP/1.1 502"))
             #expect(response.contains("Proxy Switch"))
             #expect(response.contains("http://localhost:1"))
             #expect(response.contains("::1, 127.0.0.1"))
+            // Drawn in the site's origin: no script, and a policy that would stop one.
+            #expect(!response.contains("<script"))
+            #expect(response.contains("\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\r\n"))
+            #expect(response.contains("\r\nX-Content-Type-Options: nosniff\r\n"))
+            // Nothing the request carried, and nothing of the engine's own, comes back.
+            for leak in ["querysecret", "cookiesecret", "tokensecret", "evil.test", harness.engine.identity.engineID, harness.engine.identity.pacPath, harness.configPath] {
+                #expect(!response.contains(leak), "\(leak)")
+            }
             let record = try #require(harness.engine.recentRequests().last)
             #expect(record.status == 502)
             #expect(record.failure == "connectFailed")

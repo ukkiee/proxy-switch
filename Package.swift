@@ -112,6 +112,14 @@ let package = Package(
             name: "render-states",
             dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchApplication", "ProxySwitchCore"]
         ),
+        // Writes every page the engine draws (error pages, the phone's pages)
+        // as .html files from made-up data, in Korean or English
+        // (--language), for design review. Not a product: never bundled.
+        .executableTarget(
+            name: "render-pages",
+            dependencies: ["ProxySwitchEngine", "ProxySwitchCore"],
+            swiftSettings: engineSettings
+        ),
         // Test-only: `pxs host --foreground` assembled with a fake system
         // proxy, for the socket and CLI smoke run. Never part of a bundle.
         .executableTarget(

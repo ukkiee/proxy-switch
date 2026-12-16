@@ -27,6 +27,10 @@ public enum PhoneLink {
     public static let pacPath = "/proxy.pac"
     public static let certificatePath = "/proxy-switch-ca.cer"
     public static let pairPrefix = "/pair/"
+    /// The setup page a device lands on once paired; it can be reloaded.
+    public static let setupPath = "/setup"
+    /// What the engine has seen the asking device do, for the setup page.
+    public static let setupStatusPath = "/setup/status"
 
     /// 10/8, 172.16/12 or 192.168/16, written as four decimal parts.
     public static func isPrivateIPv4(_ text: String) -> Bool {

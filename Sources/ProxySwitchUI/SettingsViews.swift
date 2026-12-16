@@ -196,7 +196,7 @@ struct ShellLineView: View {
                 .controlSize(.small)
         }
         .padding(8)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
     }
 }
 
@@ -302,7 +302,7 @@ struct ImportPreviewScreen: View {
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
             }
         }
     }

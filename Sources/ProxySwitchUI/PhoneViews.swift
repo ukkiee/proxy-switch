@@ -145,7 +145,7 @@ struct QRCodeView: View {
         }
         .frame(width: Self.side, height: Self.side)
         .padding(6)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.white, in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
         .accessibilityLabel(Text(Copy.phoneStepScan))
     }
 

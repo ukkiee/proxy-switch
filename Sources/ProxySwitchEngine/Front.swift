@@ -2,6 +2,7 @@ import Foundation
 import NIOCore
 import NIOHTTP1
 import NIOSSL
+import NIOTLS
 import ProxySwitchCore
 
 /// Handler names the pipeline swaps rely on.
@@ -19,8 +20,9 @@ enum FrontMode {
     /// limit, which serves one request to the engine's own paths only.
     case listener(reserved: Bool)
     /// Inside a CONNECT to a rule host; origin-form requests for that host.
-    /// `fromPhone`: the CONNECT came in on the phone listener.
-    case tunnel(host: String, port: Int, secure: Bool, fromPhone: Bool)
+    /// `phoneDevice`: the device whose CONNECT came in on the phone
+    /// listener; nil for the Mac's own.
+    case tunnel(host: String, port: Int, secure: Bool, phoneDevice: String?)
     /// The phone listener, from `device`. A device not let in gets one
     /// request, to the pairing path only, without a body; any other request
     /// closes the connection unanswered.
@@ -36,7 +38,7 @@ final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
 
     enum Mode {
         case listener(reserved: Bool)
-        case tunnel(host: String, port: Int, tls: NIOSSLContext, fromPhone: Bool)
+        case tunnel(host: String, port: Int, tls: NIOSSLContext, phoneDevice: String?)
         case phone(device: String)
     }
 
@@ -74,9 +76,16 @@ final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
                 return
             }
             frontMode = .listener(reserved: reserved)
-        case .tunnel(let host, let port, let tls, let fromPhone):
+        case .tunnel(let host, let port, let tls, let phoneDevice):
             if startsTLS { handlers.append(NIOSSLServerHandler(context: tls)) }
-            frontMode = .tunnel(host: host, port: port, secure: startsTLS, fromPhone: fromPhone)
+            if let phoneDevice {
+                if startsTLS {
+                    handlers.append(PhoneTLSWatcher(access: proxy.phone.access, device: phoneDevice))
+                } else {
+                    proxy.phone.access.note(.proxied, from: phoneDevice)
+                }
+            }
+            frontMode = .tunnel(host: host, port: port, secure: startsTLS, phoneDevice: phoneDevice)
         case .phone(let device):
             guard !startsTLS else {
                 context.close(promise: nil)
@@ -102,6 +111,38 @@ final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
         }
         context.fireChannelRead(data)
         context.pipeline.syncOperations.removeHandler(context: context, promise: nil)
+    }
+}
+
+/// Notes for a phone's setup page whether the TLS handshake inside its
+/// CONNECT tunnel worked. A failure there is most often a phone that does not
+/// trust the certificate yet; the engine cannot tell it from other failures.
+final class PhoneTLSWatcher: ChannelInboundHandler, RemovableChannelHandler {
+    typealias InboundIn = ByteBuffer
+
+    private let access: PhoneAccess
+    private let device: String
+    private var settled = false
+
+    init(access: PhoneAccess, device: String) {
+        self.access = access
+        self.device = device
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if !settled, case .handshakeCompleted? = event as? TLSUserEvent {
+            settled = true
+            access.note(.tlsSucceeded, from: device)
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        if !settled, error is NIOSSLError || error is BoringSSLError {
+            settled = true
+            access.note(.tlsFailed, from: device)
+        }
+        context.fireErrorCaught(error)
     }
 }
 
@@ -408,17 +449,23 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
     /// A whole response with a length; ends the exchange. The length is the
     /// body's even for a HEAD, which gets the head alone.
-    func sendSimple(status: HTTPResponseStatus, body: String, contentType: String, keepAlive: Bool) {
+    func sendSimple(status: HTTPResponseStatus, body: String, contentType: String, extra: [(String, String)] = [], keepAlive: Bool) {
         guard let context else { return }
         var headers = HTTPHeaders()
         headers.add(name: "Content-Type", value: contentType)
         headers.add(name: "Content-Length", value: String(body.utf8.count))
         headers.add(name: "Cache-Control", value: "no-store")
+        for (name, value) in extra { headers.add(name: name, value: value) }
         if !keepAlive { headers.add(name: "Connection", value: "close") }
         write(.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), flush: false)
         if !answeringHEAD { write(.body(.byteBuffer(context.channel.allocator.buffer(string: body))), flush: false) }
         write(.end(nil), flush: true)
         finishExchange(keepAlive: keepAlive)
+    }
+
+    /// One of the engine's HTML pages, with the headers it needs; ends the exchange.
+    func sendPage(status: HTTPResponseStatus, _ page: Page, keepAlive: Bool) {
+        sendSimple(status: status, body: page.html, contentType: "text/html; charset=utf-8", extra: page.headers, keepAlive: keepAlive)
     }
 
     /// A response with no body and these headers; ends the exchange. Only
@@ -550,6 +597,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             refuse(method: head.method.rawValue, url: logURL(url))
             return
         }
+        if case .phone(let device) = mode { proxy.phone.access.note(.proxied, from: device) }
         beginProxy(head, url: isWebSocketUpgrade(head) ? url.withScheme(.ws) : url)
     }
 
@@ -559,11 +607,14 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     /// The phone listener, or a CONNECT tunnel opened through it.
-    private var fromPhone: Bool {
+    private var fromPhone: Bool { phoneDevice != nil }
+
+    /// The device on the phone listener, or whose CONNECT tunnel this is.
+    private var phoneDevice: String? {
         switch mode {
-        case .phone: true
-        case .tunnel(_, _, _, let fromPhone): fromPhone
-        case .listener: false
+        case .phone(let device): device
+        case .tunnel(_, _, _, let phoneDevice): phoneDevice
+        case .listener: nil
         }
     }
 
@@ -589,21 +640,34 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         exchange = LocalExchange { [unowned self] in
             switch (head.method, path) {
             case (.GET, PhoneLink.certificatePath) where allowed, (.HEAD, PhoneLink.certificatePath) where allowed:
+                if head.method == .GET { self.proxy.phone.access.note(.certificate, from: device) }
                 self.sendBytes(status: .ok, body: self.proxy.certificateDER, contentType: "application/x-x509-ca-cert",
                                extra: [("Content-Disposition", "attachment; filename=\"proxy-switch-ca.cer\"")], keepAlive: keepAlive)
             case (.GET, let path) where path.hasPrefix(PhoneLink.pairPrefix):
                 let token = String(path.dropFirst(PhoneLink.pairPrefix.count))
                 switch self.proxy.phone.access.pair(token: token, from: device) {
                 case .paired, .alreadyAllowed:
-                    let local = self.context?.channel.localAddress
-                    let pac = PhoneLink.pacURL(address: local?.ipAddress ?? "", port: local?.port ?? 0)
-                    self.sendSimple(status: .ok, body: PhonePage.paired(pacURL: pac), contentType: "text/html; charset=utf-8", keepAlive: false)
+                    // A fixed address, so reloading the page keeps the steps; the code is used up.
+                    self.sendHead(status: .seeOther, headers: [HTTPHeaderField(name: "Location", value: PhoneLink.setupPath),
+                                                              HTTPHeaderField(name: "Content-Length", value: "0"),
+                                                              HTTPHeaderField(name: "Cache-Control", value: "no-store"),
+                                                              HTTPHeaderField(name: "Referrer-Policy", value: "no-referrer")], keepAlive: false)
                 case .full:
-                    self.sendSimple(status: .conflict, body: PhonePage.full(), contentType: "text/html; charset=utf-8", keepAlive: false)
+                    self.sendPage(status: .conflict, PhonePage.full(), keepAlive: false)
                 case .refused:
-                    self.sendSimple(status: .notFound, body: "not found\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+                    self.sendPage(status: .notFound, PhonePage.unusableCode(deviceAllowed: allowed), keepAlive: false)
                 }
+            case (.GET, PhoneLink.setupPath) where allowed, (.HEAD, PhoneLink.setupPath) where allowed:
+                let local = self.context?.channel.localAddress
+                let pac = PhoneLink.pacURL(address: local?.ipAddress ?? "", port: local?.port ?? 0)
+                let page = PhonePage.setup(pacURL: pac, platform: PhonePlatform(userAgent: head.headers["user-agent"].first),
+                                           progress: self.proxy.phone.access.progress(of: device), nonce: PageFrame.nonce())
+                self.sendPage(status: .ok, page, keepAlive: keepAlive)
+            case (.GET, PhoneLink.setupStatusPath) where allowed:
+                let progress = self.proxy.phone.access.progress(of: device)
+                self.sendJSON(.ok, (try? JSONEncoder().encode(progress)) ?? Data("{}".utf8), keepAlive: keepAlive)
             case (.GET, PhoneLink.pacPath) where allowed, (.HEAD, PhoneLink.pacPath) where allowed:
+                if head.method == .GET { self.proxy.phone.access.note(.pac, from: device) }
                 let local = self.context?.channel.localAddress
                 self.sendSimple(status: .ok, body: self.pacScript(host: local?.ipAddress ?? "127.0.0.1", port: local?.port ?? 0),
                                 contentType: "application/x-ns-proxy-autoconfig", keepAlive: keepAlive)
@@ -768,12 +832,12 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             // A WebSocket request's decoder stopped at its end; the connection cannot carry another.
             let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
             let rule = ref.name ?? ref.id
-            let (status, page, failure): (HTTPResponseStatus, String, RequestFailure) = switch why {
+            let (status, page, failure): (HTTPResponseStatus, Page, RequestFailure) = switch why {
             case .tooLong: (.uriTooLong, ErrorPage.urlTooLongForRegex(rule: rule, limit: RuleBook.regexInputLimit), .urlTooLongForRegex)
             case .timedOut: (.internalServerError, ErrorPage.regexTimedOut(rule: rule), .regexTimedOut)
             }
             exchange = LocalExchange { [unowned self] in
-                self.sendSimple(status: status, body: page, contentType: "text/html; charset=utf-8", keepAlive: keepAlive)
+                self.sendPage(status: status, page, keepAlive: keepAlive)
                 self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: logURL(url), kind: .undecidable,
                                                     rule: RequestRecord.RuleName(id: ref.id, name: ref.name), target: nil, status: Int(status.code),
                                                     durationMilliseconds: milliseconds(since: started), failure: failure.rawValue))
@@ -854,7 +918,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             sendSimple(status: .badGateway, body: "could not make a certificate for \(host)\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
             return
         }
-        switchToBytes(adding: FirstByteRouter(proxy: proxy, mode: .tunnel(host: host, port: port, tls: tls, fromPhone: fromPhone)))
+        switchToBytes(adding: FirstByteRouter(proxy: proxy, mode: .tunnel(host: host, port: port, tls: tls, phoneDevice: phoneDevice)))
     }
 
     /// Takes the HTTP handlers off this connection, puts `handler` in their

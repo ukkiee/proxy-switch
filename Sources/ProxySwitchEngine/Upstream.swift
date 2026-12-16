@@ -638,11 +638,10 @@ final class ProxyExchange: Exchange {
             done = true
             status = Int(HTTPResponseStatus.forbidden.code)
             record(failure: .targetOnThisMac)
-            front.sendSimple(status: .forbidden, body: "this proxy does not reach this Mac itself from a phone\n",
-                             contentType: "text/plain; charset=utf-8", keepAlive: keepClient)
+            front.sendPage(status: .forbidden, ErrorPage.targetOnThisMac(), keepAlive: keepClient)
             return
         }
-        let page: String
+        let page: Page
         let failure: RequestFailure
         var answer = HTTPResponseStatus.badGateway
         if connecting {
@@ -669,7 +668,7 @@ final class ProxyExchange: Exchange {
         status = Int(answer.code)
         record(failure: failure)
         upstream?.close(promise: nil)
-        front.sendSimple(status: answer, body: page, contentType: "text/html; charset=utf-8", keepAlive: keepClient)
+        front.sendPage(status: answer, page, keepAlive: keepClient)
     }
 
     private func finish(failure: RequestFailure?) {

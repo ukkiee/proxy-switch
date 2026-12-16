@@ -13,6 +13,7 @@ final class PhoneAccess: Sendable {
         var token: [UInt8]?
         var expires: NIODeadline?
         var channels: [ObjectIdentifier: (device: String, channel: Channel)] = [:]
+        var progress: [String: PhoneProgress] = [:]
     }
 
     private let state = Mutex(State())
@@ -43,6 +44,7 @@ final class PhoneAccess: Sendable {
                 state.expires = nil
             }
             let kept = Set(state.devices)
+            state.progress = state.progress.filter { kept.contains($0.key) }
             return state.channels.values.filter { !kept.contains($0.device) }.map(\.channel)
         }
         for channel in dropped { channel.close(promise: nil) }
@@ -76,9 +78,23 @@ final class PhoneAccess: Sendable {
     func revoke(_ device: String) {
         let closing = state.withLock { state -> [Channel] in
             state.devices.removeAll { $0 == device }
+            state.progress[device] = nil
             return state.channels.values.filter { $0.device == device }.map(\.channel)
         }
         for channel in closing { channel.close(promise: nil) }
+    }
+
+    /// Records what the engine saw a device let in do, for its setup page.
+    /// A device not let in leaves nothing.
+    func note(_ fact: PhoneProgress.Fact, from device: String) {
+        state.withLock { state in
+            guard state.devices.contains(device) else { return }
+            state.progress[device, default: PhoneProgress()].note(fact)
+        }
+    }
+
+    func progress(of device: String) -> PhoneProgress {
+        state.withLock { $0.progress[device] ?? PhoneProgress() }
     }
 
     func track(_ channel: Channel, device: String) {
@@ -310,39 +326,213 @@ final class PhoneListener: @unchecked Sendable {
     }
 }
 
-/// The page a phone sees after opening the pairing QR code, in
-/// `Language.current`. Every value in it is the engine's own, escaped anyway.
+/// What the engine itself saw one device do since it was let in, kept in
+/// memory only, for that device's setup page. Forgotten when the device is
+/// disconnected or the phone listener closes.
+struct PhoneProgress: Equatable, Sendable, Encodable {
+    enum Fact: Equatable, Sendable {
+        case certificate
+        case pac
+        /// A request to a rule host came through the proxy, plain http or
+        /// inside a CONNECT tunnel.
+        case proxied
+        case tlsSucceeded
+        case tlsFailed
+    }
+
+    /// The last TLS handshake inside one of its CONNECT tunnels.
+    enum TLS: String, Equatable, Sendable, Encodable {
+        case none
+        case ok
+        case failed
+    }
+
+    private(set) var certificate = false
+    private(set) var pac = false
+    private(set) var proxied = false
+    private(set) var tls: TLS = .none
+
+    /// The proxy settings are in and a rule host's request came through,
+    /// with no TLS failure after the last success.
+    var isDone: Bool { pac && proxied && tls != .failed }
+
+    mutating func note(_ fact: Fact) {
+        switch fact {
+        case .certificate: certificate = true
+        case .pac: pac = true
+        case .proxied: proxied = true
+        case .tlsSucceeded:
+            proxied = true
+            tls = .ok
+        case .tlsFailed: tls = .failed
+        }
+    }
+}
+
+/// The phone a setup page is for, read from its User-Agent only to pick
+/// which steps open first; it never goes into an answer.
+enum PhonePlatform: CaseIterable {
+    case iOS
+    case android
+    case other
+
+    /// iPadOS Safari presents itself as a Mac by default; a Mac browser on
+    /// the phone listener is rare, so "Macintosh" counts as iOS.
+    init(userAgent: String?) {
+        guard let agent = userAgent else {
+            self = .other
+            return
+        }
+        if agent.contains("Android") {
+            self = .android
+        } else if ["iPhone", "iPad", "iPod", "Macintosh"].contains(where: agent.contains) {
+            self = .iOS
+        } else {
+            self = .other
+        }
+    }
+}
+
+/// The pages a phone sees on the phone listener, in `Language.current`.
+/// Only the setup page runs a script, and the steps read whole without it.
 enum PhonePage {
-    static func paired(pacURL: String) -> String {
-        page(title: t("이 휴대폰을 연결했어요", "This phone is connected"), body: """
-        <ol>
-        <li><a href="\(PhoneLink.certificatePath)">\(t("인증서 받기", "Get the certificate"))</a>: \(ErrorPage.escape(t(
-            "iPhone은 설정에서 프로필을 설치한 뒤 일반 → 정보 → 인증서 신뢰 설정에서 신뢰를 켜요. Android는 설정의 보안 메뉴에서 CA 인증서로 설치해요.",
-            "On iPhone, install the profile in Settings, then turn on trust in General → About → Certificate Trust Settings. On Android, install it as a CA certificate from the security settings.")))</li>
-        <li>\(ErrorPage.escape(t("Wi-Fi 설정의 프록시를 자동으로 두고 이 주소를 넣어요:", "Set this Wi-Fi network's proxy to Automatic with this URL:")))<br><code>\(ErrorPage.escape(pacURL))</code></li>
-        </ol>
+    /// For a device let in: what to set up, what the engine has seen so far,
+    /// and how to undo it later.
+    static func setup(pacURL: String, platform: PhonePlatform, progress: PhoneProgress, nonce: String) -> Page {
+        let order: [PhonePlatform] = platform == .android ? [.android, .iOS] : [.iOS, .android]
+        let steps = HTML.joined(order.map { steps(for: $0, open: $0 == platform, pacURL: pacURL) })
+        let pick: HTML = platform == .other ? "<p class=\"muted\">\(t("쓰는 휴대폰을 골라 펼쳐 주세요.", "Open the steps for your phone."))</p>" : .empty
+        let body: HTML = """
+        <p class="eyebrow">Proxy Switch · \(t("이 Mac", "this Mac"))</p>
+        <h1>\(t("이 휴대폰을 연결했어요", "This phone is connected"))</h1>
+        <p>\(t("아래 두 단계를 마치면 이 Mac 의 규칙이 이 휴대폰 브라우저에도 적용돼요.", "Finish the two steps below and this Mac’s rules apply in this phone’s browser too."))</p>
+        \(progressSection(progress))
+        <h2>\(t("설정하기", "Set Up"))</h2>
+        \(pick)\(steps)
+        <h2>\(t("다 쓴 뒤 되돌리기", "When You’re Done"))</h2>
+        <ul>
+        <li>\(t("Wi-Fi 프록시를 다시 ‘끔’으로 돌려요.", "Set the Wi-Fi proxy back to Off."))</li>
+        <li>\(t("iPhone: 설정 → 일반에서 설치한 Proxy Switch 프로필을 찾아 지워요.", "iPhone: in Settings → General, find the Proxy Switch profile you installed and remove it."))</li>
+        <li>\(t("Android: 설정에서 ‘사용자 인증서’를 검색해 Proxy Switch 인증서를 지워요.", "Android: in Settings, search for “user certificates” and remove the Proxy Switch certificate."))</li>
+        </ul>
+        """
+        return PageFrame.page(title: t("휴대폰 설정", "Phone Setup") + " · Proxy Switch", kind: .script(script, nonce: nonce), body: body)
+    }
+
+    static func full() -> Page {
+        PageFrame.page(title: t("연결한 기기가 너무 많아요", "Too many devices are connected") + " · Proxy Switch", kind: .noScript, body: """
+        <p class="eyebrow">Proxy Switch · \(t("이 Mac", "this Mac"))</p>
+        <h1>\(t("연결한 기기가 너무 많아요", "Too many devices are connected"))</h1>
+        <p>\(t("Mac 에서 쓰지 않는 기기를 끊은 뒤, 새 코드를 만들어 다시 찍어 주세요.", "Disconnect a device you don’t use on the Mac, then make a new code and scan it again."))</p>
         """)
     }
 
-    static func full() -> String {
-        page(title: t("연결한 기기가 너무 많아요", "Too many devices are connected"),
-             body: "<p>" + ErrorPage.escape(t("Mac에서 쓰지 않는 기기를 끊고 다시 열어 주세요.", "Disconnect a device on the Mac, then open this again.")) + "</p>")
+    /// A pairing code that expired, was used, or never was one. Any device
+    /// on the network can get this answer, so it names neither the app nor
+    /// this Mac; a device already let in also gets the way to its setup page.
+    static func unusableCode(deviceAllowed: Bool) -> Page {
+        let setupLink: HTML = deviceAllowed
+            ? "<p class=\"actions\"><a class=\"button\" href=\"\(PhoneLink.setupPath)\">\(t("이 휴대폰의 설정 안내 보기", "See This Phone’s Setup"))</a></p>"
+            : .empty
+        return PageFrame.page(title: t("이 코드는 쓸 수 없어요", "This code can’t be used"), kind: .noScript, body: """
+        <h1>\(t("이 코드는 쓸 수 없어요", "This code can’t be used"))</h1>
+        <p>\(t("코드가 만료됐거나 이미 쓰였어요. Mac 화면에서 새 코드를 만들어 다시 찍어 주세요.", "It expired or was already used. Make a new code on the Mac’s screen and scan it again."))</p>
+        \(setupLink)
+        """)
     }
+
+    private static func progressSection(_ progress: PhoneProgress) -> HTML {
+        func check(_ key: String, _ done: Bool, yes: String, no: String) -> HTML {
+            "<li data-step=\"\(key)\" class=\"\(done ? "done" : "todo")\"><span class=\"mark\" aria-hidden=\"true\"></span><span class=\"yes\">\(yes)</span><span class=\"no\">\(no)</span></li>"
+        }
+        return """
+        <section id="progress" aria-live="polite">
+        <h2>\(t("진행 상황", "Progress"))</h2>
+        <div id="finished" class="finished"\(progress.isDone ? HTML.empty : " hidden")><strong>\(t("다 됐어요", "All set"))</strong>\(t("규칙에 넣은 사이트를 이 휴대폰 브라우저로 열어 보세요. Mac 의 최근 요청 기록에도 보여요.", "Open a site from your rules in this phone’s browser. It also shows in Recent Requests on the Mac."))</div>
+        <ul class="checks">
+        \(check("certificate", progress.certificate, yes: t("인증서를 받았어요", "Certificate downloaded"), no: t("인증서를 아직 받지 않았어요", "Certificate not downloaded yet")))
+        \(check("pac", progress.pac, yes: t("휴대폰이 프록시 설정을 읽었어요", "The phone read the proxy settings"), no: t("휴대폰이 아직 프록시 설정을 읽지 않았어요", "The phone hasn’t read the proxy settings yet")))
+        \(check("proxied", progress.proxied, yes: t("규칙에 있는 주소의 요청이 이 Mac 을 거쳤어요", "A request to a rule’s address went through this Mac"), no: t("규칙에 있는 주소의 요청이 아직 오지 않았어요", "No request to a rule’s address yet")))
+        </ul>
+        <p id="tls-failed" class="alert"\(progress.tls == .failed ? HTML.empty : " hidden")>\(t("https 연결이 실패했어요. 인증서를 설치하고 신뢰를 켰는지 확인해 주세요.", "An https connection failed. Check that the certificate is installed and trusted."))</p>
+        <p class="muted small"><span id="live" hidden>\(t("이 페이지를 열어 두면 저절로 바뀌어요.", "This updates on its own while the page is open."))</span><noscript>\(t("새로고침하면 지금 상태가 보여요.", "Reload to see the latest."))</noscript></p>
+        </section>
+        """
+    }
+
+    /// The address wraps rather than scrolls, so the whole of it shows on a
+    /// narrow phone; a tap selects all of it for a long-press copy.
+    private static func copyBox(id: String, pacURL: String) -> HTML {
+        """
+        <div class="copy"><code id="\(id)" class="address">\(pacURL)</code>\
+        <button class="button quiet" type="button" data-copy="\(id)" data-done="\(t("복사했어요", "Copied"))" data-fail="\(t("길게 눌러 복사해요", "Press and hold to copy"))" hidden>\(t("복사", "Copy"))</button></div>
+        <p class="muted small">\(t("버튼이 안 되면 주소를 길게 눌러 복사해요.", "If the button doesn’t work, press and hold the address to copy it."))</p>
+        """
+    }
+
+    private static func steps(for platform: PhonePlatform, open: Bool, pacURL: String) -> HTML {
+        let certificate: HTML = "<p><a class=\"button\" href=\"\(PhoneLink.certificatePath)\">\(t("인증서 받기", "Get the Certificate"))</a></p>"
+        let content: HTML
+        switch platform {
+        case .iOS, .other:
+            content = """
+            <h3>\(t("1. 인증서를 설치하고 신뢰 켜기", "1. Install the certificate and trust it"))</h3>
+            \(certificate)
+            <ol>
+            <li>\(t("설정 앱을 열고, 위쪽에 보이는 내려받은 프로필을 눌러 설치해요.", "Open Settings, tap the downloaded profile near the top, and install it."))</li>
+            <li>\(t("설정 → 일반 → 정보 → 인증서 신뢰 설정에서 Proxy Switch 인증서의 신뢰를 켜요.", "Go to Settings → General → About → Certificate Trust Settings and turn on trust for the Proxy Switch certificate."))</li>
+            </ol>
+            <h3>\(t("2. Wi-Fi 프록시를 자동으로 두기", "2. Set the Wi-Fi proxy to automatic"))</h3>
+            \(copyBox(id: "pac-ios", pacURL: pacURL))
+            <ol>
+            <li>\(t("설정 → Wi-Fi 에서 연결된 네트워크 옆 ⓘ 를 눌러요.", "Go to Settings → Wi-Fi and tap ⓘ next to the network you’re on."))</li>
+            <li>\(t("맨 아래 프록시 항목에서 ‘자동’을 고르고, URL 칸에 주소를 붙여 넣은 뒤 저장해요.", "At the bottom, tap Configure Proxy, choose Automatic, paste the address into URL, and save."))</li>
+            </ol>
+            """
+        case .android:
+            content = """
+            <h3>\(t("1. 인증서 설치하기", "1. Install the certificate"))</h3>
+            \(certificate)
+            <ol>
+            <li>\(t("설정에서 ‘인증서’를 검색해 CA 인증서를 설치하는 메뉴를 열어요. 기기마다 메뉴 이름이 조금 달라요.", "In Settings, search for “certificate” and open the option to install a CA certificate. Menu names vary by phone."))</li>
+            <li>\(t("경고가 나와도 설치를 이어 가고, 내려받은 proxy-switch-ca.cer 파일을 골라요.", "If a warning appears, continue, then pick the downloaded proxy-switch-ca.cer file."))</li>
+            </ol>
+            <p class="muted small">\(t("Android 에서는 브라우저로 확인해요. 앱은 사용자 인증서를 받아들이는 앱만 돼요.", "On Android, check in the browser. Apps work only if they accept user certificates."))</p>
+            <h3>\(t("2. Wi-Fi 프록시를 자동으로 두기", "2. Set the Wi-Fi proxy to automatic"))</h3>
+            \(copyBox(id: "pac-android", pacURL: pacURL))
+            <ol>
+            <li>\(t("Pixel 기준: 설정 → 네트워크 및 인터넷 → 인터넷에서 연결된 네트워크를 고르고 수정(연필)을 눌러요.", "On a Pixel: go to Settings → Network & internet → Internet, pick the network you’re on, and tap Edit (the pencil)."))</li>
+            <li>\(t("고급 옵션을 펼쳐 프록시 유형에서 자동 설정(PAC)을 고르고, 주소를 붙여 넣은 뒤 저장해요.", "Open Advanced options, set the proxy to automatic configuration (PAC), paste the address, and save."))</li>
+            </ol>
+            """
+        }
+        let name = platform == .android ? "Android" : "iPhone · iPad"
+        return "<details\(open ? " open" : HTML.empty)><summary>\(name)</summary>\(content)</details>"
+    }
+
+    /// Copies the PAC address and keeps the progress current while the page
+    /// is shown. Writes no words of its own: every sentence is in the page.
+    private static let script: HTML = """
+    (function(){\
+    var d=document;\
+    d.getElementById('live').hidden=false;\
+    Array.prototype.forEach.call(d.querySelectorAll('[data-copy]'),function(b){\
+    b.hidden=false;\
+    b.addEventListener('click',function(){\
+    var f=d.getElementById(b.getAttribute('data-copy'));var ok=false;\
+    var s=window.getSelection();var r=d.createRange();r.selectNodeContents(f);s.removeAllRanges();s.addRange(r);\
+    try{ok=d.execCommand('copy');}catch(e){}\
+    b.textContent=b.getAttribute(ok?'data-done':'data-fail');});});\
+    function set(k,v){var e=d.querySelector('[data-step="'+k+'"]');if(e){e.className=v?'done':'todo';}}\
+    function poll(){if(d.hidden){return;}\
+    fetch('\(PhoneLink.setupStatusPath)',{cache:'no-store',credentials:'omit'}).then(function(r){return r.ok?r.json():null;}).then(function(s){if(!s){return;}\
+    set('certificate',s.certificate);set('pac',s.pac);set('proxied',s.proxied);\
+    d.getElementById('tls-failed').hidden=s.tls!=='failed';\
+    d.getElementById('finished').hidden=!(s.pac&&s.proxied&&s.tls!=='failed');}).catch(function(){});}\
+    setInterval(poll,3000);d.addEventListener('visibilitychange',poll);})();
+    """
 
     private static func t(_ korean: String, _ english: String) -> String {
         Language.current.text(korean, english)
-    }
-
-    private static func page(title: String, body: String) -> String {
-        """
-        <!doctype html>
-        <html lang="\(Language.current.rawValue)"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Proxy Switch</title></head>
-        <body style="font-family: -apple-system, sans-serif; margin: 24px; line-height: 1.5">
-        <h1 style="font-size: 20px">\(ErrorPage.escape(title))</h1>
-        \(body)
-        </body></html>
-
-        """
     }
 }

@@ -1,0 +1,162 @@
+import Foundation
+import ProxySwitchCore
+import Testing
+@testable import ProxySwitchEngine
+
+/// Every page the engine draws: one frame, both languages, the policy that
+/// travels with it, escaped values, and colours that stay readable.
+@Suite struct PageTests {
+    static let noScriptPolicy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    static let payload = "<img src=x onerror=1>\"'&"
+    static let escapedPayload = "&lt;img src=x onerror=1&gt;&quot;&#39;&amp;"
+
+    static func samples(_ language: Language) -> [PageCatalog.Sample] {
+        Language.$current.withValue(language) { PageCatalog.samples() }
+    }
+
+    static func hasHangul(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
+    }
+
+    /// An attribute like ` onerror=`: a letter run after " on", then "=".
+    static func hasEventHandlerAttribute(_ html: String) -> Bool {
+        var rest = html[...]
+        while let found = rest.range(of: " on") {
+            let after = rest[found.upperBound...]
+            let name = after.prefix { $0.isASCII && $0.isLetter }
+            if !name.isEmpty, after.dropFirst(name.count).first == "=" { return true }
+            rest = after
+        }
+        return false
+    }
+
+    static func count(_ needle: String, in text: String) -> Int {
+        text.components(separatedBy: needle).count - 1
+    }
+
+    @Test(arguments: Language.allCases)
+    func everyPageIsInOneFrameAndInItsLanguage(language: Language) {
+        let samples = Self.samples(language)
+        #expect(samples.count >= 15)
+        for sample in samples {
+            let html = sample.html
+            #expect(html.hasPrefix("<!doctype html>"), "\(sample.name)")
+            #expect(html.contains("<html lang=\"\(language.rawValue)\">"), "\(sample.name)")
+            #expect(html.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"), "\(sample.name)")
+            #expect(html.contains("<meta name=\"color-scheme\" content=\"light dark\">"), "\(sample.name)")
+            #expect(html.contains("@media (prefers-color-scheme:dark)"), "\(sample.name)")
+            #expect(Self.count("<h1>", in: html) == 1, "\(sample.name)")
+            #expect(Self.hasHangul(html) == (language == .korean), "\(sample.name)")
+            // Nothing is fetched from anywhere: no stylesheet, image, frame or font.
+            for external in ["<link", "<img", "<iframe", "@import", "url(", " src="] {
+                #expect(!html.contains(external), "\(sample.name) \(external)")
+            }
+            #expect(sample.headers["X-Content-Type-Options"] == "nosniff", "\(sample.name)")
+        }
+    }
+
+    @Test(arguments: Language.allCases)
+    func pagesWhereNoScriptMayRunHaveNoneAndSayItInTheirPolicy(language: Language) {
+        for sample in Self.samples(language) where sample.forbidsScript {
+            #expect(!sample.html.contains("<script"), "\(sample.name)")
+            #expect(!Self.hasEventHandlerAttribute(sample.html), "\(sample.name)")
+            #expect(sample.headers["Content-Security-Policy"] == Self.noScriptPolicy, "\(sample.name)")
+        }
+        let scripted = Self.samples(language).filter { !$0.forbidsScript }
+        #expect(scripted.allSatisfy { $0.name.hasPrefix("phone-setup") })
+        for sample in scripted {
+            #expect(Self.count("<script", in: sample.html) == 1)
+            #expect(sample.headers["Content-Security-Policy"]?.contains("script-src 'nonce-00000000000000000000000000000000'") == true)
+        }
+    }
+
+    @Test func errorPagesSayWhatHappenedWhoSentThemWhatToDoAndHowToRetryInThatOrder() {
+        for (language, sender, todo, retry) in [
+            (Language.korean, "이 페이지는 사이트가 아니라 이 Mac 의 Proxy Switch 가 보냈어요.", "할 일", "다시 시도"),
+            (Language.english, "This page came from Proxy Switch on this Mac, not from the site.", "What to do", "Try Again"),
+        ] {
+            for sample in Self.samples(language) where sample.name.hasPrefix("error-") {
+                let html = sample.html
+                let marks = ["<h1>", sender, "<h2>\(todo)</h2>", "<a class=\"button\" href=\"\">\(retry)</a>"].map { html.range(of: $0)?.lowerBound }
+                #expect(marks.allSatisfy { $0 != nil }, "\(sample.name)")
+                let found = marks.compactMap { $0 }
+                #expect(found == found.sorted(), "\(sample.name)")
+            }
+        }
+    }
+
+    @Test func theUnusableCodePageNamesNeitherTheAppNorThisMac() {
+        for language in Language.allCases {
+            let page = Language.$current.withValue(language) { PhonePage.unusableCode(deviceAllowed: false) }
+            #expect(!page.html.contains("Proxy Switch"))
+            #expect(!page.html.contains("href="))
+            let paired = Language.$current.withValue(language) { PhonePage.unusableCode(deviceAllowed: true) }
+            #expect(paired.html.contains("href=\"/setup\""))
+        }
+    }
+
+    @Test func theSetupPageOpensThePhonesOwnStepsAndShowsDoneOnlyWhenDone() {
+        let pac = "http://192.168.0.10:9117/proxy.pac"
+        let fresh = Language.$current.withValue(.korean) {
+            PhonePage.setup(pacURL: pac, platform: .android, progress: PhoneProgress(), nonce: "ab")
+        }
+        #expect(fresh.html.contains("<details open><summary>Android"))
+        #expect(fresh.html.contains("<details><summary>iPhone"))
+        #expect(fresh.html.contains(">\(pac)</code>"))
+        #expect(fresh.html.contains("href=\"/proxy-switch-ca.cer\""))
+        #expect(fresh.html.contains("<div id=\"finished\" class=\"finished\" hidden>"))
+        #expect(fresh.html.contains("<strong>다 됐어요</strong>"))
+        #expect(fresh.html.contains("Wi-Fi 프록시를 다시 ‘끔’으로 돌려요."))
+
+        var done = PhoneProgress()
+        for fact: PhoneProgress.Fact in [.pac, .tlsSucceeded] { done.note(fact) }
+        let finished = Language.$current.withValue(.english) { PhonePage.setup(pacURL: pac, platform: .other, progress: done, nonce: "ab") }
+        #expect(finished.html.contains("<div id=\"finished\" class=\"finished\"><strong>All set</strong>"))
+        // Neither platform is guessed: both stay folded.
+        #expect(!finished.html.contains("<details open>"))
+
+        var failed = done
+        failed.note(.tlsFailed)
+        #expect(!failed.isDone)
+    }
+
+    @Test func valuesAreEscapedWhereverTheyGo() {
+        let pages = [
+            ErrorPage.cannotConnect(to: Self.payload, tried: [Self.payload], local: true),
+            ErrorPage.certificateRejected(for: Self.payload),
+            ErrorPage.badUpstream(Self.payload),
+            ErrorPage.urlTooLongForRegex(rule: Self.payload, limit: 1),
+            ErrorPage.regexTimedOut(rule: Self.payload),
+            ErrorPage.noResponse(Self.payload, waitedMilliseconds: 1),
+            ErrorPage.tlsTimedOut(Self.payload),
+            PhonePage.setup(pacURL: Self.payload, platform: .iOS, progress: PhoneProgress(), nonce: "ab"),
+        ]
+        for page in pages {
+            #expect(page.html.contains(Self.escapedPayload))
+            #expect(!page.html.contains("<img"))
+        }
+        let value = Self.payload
+        let markup: HTML = "<p>\(value)</p>"
+        #expect(markup.rendered == "<p>\(Self.escapedPayload)</p>")
+        #expect(HTML.text(Self.payload).rendered == Self.escapedPayload)
+    }
+
+    @Test func everyTextColourReadsAtLeastFourAndAHalfToOne() {
+        for (theme, palette) in [("light", PagePalette.light), ("dark", PagePalette.dark)] {
+            for pair in palette.textPairs {
+                #expect(pair.text.contrast(with: pair.background) >= 4.5, "\(theme) \(pair.name): \(pair.text.contrast(with: pair.background))")
+            }
+        }
+    }
+
+    /// The panel's brand colours and measures, as the app icon and panel show them.
+    @Test func thePageStyleCarriesThePanelsColoursAndMeasures() {
+        let style = PageFrame.style.rendered
+        #expect(style.contains("--brand:#5C45CC"))
+        #expect(style.contains("--brand:#8570F5"))
+        #expect(style.contains("--card:#F7F7F7"))
+        #expect(style.contains("--card:#1F1F1F"))
+        #expect(style.contains("border-radius:20px"))
+        #expect(style.contains("border-radius:8px"))
+    }
+}

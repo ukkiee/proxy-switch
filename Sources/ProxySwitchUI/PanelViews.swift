@@ -12,8 +12,9 @@ public enum PanelLook {
     /// fits under it (render-states checks). Below a short menu bar's screen
     /// the cap is the room there is (`PanelController`).
     public static let maxHeight: CGFloat = 720
-    public static let padding: CGFloat = 16
-    public static let cornerRadius: CGFloat = 20
+    public static let padding = CGFloat(SurfaceLook.padding)
+    public static let cornerRadius = CGFloat(SurfaceLook.cornerRadius)
+    public static let innerCornerRadius = CGFloat(SurfaceLook.innerCornerRadius)
     public static let openDuration: TimeInterval = 0.2
     public static let closeDuration: TimeInterval = 0.15
     public static let screenDuration: TimeInterval = 0.25
@@ -203,7 +204,7 @@ public struct PanelSurfaceModifier: ViewModifier {
             content.glassEffect(.regular, in: .rect(cornerRadius: PanelLook.cornerRadius))
         case .standIn:
             content
-                .background(scheme == .dark ? Color(white: 0.12).opacity(0.92) : Color(white: 0.97).opacity(0.92), in: shape)
+                .background(scheme == .dark ? Color(white: SurfaceLook.surfaceWhiteDark).opacity(0.92) : Color(white: SurfaceLook.surfaceWhiteLight).opacity(0.92), in: shape)
                 .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
         }
     }
@@ -492,7 +493,7 @@ struct ProblemBox: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
     }
 }
 
@@ -519,7 +520,7 @@ struct EmptyRulesView: View {
                 .font(.system(.callout, design: .monospaced))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
             Button(Copy.addRule) { store.openAdd() }
@@ -549,7 +550,7 @@ struct RuleListView: View {
                     RuleRowView(row: row, store: store, handle: handle(row, at: index, of: rows.count))
                         .padding(.horizontal, Self.rowInset)
                         .background(Color.primary.opacity(drag?.id == row.id ? 0.08 : drag == nil && hoveredRow == row.id ? 0.05 : 0),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
                         .onHover { inside in
                             if inside { hoveredRow = row.id } else if hoveredRow == row.id { hoveredRow = nil }
                         }

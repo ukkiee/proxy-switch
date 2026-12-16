@@ -46,11 +46,12 @@ import Testing
     static func own(_ port: Int) -> String { "Host: 127.0.0.1:\(port)\r\n" }
 
     /// Pairs from 127.0.0.1, retrying while slots that closed connections held are let go.
+    /// A pairing is answered with a redirect to the setup page.
     static func pairs(port: Int, token: String = Self.token) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < deadline {
             let answer = try await exchange(port: port, "GET /pair/\(token) HTTP/1.1\r\n\(own(port))\r\n")
-            if answer.hasPrefix("HTTP/1.1 200") { return true }
+            if answer.hasPrefix("HTTP/1.1 303") { return true }
             if !answer.isEmpty { return false }
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -67,7 +68,8 @@ import Testing
             #expect(try await Self.exchange(port: port, "GET http://plain.test/ HTTP/1.1\r\nHost: plain.test\r\n\r\n") == "")
             #expect(try await Self.exchange(port: port, "CONNECT plain.test:443 HTTP/1.1\r\nHost: plain.test:443\r\n\r\n") == "")
             #expect(try await Self.exchange(port: port, "POST /x HTTP/1.1\r\n\(Self.own(port))Content-Length: 0\r\n\r\n") == "")
-            for path in [PhoneLink.pacPath, PhoneLink.certificatePath, identity.pacPath, identity.requestsPath, identity.phonePath, "/", "/pair"] {
+            for path in [PhoneLink.pacPath, PhoneLink.certificatePath, PhoneLink.setupPath, PhoneLink.setupStatusPath,
+                         identity.pacPath, identity.requestsPath, identity.phonePath, "/", "/pair"] {
                 let answer = try await Self.exchange(port: port, "GET \(path) HTTP/1.1\r\n\(Self.own(port))\r\n")
                 #expect(answer == "", "\(path)")
             }
@@ -93,7 +95,7 @@ import Testing
             #expect(try await Self.state(harness).devices.isEmpty)
             #expect(try await Self.state(harness).pairingPending)
 
-            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))\r\n").hasPrefix("HTTP/1.1 200"))
+            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))\r\n").hasPrefix("HTTP/1.1 303"))
             let after = try await Self.state(harness)
             #expect(after.devices == ["127.0.0.1"])
             #expect(!after.pairingPending)
@@ -243,8 +245,9 @@ import Testing
                 #expect(try await Self.exchange(port: port, "\(method) \(PhoneLink.certificatePath) HTTP/1.1\r\n\(Self.own(port))\r\n") == "", "\(method)")
             }
             let paired = try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))\r\n")
-            #expect(paired.hasPrefix("HTTP/1.1 200"))
-            #expect(paired.contains("href=\"\(PhoneLink.certificatePath)\""))
+            #expect(paired.hasPrefix("HTTP/1.1 303"))
+            let setup = try await Self.exchange(port: port, "GET \(PhoneLink.setupPath) HTTP/1.1\r\n\(Self.own(port))Connection: close\r\n\r\n")
+            #expect(setup.contains("href=\"\(PhoneLink.certificatePath)\""))
             let certificate = try await Self.exchange(port: port, "GET \(PhoneLink.certificatePath) HTTP/1.1\r\n\(Self.own(port))Connection: close\r\n\r\n")
             #expect(certificate.hasPrefix("HTTP/1.1 200"))
         }
@@ -257,7 +260,7 @@ import Testing
             _ = try await Self.open(harness, devices: ["127.0.0.1"], token: nil)
             let port = try await Self.phonePort(harness)
             for host in ["rebind.acme.test:\(port)", "127.0.0.1", "127.0.0.1:\(port + 1)", "localhost:\(port)", "127.0.0.1.:\(port)"] {
-                for path in [PhoneLink.pacPath, PhoneLink.certificatePath, "/pair/\(Self.token)"] {
+                for path in [PhoneLink.pacPath, PhoneLink.certificatePath, PhoneLink.setupPath, PhoneLink.setupStatusPath, "/pair/\(Self.token)"] {
                     let answer = try await Self.exchange(port: port, "GET \(path) HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n")
                     #expect(answer == "", "\(host) \(path)")
                 }
@@ -284,7 +287,7 @@ import Testing
             #expect(try await Self.state(harness).pairingPending)
             // An empty body says none follows; the code still works.
             let empty = try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))Content-Length: 0\r\n\r\n")
-            #expect(empty.hasPrefix("HTTP/1.1 200"))
+            #expect(empty.hasPrefix("HTTP/1.1 303"))
         }
     }
 
