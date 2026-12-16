@@ -16,6 +16,22 @@ enum TestFailure: Error, CustomStringConvertible {
     }
 }
 
+/// A test body's error with the engine's request log at the time it was
+/// thrown: an engine answer such as a 502 says only that it failed, the
+/// record's failure says why (`RequestFailure`).
+struct FailureWithRequests: Error, CustomStringConvertible {
+    let error: Error
+    let requests: [RequestRecord]
+
+    var description: String {
+        let lines = requests.map { record in
+            "\(record.method) \(record.url) -> \(record.target ?? "-") status \(record.status.map(String.init) ?? "-") "
+                + "failure \(record.failure ?? "-") after \(record.durationMilliseconds)ms"
+        }
+        return "\(error)\nengine requests:\n" + (lines.isEmpty ? "(none)" : lines.joined(separator: "\n"))
+    }
+}
+
 /// A fresh folder under the system temporary directory.
 func temporaryDirectory() throws -> String {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("pxs-test-" + UUID().uuidString).path
@@ -564,8 +580,9 @@ struct Harness {
         do {
             try await body(Harness(engine: engine, configPath: configPath, ca: ca))
         } catch {
+            let requests = engine.recentRequests()
             await engine.stop()
-            throw error
+            throw FailureWithRequests(error: error, requests: requests)
         }
         await engine.stop()
     }
