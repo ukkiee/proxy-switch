@@ -66,6 +66,7 @@ extension Controller {
             if let cors = change.cors { rule.cors = cors }
             if let cacheOff = change.cacheOff { rule.cacheOff = cacheOff }
             if let responseHeaders = change.responseHeaders { rule.responseHeaders = responseHeaders }
+            if let keep = change.keepResponseAddresses { rule.keepResponseAddresses = keep }
         }
     }
 

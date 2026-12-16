@@ -135,8 +135,14 @@ import Testing
         #expect(try plan([page, api(cors: false)]).response.preflightAnswer(method: "OPTIONS", requestHeaders: asking) == nil)
     }
 
+    // Address fixes are on unless the rule keeps the target's addresses, so
+    // only such a rule with none of the three leaves the head alone.
     @Test func aRuleWithNoneOfThemChangesNothing() throws {
-        #expect(try plan([page, api(cors: false)]).response.changesNothing)
-        #expect(try !plan([page, api()]).response.changesNothing)
+        var kept = api(cors: false)
+        kept.keepResponseAddresses = true
+        #expect(try plan([page, kept]).response.changesNothing)
+        #expect(try !plan([page, api(cors: false)]).response.changesNothing)
+        kept.cors = true
+        #expect(try !plan([page, kept]).response.changesNothing)
     }
 }

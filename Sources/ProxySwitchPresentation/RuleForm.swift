@@ -34,7 +34,7 @@ public enum TargetMode: Equatable, Sendable {
         case (.passthrough, .keepHost), (.passthrough, .rewriteOrigin), (.passthrough, .stripPath): false
         // The real server's answer reaches the browser untouched; Core refuses
         // these on a passthrough rule.
-        case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .responseHeaders): false
+        case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .responseHeaders), (.passthrough, .keepResponseAddresses): false
         }
     }
 }
@@ -47,6 +47,8 @@ public enum RuleOption: CaseIterable, Sendable {
     case cors, cacheOff
     /// Set with pxs only.
     case responseHeaders
+    /// Set with pxs only: `Rule.keepResponseAddresses`.
+    case keepResponseAddresses
 }
 
 /// The add and edit screens' fields as typed. Nothing is checked here; `check` does.
@@ -72,6 +74,9 @@ public struct RuleForm: Equatable, Sendable {
     /// Set with pxs; the panel only says how many there are and keeps them
     /// while the target kind applies them.
     public var responseHeaders: [ResponseHeader] = []
+    /// Set with pxs, like `responseHeaders`: the panel only says it is on and
+    /// keeps it while the target kind applies it.
+    public var keepResponseAddresses = false
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
     public var enabled = true
@@ -101,14 +106,22 @@ public struct RuleForm: Equatable, Sendable {
         cors = rule.cors
         cacheOff = rule.cacheOff
         responseHeaders = rule.responseHeaders
+        keepResponseAddresses = rule.keepResponseAddresses
         name = rule.name
         note = rule.note ?? ""
         enabled = rule.enabled
         showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) }
     }
 
+    /// The one line Advanced shows for what only pxs sets and this target
+    /// kind applies, or nil when there is none.
+    public var setWithPxsNote: String? {
+        Copy.setWithPxs(responseHeaders: targetMode.uses(.responseHeaders) ? responseHeaders.count : 0,
+                        keepsAddresses: targetMode.uses(.keepResponseAddresses) && keepResponseAddresses)
+    }
+
     /// Whether the panel's field for `option` holds something set. Path
-    /// stripping and response headers have no field.
+    /// stripping, response headers and kept addresses have no field.
     func shows(_ option: RuleOption) -> Bool {
         switch option {
         case .keepHost: keepHost
@@ -116,7 +129,7 @@ public struct RuleForm: Equatable, Sendable {
         case .headers: !headers.isEmpty
         case .cors: cors
         case .cacheOff: cacheOff
-        case .stripPath, .responseHeaders: false
+        case .stripPath, .responseHeaders, .keepResponseAddresses: false
         }
     }
 }
@@ -181,7 +194,8 @@ public enum RuleFormCheck {
             return Rule(id: id, name: form.name, note: RuleBook.normalizedNote(form.note), enabled: form.enabled, source: source, match: match, target: target ?? .passthrough,
                         keepHost: mode.uses(.keepHost) && form.keepHost, rewriteOrigin: mode.uses(.rewriteOrigin) && form.rewriteOrigin, headers: headers,
                         cors: mode.uses(.cors) && form.cors, cacheOff: mode.uses(.cacheOff) && form.cacheOff,
-                        responseHeaders: mode.uses(.responseHeaders) ? form.responseHeaders : [])
+                        responseHeaders: mode.uses(.responseHeaders) ? form.responseHeaders : [],
+                        keepResponseAddresses: mode.uses(.keepResponseAddresses) && form.keepResponseAddresses)
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
             RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)

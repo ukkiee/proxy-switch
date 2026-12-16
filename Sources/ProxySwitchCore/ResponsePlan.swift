@@ -35,12 +35,15 @@ public struct ResponsePlan: Equatable, Sendable {
     public let cacheOff: Bool
     /// Set on the response, replacing any header of the same name.
     public let set: [HTTPHeaderField]
+    /// nil when the rule keeps the target's addresses (`Rule.keepResponseAddresses`).
+    /// Applied by `RuleBook.responseHead`, which can tell where a rewritten Location goes.
+    public let addresses: AddressFix?
 
     /// Short, so a browser stops reusing a preflight answer within a minute
     /// of the rule going off.
     public static let preflightMaxAge = 60
 
-    public var changesNothing: Bool { cors == nil && !cacheOff && set.isEmpty }
+    public var changesNothing: Bool { cors == nil && !cacheOff && set.isEmpty && addresses == nil }
 
     /// The headers of the engine's own 204 to a CORS preflight (Fetch:
     /// OPTIONS with Origin and Access-Control-Request-Method) from an allowed
@@ -66,7 +69,8 @@ public struct ResponsePlan: Equatable, Sendable {
         return out
     }
 
-    /// The response head the browser gets. `requestHeaders` are the
+    /// The response head without the address fixes; `RuleBook.responseHead`
+    /// runs those first, then this. `requestHeaders` are the
     /// browser's own, before any Origin rewrite: CORS judges the page that
     /// asked, not what the target was told.
     public func apply(to response: [HTTPHeaderField], requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField] {

@@ -78,6 +78,9 @@ final class FakeServer: @unchecked Sendable {
         /// 200 with these header lines ("Name: value"), then this body with
         /// its length, keep-alive.
         case headers([String], body: String)
+        /// `headers` with every "{port}" in the lines replaced by the port
+        /// this server listens on, for a target that names itself.
+        case headersNamingPort([String], body: String)
     }
 
     let channel: Channel
@@ -250,6 +253,10 @@ private final class FakeHandler: ChannelInboundHandler {
             takeBody(context, rest)
         case .headers(let lines, let body):
             _ = write(context, "HTTP/1.1 200 OK\r\n" + lines.map { $0 + "\r\n" }.joined() + "Content-Length: \(body.utf8.count)\r\n\r\n" + body)
+        case .headersNamingPort(let lines, let body):
+            let port = String(context.channel.localAddress?.port ?? 0)
+            let named = lines.map { $0.replacingOccurrences(of: "{port}", with: port) }
+            _ = write(context, "HTTP/1.1 200 OK\r\n" + named.map { $0 + "\r\n" }.joined() + "Content-Length: \(body.utf8.count)\r\n\r\n" + body)
         case .informational(let count):
             for _ in 0..<count { _ = write(context, "HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\n") }
         case .pushedEvents:

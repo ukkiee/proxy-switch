@@ -76,6 +76,7 @@ public struct ControlService: Sendable {
             map.cors = try arguments.bool("cors") ?? false
             map.cacheOff = try arguments.bool("cacheOff") ?? false
             map.responseHeaders = try (arguments.strings("responseHeaders") ?? []).map(Self.responseHeader)
+            map.keepResponseAddresses = try arguments.bool("keepResponseAddresses") ?? false
             try arguments.finish()
             let (rule, outcome, status) = try await controller.map(map).get()
             return .object(["outcome": .string(outcome.rawValue), "rule": JSONValue(encoding: rule), "status": status.json])
@@ -122,6 +123,7 @@ public struct ControlService: Sendable {
             }
             change.cors = try arguments.bool("cors")
             change.cacheOff = try arguments.bool("cacheOff")
+            change.keepResponseAddresses = try arguments.bool("keepResponseAddresses")
             if let headers = try arguments.strings("responseHeaders") { change.responseHeaders = try headers.map(Self.responseHeader) }
             if try arguments.bool("clearResponseHeaders") == true {
                 guard change.responseHeaders == nil else { throw ControlError(.usage, "responseHeaders and clearResponseHeaders together") }

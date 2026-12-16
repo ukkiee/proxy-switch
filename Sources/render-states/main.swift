@@ -83,7 +83,8 @@ enum Fake {
             Rule(id: "x-1", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)),
             Rule(id: "x-2", match: .pattern("admin.example.com", stripPath: false), target: .local(port: 4000),
                  cors: true, cacheOff: true,
-                 responseHeaders: [ResponseHeader(name: "X-Served-By", value: "dev"), ResponseHeader(name: "Permissions-Policy", value: "camera=()")]),
+                 responseHeaders: [ResponseHeader(name: "X-Served-By", value: "dev"), ResponseHeader(name: "Permissions-Policy", value: "camera=()")],
+                 keepResponseAddresses: true),
             Rule(id: "x-3", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://qa.example.net")),
             Rule(id: "x-4", match: .pattern("docs.example.org", stripPath: false), target: .local(port: 8080),
                  headers: [HeaderSetting(name: "Authorization", value: nil)]),
@@ -211,6 +212,7 @@ func allCases() -> [RenderCase] { [
             store.form.cors = true
             store.form.cacheOff = true
             store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
+            store.form.keepResponseAddresses = true
             store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
@@ -231,6 +233,7 @@ func allCases() -> [RenderCase] { [
             store.form.cors = true
             store.form.cacheOff = true
             store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
+            store.form.keepResponseAddresses = true
             store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "X-Tenant", value: "acme"),
                                   HeaderField(name: "Accept-Language", value: "ko-KR"), HeaderField(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
@@ -239,6 +242,14 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "09-edit", height: .underCap) {
         panel(Fake.status(.on)) { store in
             store.openEdit("r-2")
+        }
+    },
+    // A rule whose addresses pxs set to stay as sent: Advanced says so in one line.
+    RenderCase(name: "09a-edit-kept-addresses", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.openEdit("r-1")
+            store.form.keepResponseAddresses = true
+            store.form.showsAdvanced = true
         }
     },
     RenderCase(name: "10-settings") {

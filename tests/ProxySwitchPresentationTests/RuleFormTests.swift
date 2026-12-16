@@ -98,7 +98,7 @@ import Testing
                             match: .regex("https://api\\.example\\.com/v[0-9]+/.*", hosts: ["api.example.com", "*.api.example.com"], stripPrefix: "/v1"),
                             target: .remote("https://staging.example.com"), keepHost: true, rewriteOrigin: true,
                             headers: [HeaderSetting(name: "X-Debug", value: "1")], cors: true, cacheOff: true,
-                            responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "SAMEORIGIN")])
+                            responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "SAMEORIGIN")], keepResponseAddresses: true)
         let edited = RuleForm(rule: original)
         #expect(edited.showsAdvanced)
         #expect(try RuleFormCheck.check(edited, id: original.id, source: original.source, others: []).get() == original)
@@ -108,12 +108,32 @@ import Testing
                                 responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")])
         #expect(!RuleForm(rule: responseOnly).showsAdvanced)
         #expect(try RuleFormCheck.check(RuleForm(rule: responseOnly), id: "s", source: .app, others: []).get() == responseOnly)
+        // Kept addresses have no field either; saving from the panel keeps them.
+        let keptOnly = Rule(id: "k", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000), keepResponseAddresses: true)
+        #expect(!RuleForm(rule: keptOnly).showsAdvanced)
+        #expect(try RuleFormCheck.check(RuleForm(rule: keptOnly), id: "k", source: .app, others: []).get() == keptOnly)
         let corsOnly = Rule(id: "c", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000), cors: true)
         #expect(RuleForm(rule: corsOnly).showsAdvanced)
 
         let plain = rule("p", "app.example.com", .passthrough)
         #expect(RuleForm(rule: plain).showsAdvanced == false)
         #expect(try RuleFormCheck.check(RuleForm(rule: plain), id: "p", source: .app, others: []).get() == plain)
+    }
+
+    // Advanced has room for one pxs line, so both settings share it, and a
+    // target kind that ignores them shows none.
+    @Test func whatOnlyPxsSetsShowsAsOneLine() {
+        var form = RuleForm(rule: Rule(id: "r", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)))
+        #expect(form.setWithPxsNote == nil)
+        form.responseHeaders = [ResponseHeader(name: "X-A", value: "1")]
+        #expect(form.setWithPxsNote == Copy.responseHeadersSetWithPxs(1))
+        form.keepResponseAddresses = true
+        let both = form.setWithPxsNote
+        #expect(both != nil && both != Copy.responseHeadersSetWithPxs(1) && both != Copy.responseAddressesKeptWithPxs)
+        form.responseHeaders = []
+        #expect(form.setWithPxsNote == Copy.responseAddressesKeptWithPxs)
+        form.targetMode = .passthrough
+        #expect(form.setWithPxsNote == nil)
     }
 
     @Test func passthroughModeSavesTheRealServerWithOnlyWhatItActsOn() throws {
@@ -136,11 +156,11 @@ import Testing
 
         // Response settings are dropped on the real server and come back with another server.
         let served = Rule(id: "new", match: .pattern("app.example.com/login", stripPath: false), target: .local(port: 3000), cors: true, cacheOff: true,
-                          responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")])
+                          responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")], keepResponseAddresses: true)
         var switched = RuleForm(rule: served)
         switched.targetMode = .passthrough
         let saved = try checked(switched)
-        #expect(!saved.cors && !saved.cacheOff && saved.responseHeaders.isEmpty)
+        #expect(!saved.cors && !saved.cacheOff && saved.responseHeaders.isEmpty && !saved.keepResponseAddresses)
         switched.targetMode = .server
         #expect(try checked(switched) == served)
 
@@ -171,6 +191,7 @@ import Testing
                 case .cors: rule.cors = true
                 case .cacheOff: rule.cacheOff = true
                 case .responseHeaders: rule.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY")]
+                case .keepResponseAddresses: rule.keepResponseAddresses = true
                 }
             }
             #expect((changed.map { $0 != plain } ?? false) == TargetMode(target).uses(option), "\(option) on \(target)")
@@ -231,14 +252,15 @@ import Testing
     @Test func responseSettingsShowOnlyOnTheRulesThatHaveThem() throws {
         let incoming = [
             Rule(id: "on", match: .pattern("admin.example.com", stripPath: false), target: .local(port: 4000), cors: true, cacheOff: true,
-                 responseHeaders: [ResponseHeader(name: "X-Served-By", value: "dev-box-7"), ResponseHeader(name: "Permissions-Policy", value: "camera=()")]),
+                 responseHeaders: [ResponseHeader(name: "X-Served-By", value: "dev-box-7"), ResponseHeader(name: "Permissions-Policy", value: "camera=()")],
+                 keepResponseAddresses: true),
             Rule(id: "off", match: .pattern("shop.example.com", stripPath: false), target: .local(port: 5000)),
         ]
         let preview = try Language.$current.withValue(.korean) {
             try ImportPreview.make(data: RuleExport.export(incoming, headerValues: .include), current: current).get()
         }
         let on = try #require(preview.additions.first { $0.pattern == "admin.example.com" })
-        #expect(on.options == ["CORS 허용", "캐시 끄기"])
+        #expect(on.options == ["CORS 허용", "캐시 끄기", "리다이렉트·쿠키 주소 그대로"])
         #expect(on.responseHeaderNames == ["X-Served-By", "Permissions-Policy"])
         #expect(!String(describing: on).contains("dev-box-7"))
         let off = try #require(preview.additions.first { $0.pattern == "shop.example.com" })

@@ -30,6 +30,10 @@ public struct Rule: Equatable, Sendable {
     public var cacheOff: Bool
     /// Response headers set on what the target answers, replacing any of the same name.
     public var responseHeaders: [ResponseHeader]
+    /// Leave Location and Set-Cookie as the target sent them. Off by default:
+    /// a forward rule points a Location that names the target back at the
+    /// site and fixes cookies the browser would drop (`AddressFix`).
+    public var keepResponseAddresses: Bool
 
     public init(
         id: String,
@@ -44,7 +48,8 @@ public struct Rule: Equatable, Sendable {
         headers: [HeaderSetting] = [],
         cors: Bool = false,
         cacheOff: Bool = false,
-        responseHeaders: [ResponseHeader] = []
+        responseHeaders: [ResponseHeader] = [],
+        keepResponseAddresses: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -59,6 +64,7 @@ public struct Rule: Equatable, Sendable {
         self.cors = cors
         self.cacheOff = cacheOff
         self.responseHeaders = responseHeaders
+        self.keepResponseAddresses = keepResponseAddresses
     }
 }
 

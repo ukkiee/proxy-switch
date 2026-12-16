@@ -99,7 +99,7 @@ extension ConfigFile: Codable {
 extension Rule: Codable {
     enum Keys: String, CodingKey {
         case id, name, note, enabled, source, match, target, keepHost, rewriteOrigin, headers
-        case cors, cacheOff, responseHeaders
+        case cors, cacheOff, responseHeaders, keepResponseAddresses
     }
 
     public init(from decoder: any Decoder) throws {
@@ -117,6 +117,7 @@ extension Rule: Codable {
         cors = try container.decodeIfPresent(Bool.self, forKey: .cors) ?? false
         cacheOff = try container.decodeIfPresent(Bool.self, forKey: .cacheOff) ?? false
         responseHeaders = try container.decodeIfPresent([ResponseHeader].self, forKey: .responseHeaders) ?? []
+        keepResponseAddresses = try container.decodeIfPresent(Bool.self, forKey: .keepResponseAddresses) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -136,6 +137,7 @@ extension Rule: Codable {
         if cors { try container.encode(cors, forKey: .cors) }
         if cacheOff { try container.encode(cacheOff, forKey: .cacheOff) }
         if !responseHeaders.isEmpty { try container.encode(responseHeaders, forKey: .responseHeaders) }
+        if keepResponseAddresses { try container.encode(keepResponseAddresses, forKey: .keepResponseAddresses) }
     }
 }
 

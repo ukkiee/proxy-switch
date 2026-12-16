@@ -237,6 +237,7 @@ public struct RuleUpdate: Equatable, Sendable {
     public var cacheOff: Bool?
     /// Replaces every response header.
     public var responseHeaders: [ResponseHeader]?
+    public var keepResponseAddresses: Bool?
 
     public init() {}
 }

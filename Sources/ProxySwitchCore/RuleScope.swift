@@ -31,6 +31,8 @@ public struct RuleScope: Equatable, Sendable {
     public let rewriteOrigin: Bool
     public let cors: Bool
     public let cacheOff: Bool
+    /// Location and Set-Cookie reach the browser as the target sent them.
+    public let keepResponseAddresses: Bool
     /// Names only, like `headerNames`, so one summary shape serves both.
     public let responseHeaderNames: [String]
     /// The path taken off the front before forwarding, if any.
@@ -54,6 +56,7 @@ public struct RuleScope: Equatable, Sendable {
         headerNames = rule.headers.map(\.name)
         cors = rule.cors
         cacheOff = rule.cacheOff
+        keepResponseAddresses = rule.keepResponseAddresses
         responseHeaderNames = rule.responseHeaders.map(\.name)
         switch rule.match {
         case .pattern(let text, let strip):

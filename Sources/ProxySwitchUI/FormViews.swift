@@ -224,8 +224,8 @@ struct AdvancedFields: View {
             if store.form.targetMode.uses(.cacheOff) {
                 HintedToggle(title: Copy.cacheOff, hint: Copy.cacheOffHint, isOn: $store.form.cacheOff)
             }
-            if store.form.targetMode.uses(.responseHeaders), !store.form.responseHeaders.isEmpty {
-                Text(Copy.responseHeadersSetWithPxs(store.form.responseHeaders.count))
+            if let note = store.form.setWithPxsNote {
+                Text(note)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

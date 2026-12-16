@@ -44,8 +44,8 @@ public struct RuleProblem: Equatable, Sendable {
         case responseHeader(String, ResponseHeaderProblem)
         /// More than `RuleBook.responseHeaderLimit` response headers.
         case responseHeadersTooMany
-        /// CORS, cache off or response headers on a passthrough rule: the real
-        /// server's answers reach the browser unchanged.
+        /// CORS, cache off, response headers or kept response addresses on a
+        /// passthrough rule: the real server's answers reach the browser unchanged.
         case responseOptionsOnPassthrough
     }
 }
@@ -114,7 +114,7 @@ public struct RuleBook: Sendable {
 
     /// Response header names a rule may not set. Framing and hop-by-hop
     /// headers would break the connection; Location and Set-Cookie carry
-    /// addresses, which rewriting is not this; Content-Encoding would misname
+    /// addresses, which `AddressFix` alone changes; Content-Encoding would misname
     /// a body the engine passes through as it came.
     public static let responseForbiddenHeaders: Set<String> = transportHeaders.union([
         "content-encoding", "set-cookie", "location", "proxy-authenticate",
@@ -242,7 +242,7 @@ public struct RuleBook: Sendable {
 
     static func responseProblems(_ rule: Rule) -> [RuleProblem.Reason] {
         var reasons: [RuleProblem.Reason] = []
-        if rule.target == .passthrough, rule.cors || rule.cacheOff || !rule.responseHeaders.isEmpty {
+        if rule.target == .passthrough, rule.cors || rule.cacheOff || !rule.responseHeaders.isEmpty || rule.keepResponseAddresses {
             reasons.append(.responseOptionsOnPassthrough)
         }
         if rule.responseHeaders.count > responseHeaderLimit { reasons.append(.responseHeadersTooMany) }

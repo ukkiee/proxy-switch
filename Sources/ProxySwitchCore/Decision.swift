@@ -185,10 +185,13 @@ extension RuleBook {
                 dropsForwardingHeaders: true,
                 dropsConditionalHeaders: rule.rule.cacheOff
             )
+            let taken = rule.stripPrefix.flatMap { pathIsUnder(url.path, prefix: $0) ? $0 : nil }
             let response = ResponsePlan(
                 cors: rule.rule.cors ? CORSPolicy(hosts: routed) : nil,
                 cacheOff: rule.rule.cacheOff,
-                set: rule.rule.responseHeaders.map { HTTPHeaderField(name: $0.name, value: $0.value) }
+                set: rule.rule.responseHeaders.map { HTTPHeaderField(name: $0.name, value: $0.value) },
+                addresses: rule.rule.keepResponseAddresses ? nil
+                    : AddressFix(ruleID: ref.id, url: url, destination: destination, restoredPrefix: taken)
             )
             return .forward(Forwarding(rule: ref, destination: destination, headers: plan, response: response))
         }

@@ -6,7 +6,8 @@ extension ProjectRules {
     /// included, to another server, or add headers to them or to the answers.
     /// Either needs its own allowance; rules for local targets and the real
     /// server do not, nor do CORS and cache off, which open only to the rule
-    /// hosts and loopback.
+    /// hosts and loopback, nor the address fixes, which only narrow toward
+    /// the request's own host.
     package static func checkConsent(_ project: ProjectRules, allowRemote: Bool, allowHeaders: Bool) throws(ControlError) {
         let scopes = project.rules.map(RuleScope.init)
         let remote = allowRemote ? [] : scopes.filter(\.sendsToOtherRemote)

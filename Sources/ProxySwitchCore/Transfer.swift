@@ -132,7 +132,7 @@ private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
 }
 
 /// Same match, target, path stripping, PAC hosts, Host and Origin options,
-/// headers, CORS, cache off and response headers. A request header the
+/// headers, CORS, cache off, response headers and kept response addresses. A request header the
 /// incoming rule has no value for matches any value; response headers always
 /// carry theirs.
 private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool {
@@ -144,6 +144,7 @@ private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool
           current.rule.rewriteOrigin == incoming.rule.rewriteOrigin,
           current.rule.cors == incoming.rule.cors,
           current.rule.cacheOff == incoming.rule.cacheOff,
+          current.rule.keepResponseAddresses == incoming.rule.keepResponseAddresses,
           responseHeaderSet(current.rule) == responseHeaderSet(incoming.rule),
           current.rule.headers.count == incoming.rule.headers.count
     else { return false }

@@ -58,16 +58,19 @@ public struct CLIInvocation: Equatable, Sendable {
 public enum CLIParser {
     public static let usage = """
     usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
-                   [--cors] [--cache-off] [--response-header K=V ...] [--regex --host H ... [--strip-prefix /p]]
+                   [--cors] [--cache-off] [--response-header K=V ...] [--keep-addresses] [--regex --host H ... [--strip-prefix /p]]
            pxs unmap <pattern|name|id>
            pxs on [--config <project rules file> [--allow-remote] [--allow-headers]] | pxs off | pxs status | pxs log | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
                                 [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
+                                [--keep-addresses | --no-keep-addresses]
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
-    --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off and --response-header need a non-passthrough target
+    --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off, --response-header and --keep-addresses need a non-passthrough target
+    a non-passthrough rule points a Location naming its target back at the rule host and fixes cookies the browser would drop;
+    --keep-addresses leaves both as the target sent them. a cookie set this way stays on the site after the rule is off
     """
 
     public static func parse(_ arguments: [String]) throws(ControlError) -> CLIInvocation {
@@ -98,7 +101,7 @@ public enum CLIParser {
             return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders)
         case "map":
             let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix"], repeated: ["--header", "--host", "--response-header"],
-                                  switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off"])
+                                  switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off", "--keep-addresses"])
             var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
             if let note = flags.value("--note") { arguments["note"] = .string(note) }
@@ -109,6 +112,7 @@ public enum CLIParser {
             if flags.has("--regex") { arguments["regex"] = .bool(true) }
             if flags.has("--cors") { arguments["cors"] = .bool(true) }
             if flags.has("--cache-off") { arguments["cacheOff"] = .bool(true) }
+            if flags.has("--keep-addresses") { arguments["keepResponseAddresses"] = .bool(true) }
             if !flags.all("--header").isEmpty { arguments["headers"] = .array(flags.all("--header").map(JSONValue.string)) }
             if !flags.all("--response-header").isEmpty {
                 arguments["responseHeaders"] = .array(flags.all("--response-header").map(JSONValue.string))
@@ -153,7 +157,7 @@ public enum CLIParser {
             let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note"], repeated: ["--header", "--response-header"],
                                   switches: ["--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
                                              "--rewrite-origin", "--no-rewrite-origin", "--no-headers", "--cors", "--no-cors",
-                                             "--cache-off", "--no-cache-off", "--no-response-headers"])
+                                             "--cache-off", "--no-cache-off", "--no-response-headers", "--keep-addresses", "--no-keep-addresses"])
             var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0])]
             if let target = flags.value("--target") { arguments["target"] = .string(target) }
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
@@ -162,7 +166,7 @@ public enum CLIParser {
             if flags.has("--no-note") { arguments["clearNote"] = .bool(true) }
             for (on, off, key) in [("--strip", "--no-strip", "strip"), ("--keep-host", "--no-keep-host", "keepHost"),
                                    ("--rewrite-origin", "--no-rewrite-origin", "rewriteOrigin"), ("--cors", "--no-cors", "cors"),
-                                   ("--cache-off", "--no-cache-off", "cacheOff")] {
+                                   ("--cache-off", "--no-cache-off", "cacheOff"), ("--keep-addresses", "--no-keep-addresses", "keepResponseAddresses")] {
                 if flags.has(on), flags.has(off) { throw ControlError(.usage, "\(on) and \(off) together") }
                 if flags.has(on) { arguments[key] = .bool(true) }
                 if flags.has(off) { arguments[key] = .bool(false) }
@@ -472,6 +476,7 @@ public enum PXSCLI {
         var response: [String] = []
         if rule["cors"]?.bool == true { response.append("cors") }
         if rule["cacheOff"]?.bool == true { response.append("cache off") }
+        if rule["keepResponseAddresses"]?.bool == true { response.append("keeps response addresses") }
         let headers = (rule["responseHeaders"]?.array ?? []).compactMap { $0["name"]?.string }
         if !headers.isEmpty { response.append("response headers " + headers.joined(separator: ", ")) }
         let options = response.map { " · " + $0 }.joined()

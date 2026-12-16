@@ -66,6 +66,7 @@ public struct ImportPreview: Equatable, Sendable {
         if let strip = scope.stripPath { options.append(Copy.importStrips(strip)) }
         if scope.cors { options.append(Copy.importAllowsCors) }
         if scope.cacheOff { options.append(Copy.importDisablesCache) }
+        if scope.keepResponseAddresses { options.append(Copy.importKeepsResponseAddresses) }
         return Line(id: rule.id + "-" + UUID().uuidString, pattern: scope.match, isRegex: scope.isRegex, hosts: scope.hosts,
                     target: RuleRows.targetText(scope.target), targetIsOtherRemote: scope.sendsToOtherRemote, headerNames: scope.headerNames,
                     responseHeaderNames: scope.responseHeaderNames, options: options, enabled: scope.enabled, note: note, currentTarget: current)

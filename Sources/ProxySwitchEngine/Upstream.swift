@@ -128,6 +128,9 @@ struct UpstreamPlan {
     let logURL: String
     /// A forward rule's response changes; nil when there are none.
     let response: ResponsePlan?
+    /// The rules that decided this request: a rewritten Location is checked
+    /// against them (`RuleBook.responseHead`).
+    let rules: RuleBook
     /// The browser's headers before the rule changed them, for CORS to
     /// judge the page that asked.
     let requestHeaders: [HTTPHeaderField]
@@ -197,6 +200,7 @@ struct UpstreamPlan {
             target: scheme.rawValue + "://" + authority,
             logURL: ProxySwitchEngine.logURL(url),
             response: response,
+            rules: rules,
             requestHeaders: asSent
         ))
     }
@@ -446,7 +450,7 @@ final class ProxyExchange: Exchange {
             out.headers = responseHeadersWithoutHopByHop(head.headers, keepAlive: keepClient)
             if let response = plan.response {
                 let fields = out.headers.map { HTTPHeaderField(name: $0.name, value: $0.value) }
-                out.headers = HTTPHeaders(response.apply(to: fields, requestHeaders: plan.requestHeaders).map { ($0.name, $0.value) })
+                out.headers = HTTPHeaders(plan.rules.responseHead(fields, plan: response, requestHeaders: plan.requestHeaders).map { ($0.name, $0.value) })
             }
         }
         front.write(.head(out), flush: true)

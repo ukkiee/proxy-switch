@@ -259,6 +259,20 @@ public enum Copy {
     public static func responseHeadersSetWithPxs(_ count: Int) -> String {
         t("응답 헤더 \(count)개는 pxs 로 설정해요", (count == 1 ? "1 response header is" : "\(count) response headers are") + " set with pxs")
     }
+    public static var responseAddressesKeptWithPxs: String {
+        t("리다이렉트·쿠키 주소는 대상이 보낸 그대로 둬요 (pxs 로 설정)", "Redirect and cookie addresses stay as sent (set with pxs)")
+    }
+    /// One line for everything only pxs sets: Advanced has no room for two.
+    public static func setWithPxs(responseHeaders count: Int, keepsAddresses: Bool) -> String? {
+        switch (count, keepsAddresses) {
+        case (0, false): nil
+        case (_, false): responseHeadersSetWithPxs(count)
+        case (0, true): responseAddressesKeptWithPxs
+        default:
+            t("응답 헤더 \(count)개와 리다이렉트·쿠키 주소 그대로 두기는 pxs 로 설정해요",
+              (count == 1 ? "1 response header" : "\(count) response headers") + " and kept addresses are set with pxs")
+        }
+    }
     public static var headersLabel: String { t("요청 헤더", "Request headers") }
     public static var headerNamePlaceholder: String { t("이름", "Name") }
     public static var headerValuePlaceholder: String { t("값", "Value") }
@@ -323,7 +337,8 @@ public enum Copy {
         t("응답 헤더는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can set at most \(RuleBook.responseHeaderLimit) response headers")
     }
     public static var responseOptionsOnPassthrough: String {
-        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더를 쓸 수 없어요", "A keep-real-server rule can’t use CORS, cache off or response headers")
+        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더·주소 그대로 두기를 쓸 수 없어요",
+          "A keep-real-server rule can’t use CORS, cache off, response headers or kept addresses")
     }
 
     // MARK: Settings
@@ -397,6 +412,7 @@ public enum Copy {
     public static func importStrips(_ path: String) -> String { t("앞부분 떼기 ", "Strips prefix ") + path }
     public static var importAllowsCors: String { t("CORS 허용", "Allows CORS") }
     public static var importDisablesCache: String { t("캐시 끄기", "Disables caching") }
+    public static var importKeepsResponseAddresses: String { t("리다이렉트·쿠키 주소 그대로", "Keeps redirect and cookie addresses") }
     public static func importResponseHeaders(_ names: [String]) -> String {
         t("응답 헤더 바꿈: ", "Sets response headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
     }
