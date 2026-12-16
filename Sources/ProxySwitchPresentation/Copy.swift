@@ -551,6 +551,18 @@ public enum Copy {
     }
     public static var certificateRemoved: String { t("인증서를 제거했어요", "Certificate removed") }
     public static var certificateRenew: String { t("새로 만들기", "Renew") }
+    /// The panel's notice for a release newer than this app. The version
+    /// comes before "버전이" so the particle never depends on its last digit.
+    public static func newVersion(_ version: String) -> String {
+        t("\(version) 버전이 나왔어요", "Version \(version) is available")
+    }
+    public static var newVersionDownload: String { t("내려받기", "Download") }
+    public static var newVersionSkip: String { t("건너뛰기", "Skip") }
+    public static var checkForUpdates: String { t("새 버전 확인", "Check for new versions") }
+    /// What the check sends and reads, beside its switch.
+    public static var checkForUpdatesNote: String {
+        t("하루에 한 번 GitHub 에서 최신 버전 번호만 읽어요", "Reads only the latest version number from GitHub, once a day")
+    }
     public static var certificateRenewConfirm: String {
         t("새 인증서를 만들고 지금 인증서는 지워요. 되돌릴 수 없어요. 이 인증서를 설치한 휴대폰에는 새 인증서를 다시 설치해야 해요. 바꾸는 동안 프록시가 꺼지니 끝나면 다시 켜 주세요.",
           "This makes a new certificate and deletes the current one. It can’t be undone. Phones that installed this certificate need the new one installed again. The proxy turns off while it changes, so turn it on again afterwards.")

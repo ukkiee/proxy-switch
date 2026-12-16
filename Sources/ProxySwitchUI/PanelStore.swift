@@ -48,6 +48,12 @@ public protocol PanelActions: AnyObject {
     func disconnectPhone(_ device: String)
     /// Reads which devices paired since; asked while the phone screen shows.
     func refreshPhone()
+    /// Off: no request at all, and the notice goes.
+    func setUpdateChecks(_ on: Bool)
+    /// The notice's release page in the default browser.
+    func openReleasePage()
+    /// The noticed version is not told again; a later one still is.
+    func skipNewVersion()
 }
 
 public enum PanelSurface: Sendable {
@@ -73,6 +79,7 @@ public struct SettingsState: Equatable, Sendable {
     /// A CA file is left, so removal still has something to do, also when
     /// the certificate is not ready.
     public var certificateRemovable = false
+    public var checksForUpdates = true
 
     public init() {}
 }
@@ -123,6 +130,8 @@ public final class PanelStore {
     public var confirmingExport = false
     public var confirmingCertificateRemoval = false
     public var confirmingCertificateRenewal = false
+    /// A release newer than this app, not skipped, while checking is on.
+    public var newVersion: LatestRelease?
     /// When the running auto-off timer ends, on the wall clock.
     public var autoOffEndsAt: Date?
     /// When the timer turned routing off, until the panel has shown it and

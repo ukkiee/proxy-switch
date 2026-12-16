@@ -85,6 +85,10 @@ enum Fake {
              match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
     ] }
 
+    static var newVersion: LatestRelease? {
+        ReleaseVersion(tag: "v3.2.0").map { LatestRelease(version: $0, page: ReleaseSource.releasesPage) }
+    }
+
     static let hitsReadAt = Date(timeIntervalSince1970: 1_800_000_000)
     /// Each wording of the age: just now, minutes, hours, days.
     static var hits: RuleHitsSeen {
@@ -315,6 +319,11 @@ func allCases() -> [RenderCase] { [
     // A CA in its last days: a calm line with the way to renew; the icon stays as it is.
     RenderCase(name: "06a-certificate-expiring") { panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) },
     RenderCase(name: "06b-certificate-expiring-within-a-day") { panel(Fake.status(.off), certificate: .expiringSoon(daysLeft: 0)) },
+    // A newer release: a calm line with Skip and Download, under every other notice.
+    RenderCase(name: "06c-new-version", height: .underCap) { panel(Fake.status(.on)) { store in store.newVersion = Fake.newVersion } },
+    RenderCase(name: "06d-new-version-under-certificate", height: .underCap) {
+        panel(Fake.status(.off), certificate: .expiringSoon(daysLeft: 12)) { store in store.newVersion = Fake.newVersion }
+    },
     RenderCase(name: "07-add") {
         panel(Fake.status(.off)) { store in
             store.openAdd()
@@ -482,6 +491,14 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "10c-settings-certificate-renew", height: .underCap) {
         panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) { store in
             store.openCertificateRenewal()
+            store.settings.cliFolder = "~/.local/bin"
+        }
+    },
+    // Checking for new versions turned off; its line says what it would send.
+    RenderCase(name: "10d-settings-update-check-off", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.openSettings()
+            store.settings.checksForUpdates = false
             store.settings.cliFolder = "~/.local/bin"
         }
     },

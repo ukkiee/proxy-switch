@@ -35,6 +35,11 @@ final class AppModel: PanelActions {
     private var wakeObserver: NSObjectProtocol?
     /// The Controller-clock deadline `store.autoOffEndsAt` was worked out from.
     private var autoOffDeadline: Duration?
+    /// Nil when the app has no version to compare (a bare `swift build`): nothing is sent then.
+    private let updateChecker: UpdateChecker?
+    private let updateRecord: UpdateCheckDefaults
+    /// The check in flight, so a start and a panel opening send one request between them.
+    private var updateCheck: Task<Void, Never>?
 
     private static let showRuleCountKey = "showRuleCount"
     /// Minutes, absent for never.
@@ -56,11 +61,16 @@ final class AppModel: PanelActions {
                                             trust: assembly.trustStore, inspector: inspector)
         installer = CLIInstaller(home: NSHomeDirectory(), path: assembly.pathVariable, target: assembly.pxs, bundleBin: assembly.bundleBin,
                                  files: assembly.links)
+        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap(ReleaseVersion.init(bundleVersion:))
+        updateChecker = version.map { UpdateChecker(feed: assembly.releaseFeed, current: $0) }
+        updateRecord = UpdateCheckDefaults(defaults: assembly.defaults)
         store = PanelStore(situation: AppSituation(status: ControllerStatus(power: .off, rules: []), certificate: nil))
         store.actions = self
         store.settings.showRuleCount = defaults.bool(forKey: Self.showRuleCountKey)
         // Only the app writes it; a value it would not write reads as never.
         store.settings.autoOff = (defaults.object(forKey: Self.autoOffMinutesKey) as? Int).flatMap(AutoOffLength.init(minutes:)).map(AutoOffSetting.after) ?? .never
+        store.settings.checksForUpdates = updateRecord.load().enabled
+        showNewVersion()
     }
 
     func openPanel() {
@@ -100,6 +110,7 @@ final class AppModel: PanelActions {
             [weak self] _ in
             MainActor.assumeIsolated { self?.didWake() }
         }
+        checkForNewVersion()
         if !background {
             let finished = defaults.bool(forKey: Self.onboardingFinishedKey)
             if let step = OnboardingPlan.firstStep(certificate: inspector.status(), finishedBefore: finished) {
@@ -123,6 +134,7 @@ final class AppModel: PanelActions {
     /// socket, which releases the owner lock.
     func stopForQuit() -> (Controller, ControlSocketServer) {
         probing?.cancel()
+        updateCheck?.cancel()
         certificateTimer?.invalidate()
         return (controller, server)
     }
@@ -195,6 +207,7 @@ final class AppModel: PanelActions {
     private func panelOpened() {
         refreshCertificate()
         refreshSettings()
+        checkForNewVersion()
         // A form left open from last time: a server may have started since.
         if store.navigation.screen == .add { suggestPorts() }
         probing?.cancel()
@@ -524,6 +537,56 @@ final class AppModel: PanelActions {
             await controller.refreshPhone()
             await showAnswer()
         }
+    }
+
+    // MARK: New version
+
+    /// Sends the check when the record says it is due; called only at start
+    /// and when the panel opens.
+    private func checkForNewVersion() {
+        guard updateCheck == nil, let checker = updateChecker else { return }
+        let record = updateRecord.load()
+        guard UpdateSchedule.isDue(record, now: Date()) else { return }
+        updateCheck = Task { [weak self] in
+            let run = await checker.runIfDue(record, now: Date())
+            guard let self, !Task.isCancelled else { return }
+            self.updateCheck = nil
+            // Read again: checking may have been turned off or a version skipped meanwhile.
+            let now = self.updateRecord.load()
+            guard case .ran(let outcome) = run, now.enabled else { return }
+            self.updateRecord.save(now.after(outcome, at: Date()))
+            self.showNewVersion()
+        }
+    }
+
+    private func showNewVersion() {
+        store.newVersion = updateChecker.flatMap { updateRecord.load().notice(current: $0.current) }
+    }
+
+    func setUpdateChecks(_ on: Bool) {
+        var record = updateRecord.load()
+        record.enabled = on
+        updateRecord.save(record)
+        store.settings.checksForUpdates = on
+        if !on {
+            updateCheck?.cancel()
+            updateCheck = nil
+        }
+        showNewVersion()
+        if on { checkForNewVersion() }
+    }
+
+    func openReleasePage() {
+        guard let release = store.newVersion else { return }
+        NSWorkspace.shared.open(release.page)
+    }
+
+    func skipNewVersion() {
+        guard let release = store.newVersion else { return }
+        var record = updateRecord.load()
+        record.skipped = release.version
+        updateRecord.save(record)
+        showNewVersion()
     }
 
     func setLaunchAtLogin(_ on: Bool) {

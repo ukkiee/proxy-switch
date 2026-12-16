@@ -20,10 +20,12 @@ public struct AppAssembly {
     public var defaults: UserDefaults
     /// Read when the add form opens, for its port suggestions.
     public var listeningPorts: any ListeningPorts
+    /// The once-a-day look for a newer release.
+    public var releaseFeed: any ReleaseFeed
 
     public init(paths: ControlPaths, environment: ControllerEnvironment, pxs: String, bundleBin: String, trustReader: any TrustReader,
                 trustStore: any TrustStore, commands: any CommandRunner, links: any LinkFileSystem, pathVariable: String, defaults: UserDefaults,
-                listeningPorts: any ListeningPorts) {
+                listeningPorts: any ListeningPorts, releaseFeed: any ReleaseFeed) {
         self.paths = paths
         self.environment = environment
         self.pxs = pxs
@@ -35,6 +37,7 @@ public struct AppAssembly {
         self.pathVariable = pathVariable
         self.defaults = defaults
         self.listeningPorts = listeningPorts
+        self.releaseFeed = releaseFeed
     }
 
     /// The settings folder in Application Support, real networksetup, the
@@ -46,7 +49,7 @@ public struct AppAssembly {
                            pxs: AppLocations.pxs, bundleBin: AppLocations.bundleBin, trustReader: KeychainTrustReader(),
                            trustStore: KeychainTrustStore(), commands: ProcessCommandRunner(), links: LocalLinkFileSystem(),
                            pathVariable: ProcessInfo.processInfo.environment["PATH"] ?? "", defaults: .standard,
-                           listeningPorts: LibprocListeningPorts())
+                           listeningPorts: LibprocListeningPorts(), releaseFeed: GitHubReleaseFeed())
     }
 }
 

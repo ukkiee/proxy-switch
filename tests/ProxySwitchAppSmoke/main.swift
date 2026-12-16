@@ -101,6 +101,11 @@ struct AlwaysTrusted: TrustReader {
 }
 
 
+/// The smoke run sends nothing to GitHub.
+struct NoReleaseFeed: ReleaseFeed {
+    func fetch(_ request: ReleaseRequest) async -> Result<HTTPReply, ReleaseFetchFailure> { .failure(.transport("smoke run")) }
+}
+
 /// Trust is never written here.
 struct NoTrustChanges: TrustStore {
     func install(certificateDER: Data) async -> TrustChange { .failed("smoke run") }
@@ -179,7 +184,7 @@ MainActor.assumeIsolated {
     let assembly = AppAssembly(paths: paths, environment: environment, pxs: pxs, bundleBin: directory + "/bin", trustReader: AlwaysTrusted(),
                                trustStore: NoTrustChanges(), commands: ProcessCommandRunner(), links: NoFolders(), pathVariable: "",
                                defaults: UserDefaults(suiteName: "proxy-switch-app-smoke") ?? .standard,
-                               listeningPorts: LibprocListeningPorts())
+                               listeningPorts: LibprocListeningPorts(), releaseFeed: NoReleaseFeed())
     let app = NSApplication.shared
     let delegate = AppDelegate(background: true) { assembly }
     app.delegate = delegate
