@@ -49,7 +49,13 @@ When you add a rule, the ports your dev servers are listening on show up under T
 
 "Turn off automatically" in Settings turns the proxy off after the time you choose. It is set to Never by default.
 
-To use your rules from a phone on the same Wi-Fi, open Phone connection in Settings and turn it on. It works only while Proxy Switch is on. Open the QR code with the phone's camera, install and trust the certificate from the page that opens, then set the phone's Wi-Fi proxy to Automatic with the address shown. Turn it on only on a network you trust: anyone on the same network could pose as a connected phone. When you're done, remove the certificate profile from the phone.
+The clock button at the bottom of the panel opens Recent requests: each request's result, where it was sent, and the rule that took it. Show only Problems or the requests that Matched a rule, and click a row for its details, such as the full address and why it failed.
+
+![Recent requests](docs/images/log.png)
+
+To use your rules from a phone on the same Wi-Fi, open Phone connection in Settings and turn it on. It works only while Proxy Switch is on. Open the QR code with the phone's camera and follow the page that opens: it walks you through installing and trusting the certificate and setting the Wi-Fi proxy to Automatic. Its Progress turns to "All set" once the phone's requests to your rules go through the Mac, and if https fails on the phone, the page shows what to check on that kind of phone. Turn it on only on a network you trust: anyone on the same network could pose as a connected phone. When you're done, set the phone's Wi-Fi proxy back to Off and remove the certificate profile.
+
+![Phone setup page](docs/images/phone.png)
 
 ## Command-line tool
 
