@@ -145,6 +145,7 @@ struct RuleFormScreen: View {
                         .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(store.form.showsAdvanced ? 90 : 0))
                         .animation(PanelLook.screenAnimation, value: store.form.showsAdvanced)
+                        .accessibilityHidden(true)
                     Text(Copy.advanced)
                         .font(.callout.weight(.medium))
                 }
@@ -341,6 +342,7 @@ struct AdvancedFields: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(HoverButtonStyle(inset: 3))
+                    .accessibilityLabel(Copy.removeHeader)
                 }
                 .id(FormSpot.headerRow(header.id))
             }

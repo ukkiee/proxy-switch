@@ -83,6 +83,16 @@ public enum Copy {
     public static func ruleSwitchLabel(_ pattern: String, note: String?) -> String {
         note.map { t("\($0), \(pattern) 규칙 켜기", "Turn on \($0), \(pattern)") } ?? t("\(pattern) 규칙 켜기", "Turn on \(pattern)")
     }
+    /// The rule row's own button, which opens the rule's edit screen.
+    public static func ruleEditLabel(_ pattern: String, note: String?) -> String {
+        note.map { t("\($0), \(pattern) 규칙 편집", "Edit \($0), \(pattern)") } ?? t("\(pattern) 규칙 편집", "Edit \(pattern)")
+    }
+    /// What the rule row shows besides its name: read as the edit button's
+    /// value, since the button hides the texts inside it.
+    public static func ruleRowDetails(_ row: RuleRow) -> String {
+        ([row.targetLine] + [row.group.map(groupBadgeHelp), row.isCLI ? cliBadgeHelp : nil].compactMap { $0 }).joined(separator: ", ")
+    }
+    public static var removeHeader: String { t("헤더 지우기", "Remove header") }
 
     /// The menu-bar item's name for VoiceOver.
     public static func iconLabel(_ state: IconState) -> String {

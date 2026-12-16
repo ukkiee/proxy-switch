@@ -281,6 +281,7 @@ struct ImportPreviewScreen: View {
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Image(systemName: "arrow.turn.down.right").font(.system(size: 9))
+                            .accessibilityHidden(true)
                         Text(line.target)
                             .font(.system(size: 12, weight: .bold, design: .monospaced))
                             .foregroundStyle(line.targetIsOtherRemote ? Color.orange : BrandColor.color)

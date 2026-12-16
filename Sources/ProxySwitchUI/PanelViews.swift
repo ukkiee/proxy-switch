@@ -507,6 +507,7 @@ struct ProblemBox: View {
                 .imageScale(.medium)
                 .foregroundStyle(.orange)
                 .frame(width: PanelLook.iconColumnWidth - PanelLook.problemBoxInset)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(problem.cause)
                     .font(.caption.weight(.semibold))
@@ -539,6 +540,7 @@ struct EmptyRulesView: View {
             Image(systemName: "arrow.triangle.branch")
                 .font(.system(size: 30, weight: .regular))
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             Text(Copy.emptyTitle)
                 .font(.headline)
             Button {
@@ -548,6 +550,7 @@ struct EmptyRulesView: View {
                     Text(Copy.emptyExamplePattern)
                     Image(systemName: "arrow.right")
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text(Copy.emptyExampleTarget)
                         .foregroundStyle(BrandColor.color)
                 }
@@ -659,68 +662,79 @@ struct RuleRowView<Handle: View>: View {
     var body: some View {
         HStack(spacing: PanelLook.iconColumnGap) {
             handle
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    if let note = row.note {
-                        Text(note)
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteShownWidth = $0 }
-                            .background {
-                                Text(note)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .fixedSize()
-                                    .hidden()
-                                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteFullWidth = $0 }
-                            }
-                    } else {
-                        Text(row.pattern)
-                            .font(.system(size: 13, weight: .medium, design: row.isRegex ? .monospaced : .default))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    if row.isCLI {
-                        Text(Copy.cliBadge)
-                            .font(.system(size: 9, weight: .bold))
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(Color.primary.opacity(0.1), in: Capsule())
-                            .help(Copy.cliBadgeHelp)
-                    }
-                    if let group = row.group {
-                        WidthCap(cap: PanelLook.groupBadgeMaxWidth) {
-                            Text(group)
-                                .font(.system(size: 9, weight: .semibold))
+            // A button inside the row's tap area, so VoiceOver and keyboard focus
+            // reach the edit screen; the switch and the handle stay their own elements.
+            Button {
+                // allowsHitTesting below stops only the pointer; a VoiceOver press on a saving row arrives here.
+                if !row.saving { store.openEdit(row.id) }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        if let note = row.note {
+                            Text(note)
+                                .font(.system(size: 13, weight: .medium))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
+                                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteShownWidth = $0 }
+                                .background {
+                                    Text(note)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .fixedSize()
+                                        .hidden()
+                                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteFullWidth = $0 }
+                                }
+                        } else {
+                            Text(row.pattern)
+                                .font(.system(size: 13, weight: .medium, design: row.isRegex ? .monospaced : .default))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(BrandColor.color.opacity(0.16), in: Capsule())
-                            .layoutPriority(1)
-                            .help(Copy.groupBadgeHelp(group))
+                        if row.isCLI {
+                            Text(Copy.cliBadge)
+                                .font(.system(size: 9, weight: .bold))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.primary.opacity(0.1), in: Capsule())
+                                .help(Copy.cliBadgeHelp)
+                        }
+                        if let group = row.group {
+                            WidthCap(cap: PanelLook.groupBadgeMaxWidth) {
+                                Text(group)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(BrandColor.color.opacity(0.16), in: Capsule())
+                                .layoutPriority(1)
+                                .help(Copy.groupBadgeHelp(group))
+                        }
                     }
-                }
-                if row.note != nil {
-                    Text(patternAndTarget)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                } else {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.turn.down.right")
-                            .font(.system(size: 9))
-                        Text(targetLine)
+                    if row.note != nil {
+                        Text(patternAndTarget)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.turn.down.right")
+                                .font(.system(size: 9))
+                                .accessibilityHidden(true)
+                            Text(row.targetLine)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
                 }
+                .opacity(store.pendingEnabled[row.id] ?? row.enabled ? 1 : 0.55)
             }
-            .opacity(store.pendingEnabled[row.id] ?? row.enabled ? 1 : 0.55)
+            .buttonStyle(BareButtonStyle())
+            .accessibilityLabel(Text(Copy.ruleEditLabel(row.pattern, note: row.note)))
+            .accessibilityValue(Text(Copy.ruleRowDetails(row)))
             Spacer(minLength: 4)
             if row.saving {
                 ProgressView()
@@ -754,12 +768,21 @@ struct RuleRowView<Handle: View>: View {
     private var patternAndTarget: AttributedString {
         var pattern = AttributedString(row.pattern)
         if row.isRegex { pattern.font = .system(size: 11, design: .monospaced) }
-        return pattern + AttributedString(" → " + targetLine)
+        return pattern + AttributedString(" → " + row.targetLine)
     }
+}
 
-    /// The target, then what the rule makes of the answer (a delay, a forced status).
-    private var targetLine: String {
-        row.response.map { row.target + " · " + $0 } ?? row.target
+/// Draws the label as it is: a row's text that is also a button keeps its look.
+struct BareButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
+/// The dot's colour is its whole meaning, so it is read as an image with its words.
+private extension View {
+    func readAsImage(_ words: String) -> some View {
+        accessibilityElement().accessibilityLabel(Text(words)).accessibilityAddTraits(.isImage)
     }
 }
 
@@ -769,13 +792,13 @@ struct ReachDotView: View {
     var body: some View {
         switch dot {
         case .none:
-            Color.clear.frame(width: 7, height: 7)
+            Color.clear.frame(width: 7, height: 7).accessibilityHidden(true)
         case .unknown:
-            Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 7, height: 7).help(Copy.reachUnknown)
+            Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 7, height: 7).help(Copy.reachUnknown).readAsImage(Copy.reachUnknown)
         case .up:
-            Circle().fill(Color.green).frame(width: 7, height: 7).help(Copy.reachUp)
+            Circle().fill(Color.green).frame(width: 7, height: 7).help(Copy.reachUp).readAsImage(Copy.reachUp)
         case .down:
-            Circle().fill(Color.red).frame(width: 7, height: 7).help(Copy.reachDown)
+            Circle().fill(Color.red).frame(width: 7, height: 7).help(Copy.reachDown).readAsImage(Copy.reachDown)
         }
     }
 }

@@ -28,6 +28,11 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     public let reach: ReachDot
     /// Shown ahead of its save: the Controller has not answered yet.
     public let saving: Bool
+
+    /// The target, then what the rule makes of the answer (a delay, a forced status).
+    public var targetLine: String {
+        response.map { target + " · " + $0 } ?? target
+    }
 }
 
 public enum RuleRows {
