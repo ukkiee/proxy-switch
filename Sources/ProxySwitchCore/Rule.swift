@@ -92,6 +92,20 @@ public struct Rule: Equatable, Sendable {
     }
 }
 
+extension Rule {
+    /// This rule as a new one: the whole value is copied and only what makes
+    /// it a different rule is set, so a setting added to `Rule` later is
+    /// copied too. `name` is not carried over: names are unique.
+    public func copy(id: String, match: RuleMatch, name: String?, source: RuleSource) -> Rule {
+        var copy = self
+        copy.id = id
+        copy.match = match
+        copy.name = name
+        copy.source = source
+        return copy
+    }
+}
+
 /// Who added the rule. The panel marks CLI rules ("CLI로 추가됨").
 public enum RuleSource: String, Codable, Sendable, CaseIterable {
     case app, cli
@@ -105,6 +119,15 @@ public enum RuleMatch: Equatable, Sendable {
     /// host patterns the PAC file sends here, since a regex names none it can
     /// be read for. `stripPrefix` is written out for the same reason.
     case regex(String, hosts: [String], stripPrefix: String?)
+
+    /// The same kind of match on `text`: a pattern keeps its path stripping,
+    /// a regex its hosts and prefix.
+    public func replacingPattern(with text: String) -> RuleMatch {
+        switch self {
+        case .pattern(_, let stripPath): .pattern(text, stripPath: stripPath)
+        case .regex(_, let hosts, let stripPrefix): .regex(text, hosts: hosts, stripPrefix: stripPrefix)
+        }
+    }
 }
 
 public enum RuleTarget: Equatable, Sendable {

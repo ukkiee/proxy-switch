@@ -95,10 +95,26 @@ public struct RuleForm: Equatable, Sendable {
     /// Kept from the rule being edited; groups are set with pxs.
     public var group: String?
     public var enabled = true
+    /// The rule the form was filled from. The saved rule starts as a copy of
+    /// it, so what the form has no field for is kept as it is.
+    public var base: Rule?
+    /// The rule this form duplicates. Saving on its pattern is refused: the
+    /// copy would sit behind it on the same requests.
+    public var duplicating: Rule?
 
     public init() {}
 
+    /// The add screen filled with every setting of `rule`, for a new rule.
+    /// The name is left out: names are unique and the panel has no field to
+    /// change one in, so a kept name could never be saved.
+    public init(duplicating rule: Rule) {
+        self.init(rule: rule)
+        name = nil
+        duplicating = rule
+    }
+
     public init(rule: Rule) {
+        base = rule
         switch rule.match {
         case .pattern(let text, let stripPath):
             pattern = text
@@ -213,14 +229,26 @@ public enum RuleFormCheck {
                 match = .pattern(form.pattern, stripPath: stripping && form.strip)
             }
             // A placeholder target lets the other checks run while the target is wrong.
-            return Rule(id: id, name: form.name, note: RuleBook.normalizedNote(form.note), enabled: form.enabled, source: source, match: match, target: target ?? .passthrough,
-                        keepHost: mode.uses(.keepHost) && form.keepHost, rewriteOrigin: mode.uses(.rewriteOrigin) && form.rewriteOrigin, headers: headers,
-                        cors: mode.uses(.cors) && form.cors, cacheOff: mode.uses(.cacheOff) && form.cacheOff,
-                        responseHeaders: mode.uses(.responseHeaders) ? form.responseHeaders : [],
-                        keepResponseAddresses: mode.uses(.keepResponseAddresses) && form.keepResponseAddresses,
-                        delayMilliseconds: mode.uses(.delay) ? form.delayMilliseconds : nil,
-                        forcedStatus: mode.uses(.forcedStatus) ? form.forcedStatus : nil,
-                        forcedBody: mode.uses(.forcedBody) ? form.forcedBody : nil, group: form.group)
+            var rule = form.base ?? Rule(id: id, match: match, target: .passthrough)
+            rule.id = id
+            rule.name = form.name
+            rule.note = RuleBook.normalizedNote(form.note)
+            rule.enabled = form.enabled
+            rule.source = source
+            rule.match = match
+            rule.target = target ?? .passthrough
+            rule.keepHost = mode.uses(.keepHost) && form.keepHost
+            rule.rewriteOrigin = mode.uses(.rewriteOrigin) && form.rewriteOrigin
+            rule.headers = headers
+            rule.cors = mode.uses(.cors) && form.cors
+            rule.cacheOff = mode.uses(.cacheOff) && form.cacheOff
+            rule.responseHeaders = mode.uses(.responseHeaders) ? form.responseHeaders : []
+            rule.keepResponseAddresses = mode.uses(.keepResponseAddresses) && form.keepResponseAddresses
+            rule.delayMilliseconds = mode.uses(.delay) ? form.delayMilliseconds : nil
+            rule.forcedStatus = mode.uses(.forcedStatus) ? form.forcedStatus : nil
+            rule.forcedBody = mode.uses(.forcedBody) ? form.forcedBody : nil
+            rule.group = form.group
+            return rule
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
             RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)
@@ -236,6 +264,9 @@ public enum RuleFormCheck {
         for reason in found {
             let (field, message) = describe(reason)
             errors.add(field, message)
+        }
+        if let original = form.duplicating, RuleBook.sameMatch(original, rule) {
+            errors.add(.pattern, Copy.duplicateSamePattern)
         }
         return errors.isEmpty ? .success(rule) : .failure(errors)
     }

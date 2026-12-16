@@ -12,7 +12,7 @@ public struct ControlService: Sendable {
     }
 
     public static let commands: [String] = [
-        "status", "on", "off", "restore", "map", "unmap", "rules.list", "rules.enable", "rules.disable", "rules.move", "rules.set",
+        "status", "on", "off", "restore", "map", "unmap", "rules.list", "rules.enable", "rules.disable", "rules.move", "rules.set", "rules.copy",
         "log", "log.clear", "doctor", "export", "import", "groups.list", "groups.use", "groups.off", "phone.on", "phone.off", "phone.status",
     ]
 
@@ -158,6 +158,12 @@ public struct ControlService: Sendable {
             try arguments.finish()
             guard change != RuleUpdate() else { throw ControlError(.usage, "rules set needs at least one change") }
             return .object(["rule": JSONValue(encoding: try await controller.update(reference, change).get())])
+        case "rules.copy":
+            let reference = try arguments.requiredString("rule")
+            let pattern = try arguments.requiredString("pattern")
+            let name = try arguments.string("name")
+            try arguments.finish()
+            return .object(["rule": JSONValue(encoding: try await controller.copy(reference, pattern: pattern, name: name).get())])
         case "groups.list":
             try arguments.finish()
             return .object(["groups": .array(RuleGroups.groups(await controller.status().rules).map(Self.groupJSON))])

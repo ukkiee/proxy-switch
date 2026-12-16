@@ -42,7 +42,22 @@ struct RuleFormScreen: View {
 
     var body: some View {
         ScreenFrame {
-            SubscreenHeader(title: isEditing ? Copy.editTitle : Copy.addTitle) { store.back() }
+            SubscreenHeader(title: isEditing ? Copy.editTitle : Copy.addTitle) {
+                store.back()
+            } trailing: {
+                // Up here, away from delete and save: a rarer action that
+                // leaves the edited rule as it is.
+                if isEditing {
+                    Button { store.openDuplicate() } label: {
+                        Label(Copy.duplicate, systemImage: "plus.square.on.square")
+                            .font(.callout)
+                    }
+                    .buttonStyle(HoverButtonStyle(inset: 4))
+                    .help(Copy.duplicateHelp)
+                    .accessibilityLabel(Copy.duplicateRule)
+                    .accessibilityHint(Copy.duplicateHelp)
+                }
+            }
         } middle: {
             ScrollViewReader { proxy in
                 let reveal = FormReveal(proxy: proxy, reduceMotion: reduceMotion)
@@ -88,7 +103,8 @@ struct RuleFormScreen: View {
                     ModeSwitch(label: Copy.patternModeLabel, off: Copy.patternModeAddress, on: Copy.patternModeRegex, isOn: $store.form.useRegex)
                 }
                 TextField(store.form.useRegex ? Copy.regexPlaceholder : Copy.patternPlaceholder, text: $store.form.pattern)
-                    .panelField(label: Copy.patternLabel)
+                    // A duplicate is saved only on a new pattern, so the keys start there.
+                    .panelField(label: Copy.patternLabel, focusedOnAppear: store.form.duplicating != nil)
                     .font(.system(.body, design: store.form.useRegex ? .monospaced : .default))
                 ForEach(store.formErrors.of(.pattern), id: \.self) { ErrorLine($0) }
             }
@@ -447,6 +463,7 @@ private struct PanelField: ViewModifier {
     let label: String
     var hint: String?
     var vertical: CGFloat = 6
+    var focusedOnAppear = false
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
@@ -464,12 +481,18 @@ private struct PanelField: ViewModifier {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(focused ? BrandColor.color : Color.primary.opacity(0.14), lineWidth: 1)
             }
+            .onAppear {
+                // A turn later: focus set while the screen is still being built is dropped.
+                if focusedOnAppear { DispatchQueue.main.async { focused = true } }
+            }
     }
 }
 
 extension View {
     /// `hint` is the help line under the field, which `FieldNotes` keeps from VoiceOver.
-    func panelField(label: String, hint: String? = nil) -> some View { modifier(PanelField(label: label, hint: hint)) }
+    func panelField(label: String, hint: String? = nil, focusedOnAppear: Bool = false) -> some View {
+        modifier(PanelField(label: label, hint: hint, focusedOnAppear: focusedOnAppear))
+    }
     /// As tall as a segmented switch, to sit in one row with it.
     func compactPanelField(label: String) -> some View { modifier(PanelField(label: label, vertical: 3)) }
 }

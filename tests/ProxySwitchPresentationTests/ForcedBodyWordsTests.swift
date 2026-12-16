@@ -17,6 +17,16 @@ import Testing
         #expect(saved.forcedStatus == 503)
     }
 
+    // The saved rule starts from the opened one, so a body left behind on a
+    // passthrough would be refused by Core and the switch could not be saved.
+    @Test func aPassthroughSavesWithoutTheBody() throws {
+        var form = RuleForm(rule: rule)
+        form.targetMode = .passthrough
+        let saved = try RuleFormCheck.check(form, id: rule.id, source: .app, others: []).get()
+        #expect(saved.forcedBody == nil)
+        #expect(saved.forcedStatus == nil)
+    }
+
     @Test func theSetWithPxsLineNamesTheBodyAndItsSize() {
         Language.$bound.withValue(.english) {
             #expect(RuleForm(rule: rule).setWithPxsNote == "Set with pxs: forced 503, body (23 bytes)")

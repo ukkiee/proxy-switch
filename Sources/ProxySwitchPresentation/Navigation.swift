@@ -33,6 +33,14 @@ public struct PanelNavigation: Equatable, Sendable {
         stack.removeLast()
     }
 
+    /// The top screen gives way to `screen`, as a step forward: going back
+    /// lands where the top one would have.
+    public mutating func replaceTop(with screen: PanelScreen) {
+        guard stack.count > 1 else { return push(screen) }
+        isForward = true
+        stack[stack.count - 1] = screen
+    }
+
     /// The panel closed: a rule form stays, so the next opening carries on
     /// with what was typed; any other screen goes back to the main one.
     public mutating func panelClosed() {

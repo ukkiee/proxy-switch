@@ -429,11 +429,20 @@ func allCases() -> [RenderCase] { [
         }
     },
     // A forced status with a set body: the Advanced line names the body and its size.
-    RenderCase(name: "09c-edit-forced-body", height: .underCap) {
+    RenderCase(name: "09d-edit-forced-body", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.standInRules)) { store in
             store.openEdit("s-2")
             store.form.forcedBody = #"{"error":"session_expired","message":"Please sign in again."}"#
             store.form.showsAdvanced = true
+        }
+    },
+    // "복제" from the edit screen: the add screen with every setting filled
+    // in, saved on the original's pattern, so the pattern field says to change it.
+    RenderCase(name: "09c-duplicate-same-pattern", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.openEdit("r-2")
+            store.openDuplicate()
+            store.formErrors.add(.pattern, Copy.duplicateSamePattern)
         }
     },
     RenderCase(name: "10-settings") {

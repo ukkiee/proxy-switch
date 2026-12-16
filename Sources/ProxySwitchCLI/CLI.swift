@@ -84,6 +84,7 @@ public enum CLIParser {
            pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers] [--allow-body]]
            pxs off | pxs status | pxs log [clear] | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
+           pxs rules copy <rule> <pattern> [--name N]
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
                                 [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
@@ -103,6 +104,8 @@ public enum CLIParser {
     its Content-Type is a --response-header Content-Type=… if given, else application/json for a JSON object or array and
     text/plain; charset=utf-8 for anything else. --no-status takes the body off too
     a project rules file needs --allow-remote for another server, --allow-headers for headers, --allow-body for a set body
+    rules copy adds a rule with every setting of <rule> on another pattern (another regex for a regex rule), on or off as <rule> is;
+    the copy has no name unless --name gives one, and a rule in its group already on that pattern is a conflict
     ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
     on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
     group use switches the group's rules on and every other group's rules off in one save; rules in no group stay as they are.
@@ -248,7 +251,7 @@ public enum CLIParser {
     }
 
     private static func parseRules(_ tail: [String]) throws(ControlError) -> CLICommand {
-        guard let sub = tail.first else { throw ControlError(.usage, "rules needs list, enable, disable, move or set") }
+        guard let sub = tail.first else { throw ControlError(.usage, "rules needs list, enable, disable, move, set or copy") }
         let rest = Array(tail.dropFirst())
         switch sub {
         case "list":
@@ -261,6 +264,11 @@ public enum CLIParser {
             let flags = try Flags(rest, positional: 2)
             guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
             return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
+        case "copy":
+            let flags = try Flags(rest, positional: 2, values: ["--name"])
+            var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0]), "pattern": .string(flags.positionals[1])]
+            if let name = flags.value("--name") { arguments["name"] = .string(name) }
+            return .request(ControlRequest(command: "rules.copy", arguments: arguments))
         case "set":
             let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note", "--delay", "--status", "--group",
                                                                 "--response-body", "--response-body-file"],
@@ -635,6 +643,8 @@ public enum PXSCLI {
             environment.out(rules.isEmpty ? "no rules" : rules.enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" }.joined(separator: "\n"))
         case "rules.enable", "rules.disable", "rules.set":
             environment.out(ruleLine(result["rule"]))
+        case "rules.copy":
+            environment.out("added " + ruleLine(result["rule"]))
         case "groups.list":
             let groups = result["groups"]?.array ?? []
             environment.out(groups.isEmpty ? "no groups; pxs map --group or pxs rules set --group puts a rule in one" : groups.map(groupLine).joined(separator: "\n"))

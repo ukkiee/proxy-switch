@@ -386,6 +386,13 @@ public enum Copy {
     public static var save: String { t("저장", "Save") }
     public static var cancel: String { t("취소", "Cancel") }
     public static var delete: String { t("규칙 삭제", "Delete rule") }
+    public static var duplicate: String { t("복제", "Duplicate") }
+    /// VoiceOver's name for the edit screen's "복제", which shows no object.
+    public static var duplicateRule: String { t("규칙 복제", "Duplicate rule") }
+    public static var duplicateHelp: String { t("이 규칙의 설정을 그대로 채운 새 규칙을 열어요", "Opens a new rule with this rule’s settings filled in") }
+    public static var duplicateSamePattern: String {
+        t("복제한 규칙과 패턴이 같아요. 다른 패턴을 넣어 주세요", "This is the pattern of the rule you duplicated. Enter a different one")
+    }
     public static var back: String { t("뒤로", "Back") }
     public static var ruleOn: String { t("이 규칙 켜기", "Turn on this rule") }
 

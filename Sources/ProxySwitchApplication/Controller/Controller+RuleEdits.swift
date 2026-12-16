@@ -36,6 +36,21 @@ extension Controller {
         }
     }
 
+    /// `pxs rules copy`: the copy goes through the same checks as every
+    /// save, and routing stays as it is, as for the panel's "추가".
+    public func copy(_ reference: String, pattern: String, name: String?) async -> Result<Rule, ControlError> {
+        await change {
+            let copied: (ConfigFile, Rule)
+            do throws(ControlError) {
+                copied = try RuleEdits.copy(reference, pattern: pattern, name: name, into: config, newID: env.newID)
+            } catch {
+                return .failure(error)
+            }
+            if case .failure(let error) = await commit(copied.0, save: true) { return .failure(error) }
+            return .success(copied.1)
+        }
+    }
+
     public func unmap(_ reference: String) async -> Result<Rule, ControlError> {
         await change {
             var rules = config.rules

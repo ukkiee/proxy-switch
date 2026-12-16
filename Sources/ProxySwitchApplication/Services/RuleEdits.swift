@@ -166,6 +166,38 @@ public enum RuleEdits {
         return (config.replacing(rules: rules), rule, .added)
     }
 
+    /// `pxs rules copy`: the rule `reference` names, copied whole onto
+    /// `pattern` (a regex rule's: another regex) and added at the end, on or
+    /// off as the original is. Only a rule in the settings file is found, as
+    /// for every other edit: project rules live in their own file. A copy on
+    /// the match of a rule in its group is a conflict: one of the two would
+    /// never be reached. Another group's rule on that match is judged as
+    /// `map` judges it.
+    public static func copy(_ reference: String, pattern: String, name: String?, into config: ConfigFile,
+                            newID: () -> String) throws(ControlError) -> (ConfigFile, Rule) {
+        let rules = config.rules
+        let original = rules[try find(reference, in: rules)]
+        let copy = original.copy(id: newID(), match: original.match.replacingPattern(with: pattern), name: name, source: .cli)
+        let problems = RuleBook.problems(in: ConfigFile(rules: [copy]))
+        guard problems.isEmpty else {
+            throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))
+        }
+        if let clash = rules.first(where: { $0.group == copy.group && RuleBook.sameMatch($0, copy) }) {
+            throw ControlError(.ruleConflict, "another rule has this pattern; give the copy another one", detail: .object(["existing": summary(clash)]))
+        }
+        if let name, let holder = rules.first(where: { $0.name == name }) {
+            throw ControlError(.ruleConflict, "another rule has this name", detail: .object(["existing": summary(holder)]))
+        }
+        if copy.enabled {
+            let blocking = RuleGroups.onInOtherGroups(sameMatchAs: copy, in: rules)
+            guard blocking.isEmpty else {
+                throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: copy.group, in: rules),
+                                   detail: .object(["existing": .array(blocking.map(summary))]))
+            }
+        }
+        return (config.replacing(rules: rules + [copy]), copy)
+    }
+
     /// The one rule `reference` names: an id, a name, or a pattern written
     /// in any form that reads the same.
     public static func find(_ reference: String, in rules: [Rule]) throws(ControlError) -> Int {
