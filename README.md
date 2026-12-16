@@ -49,7 +49,7 @@ When you add a rule, the ports your dev servers are listening on show up under T
 
 "Turn off automatically" in Settings turns the proxy off after the time you choose. It is set to Never by default.
 
-The clock button at the bottom of the panel opens Recent requests: each request's result, where it was sent, and the rule that took it. New requests come in on their own while the screen is open; the pause button stops that, and while you read an opened row or a scrolled list they wait under "N new" instead of moving the list. Type part of an address to find it, show only Problems or the requests that Matched a rule, and click a row for its details, such as the full address and why it failed. In the details, click the rule's name to see only its requests, "Edit this rule" to change it, or, for a request no rule took, "Add a rule for this address" to start one for its host. The line above the list counts what it shows, and the ⋯ menu sorts the slowest first or clears the log.
+The clock button at the bottom of the panel opens Recent requests. Each row shows the request's result, where it was sent, and the rule that took it, and the list updates on its own while the screen is open. Search, filter, and sort the list, and open a row to add a rule for its address or edit the rule that took it.
 
 ![Recent requests](docs/images/log.png)
 
