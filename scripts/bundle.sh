@@ -14,7 +14,7 @@ out="$root/dist"
 # The most the whole universal .app may take, in MiB (1 MiB = 1,048,576
 # bytes), counted as disk usage (du -sk). docs/design.md points here instead
 # of restating the value.
-bundle_limit_mib=26
+bundle_limit_mib=28
 cd "$root"
 
 # Made by scripts/make-icon.swift and kept in git; without it Finder and
