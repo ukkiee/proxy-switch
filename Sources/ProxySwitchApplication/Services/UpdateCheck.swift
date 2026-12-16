@@ -243,7 +243,6 @@ public enum UpdateCheck {
 
 /// What the app keeps between checks, in its own settings (not the rules file).
 public struct UpdateCheckRecord: Equatable, Sendable {
-    public var enabled = true
     /// The last check that got an answer.
     public var lastChecked: Date?
     /// The latest failed attempt since `lastChecked`.
@@ -256,9 +255,8 @@ public struct UpdateCheckRecord: Equatable, Sendable {
     /// Dismissed with Skip: not told again, while a later version still is.
     public var skipped: ReleaseVersion?
 
-    public init(enabled: Bool = true, lastChecked: Date? = nil, lastFailed: Date? = nil, failures: Int = 0, notBefore: Date? = nil,
+    public init(lastChecked: Date? = nil, lastFailed: Date? = nil, failures: Int = 0, notBefore: Date? = nil,
                 latest: LatestRelease? = nil, skipped: ReleaseVersion? = nil) {
-        self.enabled = enabled
         self.lastChecked = lastChecked
         self.lastFailed = lastFailed
         self.failures = failures
@@ -290,9 +288,9 @@ public struct UpdateCheckRecord: Equatable, Sendable {
     }
 
     /// The release to tell about: newer than this app and than a skipped
-    /// version, while checking is on.
+    /// version.
     public func notice(current: ReleaseVersion) -> LatestRelease? {
-        guard enabled, let latest, latest.version > current else { return nil }
+        guard let latest, latest.version > current else { return nil }
         if let skipped, latest.version <= skipped { return nil }
         return latest
     }
@@ -329,7 +327,6 @@ public enum UpdateSchedule {
     }
 
     public static func isDue(_ record: UpdateCheckRecord, now: Date) -> Bool {
-        guard record.enabled else { return false }
         // A clock set back leaves the stored time in the future: due, rather than silent until then.
         if let failed = record.lastFailed {
             let wait = max(retryDelay(afterFailures: record.failures), record.notBefore.map { $0.timeIntervalSince(failed) } ?? 0)
@@ -341,8 +338,6 @@ public enum UpdateSchedule {
 }
 
 public enum UpdateCheckRun: Equatable, Sendable {
-    /// Checking is turned off: nothing was sent.
-    case off
     case notDue
     case ran(UpdateCheckOutcome)
 }
@@ -358,7 +353,6 @@ public struct UpdateChecker: Sendable {
     }
 
     public func runIfDue(_ record: UpdateCheckRecord, now: Date) async -> UpdateCheckRun {
-        guard record.enabled else { return .off }
         guard UpdateSchedule.isDue(record, now: now) else { return .notDue }
         return .ran(UpdateCheck.outcome(of: await feed.fetch(UpdateCheck.request(appVersion: current)), current: current))
     }
