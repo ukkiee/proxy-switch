@@ -72,7 +72,14 @@ pxs off                       # 끄기
 
 `--delay MS` 를 붙이면 대상에 보내기 전에 그만큼 기다리고(최대 60000), `--status CODE` 를 붙이면 대상에 보내지 않고 그 상태 코드를 빈 본문으로 돌려줍니다. 느리거나 실패하는 서버를 흉내 낼 때 씁니다. 두 옵션도 "실서버 유지" 규칙에는 적용되지 않습니다.
 
-본문까지 정해서 돌려주려면 `--response-body TEXT` 나 `--response-body-file PATH` 를 함께 붙입니다(UTF-8, 64KB까지). JSON 객체나 배열이면 `application/json`, 나머지는 일반 텍스트로 나가고, `--response-header Content-Type=…` 을 주면 그 값을 씁니다. `pxs rules set --no-response-body` 는 본문만, `--no-status` 는 둘 다 지웁니다.
+본문까지 정해서 돌려주려면 `--response-body TEXT` 나 `--response-body-file PATH` 를 함께 붙입니다(UTF-8, 64KB까지). JSON 객체나 배열이면 `application/json`, 나머지는 일반 텍스트로 나가고, `--response-header Content-Type=…` 을 주면 그 값을 씁니다. `pxs rules set --no-response-body` 는 본문만, `--no-status` 는 둘 다 지웁니다. 모든 규칙의 본문을 합쳐 256KB까지 둘 수 있습니다.
+
+규칙을 일부 메서드에만 걸려면 `--method` 를 붙입니다(거듭 붙이거나 쉼표로 잇습니다). 다른 메서드의 요청은 다음 규칙으로 넘어가므로, 한 경로에 조회용 규칙과 저장용 규칙을 따로 둘 수 있습니다. 브라우저의 CORS 사전 요청은 묻는 메서드의 규칙을 따릅니다. 같은 패턴의 두 규칙이 같은 메서드를 함께 가질 수는 없습니다. `pxs rules set --no-method` 는 다시 모든 메서드에 겁니다.
+
+```sh
+pxs map app.example.com/api 3000 --method GET,HEAD           # 조회는 개발 서버로
+pxs map app.example.com/api 3000 --method POST --status 500  # 저장은 실패로
+```
 
 ```sh
 pxs ports                                   # 개발 서버가 열어 둔 포트 보기

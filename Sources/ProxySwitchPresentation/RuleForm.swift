@@ -90,6 +90,8 @@ public struct RuleForm: Equatable, Sendable {
     public var forcedStatus: Int?
     /// Set with pxs, like `responseHeaders`.
     public var forcedBody: String?
+    /// Set with pxs only: `Rule.methods`, kept through `base` on save.
+    public var methods: Set<RuleMethod>?
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
     /// Kept from the rule being edited; groups are set with pxs.
@@ -141,6 +143,7 @@ public struct RuleForm: Equatable, Sendable {
         delayMilliseconds = rule.delayMilliseconds
         forcedStatus = rule.forcedStatus
         forcedBody = rule.forcedBody
+        methods = rule.methods
         name = rule.name
         group = rule.group
         note = rule.note ?? ""
@@ -155,7 +158,8 @@ public struct RuleForm: Equatable, Sendable {
                         keepsAddresses: targetMode.uses(.keepResponseAddresses) && keepResponseAddresses,
                         delayMilliseconds: targetMode.uses(.delay) ? delayMilliseconds : nil,
                         forcedStatus: targetMode.uses(.forcedStatus) ? forcedStatus : nil,
-                        forcedBodyBytes: targetMode.uses(.forcedBody) ? forcedBody?.utf8.count : nil)
+                        forcedBodyBytes: targetMode.uses(.forcedBody) ? forcedBody?.utf8.count : nil,
+                        methods: methods.map(RuleMethod.text))
     }
 
     /// Whether the panel's field for `option` holds something set. Path
@@ -248,10 +252,11 @@ public enum RuleFormCheck {
             rule.forcedStatus = mode.uses(.forcedStatus) ? form.forcedStatus : nil
             rule.forcedBody = mode.uses(.forcedBody) ? form.forcedBody : nil
             rule.group = form.group
+            rule.methods = form.methods
             return rule
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
-            RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)
+            RuleBook.saveProblems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)
         }
         var rule = built(stripping: true)
         var found = problems(of: rule)
@@ -293,7 +298,7 @@ public enum RuleFormCheck {
         case .headerValueMissing(let name): (.headers, Copy.headerValueMissing(name))
         // The panel has no fields for these; they come from pxs or a file.
         case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed,
-             .forcedStatusNeedsHeader, .forcedBody: (.general, Copy.ruleProblem(reason))
+             .forcedStatusNeedsHeader, .forcedBody, .methodsEmpty, .forcedBodiesTooLarge: (.general, Copy.ruleProblem(reason))
         }
     }
 }

@@ -114,7 +114,7 @@ public struct ConfigStore: Sendable {
     /// Checks the rules, then writes a temporary file and renames it over the
     /// old one, so a reader sees the old file or the new one, never part of either.
     public func save(_ config: ConfigFile) throws(ConfigSaveError) {
-        let problems = RuleBook.problems(in: config)
+        let problems = RuleBook.saveProblems(in: config)
         guard problems.isEmpty else { throw .invalidRules(problems) }
         let data = config.encoded()
         let temporary = newTemporaryPath()

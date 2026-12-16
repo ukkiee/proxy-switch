@@ -179,6 +179,9 @@ public enum Copy {
         case .forcedStatusNotAllowed: forcedStatusNotAllowed
         case .forcedStatusNeedsHeader(let name): forcedStatusNeedsHeader(name)
         case .forcedBody(let problem): forcedBodyProblem(problem)
+        case .methodsEmpty: t("메서드를 하나 이상 정해야 해요", "Name at least one method")
+        case .forcedBodiesTooLarge:
+            t("응답 본문은 모두 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요", "Response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit))")
         }
     }
 
@@ -314,6 +317,10 @@ public enum Copy {
     public static func delaySetWithPxs(_ milliseconds: Int) -> String {
         t("대상에 보내기 전에 \(delayLength(milliseconds)) 기다려요 (pxs 로 설정)", "Waits \(delayLength(milliseconds)) before asking the target (set with pxs)")
     }
+    public static func methodsSetWithPxs(_ methods: String) -> String {
+        t("\(methods) 요청에만 적용해요 (pxs 로 설정)", "Only for \(methods) requests (set with pxs)")
+    }
+    public static func methodsPhrase(_ methods: String) -> String { t("\(methods) 요청만", "\(methods) only") }
     public static func forcedStatusSetWithPxs(_ status: Int) -> String {
         t("대상에 보내지 않고 \(status) 로 답해요 (pxs 로 설정)", "Answers \(status) without asking the target (set with pxs)")
     }
@@ -329,9 +336,13 @@ public enum Copy {
     /// One line for everything only pxs sets: Advanced has no room for two.
     /// One setting gets its sentence; more are listed after one label.
     public static func setWithPxs(responseHeaders count: Int, keepsAddresses: Bool, delayMilliseconds: Int? = nil, forcedStatus: Int? = nil,
-                                  forcedBodyBytes: Int? = nil) -> String? {
+                                  forcedBodyBytes: Int? = nil, methods: String? = nil) -> String? {
         var sentences: [String] = []
         var parts: [String] = []
+        if let methods {
+            sentences.append(methodsSetWithPxs(methods))
+            parts.append(methodsPhrase(methods))
+        }
         if count > 0 {
             sentences.append(responseHeadersSetWithPxs(count))
             parts.append(t("응답 헤더 \(count)개", count == 1 ? "1 response header" : "\(count) response headers"))

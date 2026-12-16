@@ -49,7 +49,7 @@ import Testing
     }
 
     func head(_ rule: Rule) throws -> [HTTPHeaderField] {
-        let decided = try forwarding(try book([rule]).decide(try request("https://app.example.com/x")))
+        let decided = try forwarding(try book([rule]).decide(try request("https://app.example.com/x"), method: "GET", headers: []))
         #expect(decided.forcedBody == rule.forcedBody)
         return decided.response.forcedAnswer(status: try #require(decided.forcedStatus), body: decided.forcedBody, requestHeaders: [])
     }

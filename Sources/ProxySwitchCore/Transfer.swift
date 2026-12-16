@@ -93,7 +93,10 @@ public struct ImportPlan: Equatable, Sendable {
             }
             // Rules in different groups may share a match: switching groups is
             // how one site is sent to one target or another.
-            if let clash = kept.first(where: { $0.matchKey == candidate.matchKey && $0.rule.group == candidate.rule.group }) {
+            if let clash = kept.first(where: {
+                $0.matchKey == candidate.matchKey && RuleBook.methodsOverlap($0.rule.methods, candidate.rule.methods)
+                    && $0.rule.group == candidate.rule.group
+            }) {
                 conflicts.append(ImportConflict(incoming: candidate.rule, existing: clash.rule, reason: .sameMatchDifferentRule))
                 continue
             }
@@ -133,13 +136,14 @@ private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
     return rule
 }
 
-/// Same match, group, target, path stripping, PAC hosts, Host and Origin
+/// Same match, methods, group, target, path stripping, PAC hosts, Host and Origin
 /// options, headers, CORS, cache off, response headers, kept response
 /// addresses, delay, forced status and forced body. A request header the
 /// incoming rule has no value for matches any value; response headers always
 /// carry theirs.
 private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool {
     guard current.matchKey == incoming.matchKey,
+          current.rule.methods == incoming.rule.methods,
           current.rule.group == incoming.rule.group,
           current.target == incoming.target,
           current.stripPrefix == incoming.stripPrefix,

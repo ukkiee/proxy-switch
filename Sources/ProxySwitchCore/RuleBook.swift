@@ -59,6 +59,13 @@ public struct RuleProblem: Equatable, Sendable {
         case forcedStatusNeedsHeader(String)
         /// A forced body the rule may not carry, and why.
         case forcedBody(ForcedBodyProblem)
+        /// A method list with no method in it: the rule could match nothing.
+        case methodsEmpty
+        /// This rule's forced body takes the forced bodies of the list, counted
+        /// from the top, over `RuleBook.forcedBodyTotalLimit`. Each body may be
+        /// within `forcedBodyLimit`; it is the list that is too large.
+        /// Only a save makes this check (`RuleBook.saveProblems`).
+        case forcedBodiesTooLarge
     }
 }
 
@@ -194,6 +201,18 @@ public struct RuleBook: Sendable {
     /// control socket with every rule list, so it stays small.
     public static let forcedBodyLimit = 64 * 1024
 
+    /// The largest sum of every forced body in one list (the settings file,
+    /// and with project rules on, the two together), in UTF-8 bytes. Our own
+    /// limit, set by the control socket's one-line limit
+    /// (`ControlSocketServer.lineLimit` in Adapters, whose tests hold the two
+    /// together). The longest line that carries bodies is `map`'s answer:
+    /// the new rule and the status with every rule, so the sum plus one more
+    /// body. JSON writes a control character as \u00XX, 6 bytes for 1, and an
+    /// export's file, a JSON text sent as a JSON string, writes it as 7. So
+    /// 7 × (this + `forcedBodyLimit`) must stay under half the line limit,
+    /// leaving the rest for every other field.
+    public static let forcedBodyTotalLimit = 4 * forcedBodyLimit
+
     /// Statuses that must not carry content: 204 (RFC 9110 15.3.5) and 205 (15.3.6).
     public static let forcedStatusesWithoutBody: Set<Int> = [204, 205]
 
@@ -236,11 +255,42 @@ public struct RuleBook: Sendable {
         compileAll(config.rules, allowingMissingHeaderValues: false).1
     }
 
-    /// Whether the two rules' patterns or regexes read the same, as import,
-    /// `pxs map` and groups compare them. False when either fails its checks.
+    /// `problems(in:)` and the limits on a list as a whole, which only a save
+    /// makes: a file saved before a limit existed still loads and routes, and
+    /// only a change that keeps it over the limit is refused.
+    public static func saveProblems(in config: ConfigFile) -> [RuleProblem] {
+        problems(in: config) + totalProblems(config.rules)
+    }
+
+    /// `forcedBodiesTooLarge` on the rule whose body takes the running sum
+    /// over `forcedBodyTotalLimit`, or nothing.
+    public static func totalProblems(_ rules: [Rule]) -> [RuleProblem] {
+        var total = 0
+        for (index, rule) in rules.enumerated() {
+            guard let body = rule.forcedBody else { continue }
+            total += body.utf8.count
+            if total > forcedBodyTotalLimit { return [RuleProblem(index: index, id: rule.id, reason: .forcedBodiesTooLarge)] }
+        }
+        return []
+    }
+
+    /// Whether the two rules could take the same request: their patterns or
+    /// regexes read the same and their methods overlap. Import, `pxs map`,
+    /// `pxs rules copy`, groups and the panel's duplicate compare rules so.
+    /// False when either fails its checks.
     public static func sameMatch(_ one: Rule, _ other: Rule) -> Bool {
         guard let key = matchKey(one) else { return false }
-        return matchKey(other) == key
+        return matchKey(other) == key && methodsOverlap(one.methods, other.methods)
+    }
+
+    /// nil is every method, so it overlaps any list. Overlap is judged without
+    /// order: a rule for every method above a POST rule on the same match
+    /// would hide it, and one below it would take what the POST rule leaves,
+    /// which reads as the same pattern twice. Lists that share no method
+    /// never take the same request, so both are reached in either order.
+    public static func methodsOverlap(_ one: Set<RuleMethod>?, _ other: Set<RuleMethod>?) -> Bool {
+        guard let one, let other else { return true }
+        return !one.isDisjoint(with: other)
     }
 
     static func matchKey(_ rule: Rule) -> String? {
@@ -268,6 +318,7 @@ public struct RuleBook: Sendable {
         if let name = rule.name, !isValidName(name) { reasons.append(.nameInvalid) }
         if let note = rule.note, !isValidNote(note) { reasons.append(.noteInvalid) }
         if let group = rule.group, !RuleGroups.isValidName(group) { reasons.append(.groupInvalid) }
+        if rule.methods?.isEmpty == true { reasons.append(.methodsEmpty) }
 
         var matcher: Matcher?
         var matchKey = ""

@@ -72,7 +72,14 @@ pxs off                       # turn off
 
 They also take `--delay MS` (up to 60000) to wait before asking the target, and `--status CODE` to answer with that status and an empty body without asking the target. Use them to try out a slow or failing server. Neither applies to "Original" rules.
 
-To answer with a body too, add `--response-body TEXT` or `--response-body-file PATH` (UTF-8, up to 64 KB). A JSON object or array goes out as `application/json` and anything else as plain text, unless you set `--response-header Content-Type=…`. `pxs rules set --no-response-body` removes the body, and `--no-status` removes both.
+To answer with a body too, add `--response-body TEXT` or `--response-body-file PATH` (UTF-8, up to 64 KB). A JSON object or array goes out as `application/json` and anything else as plain text, unless you set `--response-header Content-Type=…`. `pxs rules set --no-response-body` removes the body, and `--no-status` removes both. The bodies of all your rules can add up to 256 KB.
+
+To apply a rule to some methods only, add `--method` (repeat it or join with commas). Requests with other methods go on to the next rule, so one path can have a rule for reads and another for writes. A browser's CORS preflight follows the rule of the method it asks about. Two rules on the same pattern must not share a method. `pxs rules set --no-method` applies the rule to every method again.
+
+```sh
+pxs map app.example.com/api 3000 --method GET,HEAD           # reads go to the dev server
+pxs map app.example.com/api 3000 --method POST --status 500  # saves fail
+```
 
 ```sh
 pxs ports                                   # ports your dev servers are listening on

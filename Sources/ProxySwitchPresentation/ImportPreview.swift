@@ -61,6 +61,7 @@ public struct ImportPreview: Equatable, Sendable {
     private static func line(_ rule: Rule, note: String?, current: String?) -> Line {
         let scope = RuleScope(rule)
         var options: [String] = []
+        if let methods = scope.methods { options.append(Copy.methodsPhrase(RuleMethod.text(methods))) }
         if scope.keepHost { options.append(Copy.keepHost) }
         if scope.rewriteOrigin { options.append(Copy.importRewritesOrigin) }
         if let strip = scope.stripPath { options.append(Copy.importStrips(strip)) }

@@ -15,7 +15,7 @@ import Testing
     }
 
     func plan(_ rules: [Rule], _ url: String = "https://api.example.com/v1/items") throws -> Forwarding {
-        try forwarding(book(rules).decide(try request(url)))
+        try forwarding(book(rules).decide(try request(url), method: "GET", headers: []))
     }
 
     func origin(_ value: String) -> [HTTPHeaderField] { [HTTPHeaderField(name: "Origin", value: value)] }

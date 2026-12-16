@@ -80,16 +80,18 @@ public enum CLIParser {
     usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
                    [--cors] [--cache-off] [--response-header K=V ...] [--keep-addresses] [--delay MS] [--status CODE]
                    [--response-body TEXT | --response-body-file PATH] [--regex --host H ... [--strip-prefix /p]] [--group G]
+                   [--method M ...]
            pxs unmap <pattern|name|id>
            pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers] [--allow-body]]
            pxs off | pxs status | pxs log [clear] | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
-           pxs rules copy <rule> <pattern> [--name N]
+           pxs rules copy <rule> <pattern> [--name N] [--method M ...]
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
                                 [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
                                 [--keep-addresses | --no-keep-addresses] [--delay MS | --no-delay] [--status CODE | --no-status]
                                 [--response-body TEXT | --response-body-file PATH | --no-response-body] [--group G | --no-group]
+                                [--method M ... | --no-method]
            pxs group list | use <group> | off <group>
            pxs phone on [--port N] | phone off | phone status
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
@@ -104,8 +106,11 @@ public enum CLIParser {
     its Content-Type is a --response-header Content-Type=… if given, else application/json for a JSON object or array and
     text/plain; charset=utf-8 for anything else. --no-status takes the body off too
     a project rules file needs --allow-remote for another server, --allow-headers for headers, --allow-body for a set body
+    --method limits the rule to these methods (\(CLIParser.methodList); repeat it or join with commas); other methods go on to the rules below.
+    a CORS preflight is matched by the method it asks about. rules on one pattern may share it when their methods share none
     rules copy adds a rule with every setting of <rule> on another pattern (another regex for a regex rule), on or off as <rule> is;
-    the copy has no name unless --name gives one, and a rule in its group already on that pattern is a conflict
+    the copy has no name unless --name gives one, and a rule in its group already on that pattern with a method in common is a conflict;
+    --method gives the copy its own methods, so it may keep the pattern
     ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
     on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
     group use switches the group's rules on and every other group's rules off in one save; rules in no group stay as they are.
@@ -154,9 +159,10 @@ public enum CLIParser {
         case "map":
             let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix", "--delay", "--status", "--group",
                                                                 "--response-body", "--response-body-file"],
-                                  repeated: ["--header", "--host", "--response-header"],
+                                  repeated: ["--header", "--host", "--response-header", "--method"],
                                   switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off", "--keep-addresses"])
             var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
+            if let methods = try methods(flags) { arguments["methods"] = methods }
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
             if let note = flags.value("--note") { arguments["note"] = .string(note) }
             if let prefix = flags.value("--strip-prefix") { arguments["stripPrefix"] = .string(prefix) }
@@ -216,6 +222,20 @@ public enum CLIParser {
         return "\(ranges) but not \(excluded); \(needs)"
     }
 
+    /// What `--method` takes, from Core's own list.
+    static var methodList: String { RuleMethod.allCases.map(\.rawValue).joined(separator: ", ") }
+
+    /// Every `--method` read by Core's reader and sent as Core writes them;
+    /// nil when none was given. Refused here, before the app is asked.
+    private static func methods(_ flags: Flags) throws(ControlError) -> JSONValue? {
+        let given = flags.all("--method")
+        guard !given.isEmpty else { return nil }
+        switch RuleMethod.parse(given) {
+        case .success(let methods): return .array(methods.sorted().map { .string($0.rawValue) })
+        case .failure(let error): throw ControlService.methodError(error)
+        }
+    }
+
     /// What `--response-body` may not go with, from Core's own list.
     static var bodilessStatuses: String {
         RuleBook.forcedStatusesWithoutBody.sorted().map(String.init).joined(separator: " or ")
@@ -265,15 +285,16 @@ public enum CLIParser {
             guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
             return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
         case "copy":
-            let flags = try Flags(rest, positional: 2, values: ["--name"])
+            let flags = try Flags(rest, positional: 2, values: ["--name"], repeated: ["--method"])
             var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0]), "pattern": .string(flags.positionals[1])]
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
+            if let methods = try methods(flags) { arguments["methods"] = methods }
             return .request(ControlRequest(command: "rules.copy", arguments: arguments))
         case "set":
             let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note", "--delay", "--status", "--group",
                                                                 "--response-body", "--response-body-file"],
-                                  repeated: ["--header", "--response-header"],
-                                  switches: ["--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
+                                  repeated: ["--header", "--response-header", "--method"],
+                                  switches: ["--no-method", "--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
                                              "--rewrite-origin", "--no-rewrite-origin", "--no-headers", "--cors", "--no-cors",
                                              "--cache-off", "--no-cache-off", "--no-response-headers", "--keep-addresses", "--no-keep-addresses",
                                              "--no-delay", "--no-status", "--no-group", "--no-response-body"])
@@ -286,6 +307,9 @@ public enum CLIParser {
             if flags.value("--group") != nil, flags.has("--no-group") { throw ControlError(.usage, "--group and --no-group together") }
             if let group = flags.value("--group") { arguments["group"] = .string(group) }
             if flags.has("--no-group") { arguments["clearGroup"] = .bool(true) }
+            if !flags.all("--method").isEmpty, flags.has("--no-method") { throw ControlError(.usage, "--method and --no-method together") }
+            if let methods = try methods(flags) { arguments["methods"] = methods }
+            if flags.has("--no-method") { arguments["clearMethods"] = .bool(true) }
             for (on, off, key) in [("--strip", "--no-strip", "strip"), ("--keep-host", "--no-keep-host", "keepHost"),
                                    ("--rewrite-origin", "--no-rewrite-origin", "rewriteOrigin"), ("--cors", "--no-cors", "cors"),
                                    ("--cache-off", "--no-cache-off", "cacheOff"), ("--keep-addresses", "--no-keep-addresses", "keepResponseAddresses")] {
@@ -793,6 +817,8 @@ public enum PXSCLI {
         case "remote": target = rule["target"]?["url"]?.string ?? ""
         default: target = "passthrough"
         }
+        let methods = (rule["methods"]?.array ?? []).compactMap(\.string)
+        let method = methods.isEmpty ? "" : methods.joined(separator: ",") + " "
         let state = rule["enabled"]?.bool == true ? "on" : "off"
         let name = rule["name"]?.string.map { " [\($0)]" } ?? ""
         let note = rule["note"]?.string.map { " \"\($0)\"" } ?? ""
@@ -807,6 +833,6 @@ public enum PXSCLI {
         let headers = (rule["responseHeaders"]?.array ?? []).compactMap { $0["name"]?.string }
         if !headers.isEmpty { response.append("response headers " + headers.joined(separator: ", ")) }
         let options = response.map { " · " + $0 }.joined()
-        return "\(match) → \(target) (\(state))\(name)\(group)\(note)\(options)"
+        return "\(method)\(match) → \(target) (\(state))\(name)\(group)\(note)\(options)"
     }
 }

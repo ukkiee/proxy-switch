@@ -281,6 +281,8 @@ public struct RuleUpdate: Equatable, Sendable {
     public var forcedBody: String??
     /// .some(nil) takes the rule out of its group.
     public var group: String??
+    /// .some(nil) takes every method again.
+    public var methods: Set<RuleMethod>??
 
     public init() {}
 }

@@ -719,6 +719,11 @@ struct RuleRowView<Handle: View>: View {
                             .foregroundStyle(.secondary)
                     } else {
                         HStack(spacing: 4) {
+                            if let methods = row.methods {
+                                Text(methods + " ·")
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
+                            }
                             Image(systemName: "arrow.turn.down.right")
                                 .font(.system(size: 9))
                                 .accessibilityHidden(true)
@@ -733,7 +738,7 @@ struct RuleRowView<Handle: View>: View {
                 .opacity(store.pendingEnabled[row.id] ?? row.enabled ? 1 : 0.55)
             }
             .buttonStyle(BareButtonStyle())
-            .accessibilityLabel(Text(Copy.ruleEditLabel(row.pattern, note: row.note)))
+            .accessibilityLabel(Text(Copy.ruleEditLabel(row.spokenPattern, note: row.note)))
             .accessibilityValue(Text(Copy.ruleRowDetails(row)))
             Spacer(minLength: 4)
             if row.saving {
@@ -748,7 +753,7 @@ struct RuleRowView<Handle: View>: View {
                 .tint(BrandColor.color)
                 .controlSize(.mini)
                 .labelsHidden()
-                .accessibilityLabel(Text(Copy.ruleSwitchLabel(row.pattern, note: row.note)))
+                .accessibilityLabel(Text(Copy.ruleSwitchLabel(row.spokenPattern, note: row.note)))
         }
         .frame(height: PanelLook.ruleRowHeight)
         // An empty help string shows no tooltip.
@@ -768,7 +773,7 @@ struct RuleRowView<Handle: View>: View {
     private var patternAndTarget: AttributedString {
         var pattern = AttributedString(row.pattern)
         if row.isRegex { pattern.font = .system(size: 11, design: .monospaced) }
-        return pattern + AttributedString(" → " + row.targetLine)
+        return AttributedString(row.methods.map { $0 + " " } ?? "") + pattern + AttributedString(" → " + row.targetLine)
     }
 }
 

@@ -177,7 +177,7 @@ import Testing
         func decision(_ change: (inout Rule) -> Void) throws(RuleProblems) -> Decision {
             var one = Rule(id: "r", match: .pattern("shop.example.com/app", stripPath: false), target: target)
             change(&one)
-            return try RuleBook(ConfigFile(rules: [one])).decide(url)
+            return try RuleBook(ConfigFile(rules: [one])).decide(url, method: "GET", headers: [])
         }
         let plain = try decision { _ in }
         for option in RuleOption.allCases {

@@ -11,7 +11,7 @@ import Testing
     ]
 
     func plan(_ rule: Rule, _ url: String = "https://shop.example.com/app") throws -> Forwarding {
-        try forwarding(book([rule]).decide(try request(url)))
+        try forwarding(book([rule]).decide(try request(url), method: "GET", headers: []))
     }
 
     @Test func byDefaultHostIsTheTargetAndOriginAndRefererStay() throws {
@@ -108,7 +108,7 @@ import Testing
 
     @Test func aPassthroughLeavesXForwardedHeadersAsSent() throws {
         let rules = try book([patternRule("keep", "shop.example.com", .passthrough)])
-        guard case .passthrough(_, let headers) = rules.decide(try request("https://shop.example.com/app")) else {
+        guard case .passthrough(_, let headers) = rules.decide(try request("https://shop.example.com/app"), method: "GET", headers: []) else {
             Issue.record("expected a passthrough")
             return
         }

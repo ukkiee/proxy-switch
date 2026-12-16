@@ -38,11 +38,12 @@ extension Controller {
 
     /// `pxs rules copy`: the copy goes through the same checks as every
     /// save, and routing stays as it is, as for the panel's "추가".
-    public func copy(_ reference: String, pattern: String, name: String?) async -> Result<Rule, ControlError> {
+    /// `methods`: the copy's, nil to keep the original's.
+    public func copy(_ reference: String, pattern: String, name: String?, methods: Set<RuleMethod>? = nil) async -> Result<Rule, ControlError> {
         await change {
             let copied: (ConfigFile, Rule)
             do throws(ControlError) {
-                copied = try RuleEdits.copy(reference, pattern: pattern, name: name, into: config, newID: env.newID)
+                copied = try RuleEdits.copy(reference, pattern: pattern, name: name, methods: methods, into: config, newID: env.newID)
             } catch {
                 return .failure(error)
             }
@@ -66,8 +67,12 @@ extension Controller {
         await editRule(reference) { rule throws(ControlError) in rule.enabled = enabled }
     }
 
+    /// A change of methods is held to the same match judgment as `copy`: it
+    /// may not leave the rule sharing a method with another on its match.
     public func update(_ reference: String, _ change: RuleUpdate) async -> Result<Rule, ControlError> {
-        await editRule(reference) { rule throws(ControlError) in
+        var check: ((Rule, [Rule]) throws(ControlError) -> Void)?
+        if change.methods != nil { check = { rule, rules throws(ControlError) in try RuleEdits.checkClash(rule, in: rules) } }
+        return await editRule(reference, check: check) { rule throws(ControlError) in
             if let target = change.target { rule.target = try RuleEdits.target(target) }
             if let name = change.name { rule.name = name }
             if let note = change.note { rule.note = RuleBook.normalizedNote(note) }
@@ -90,6 +95,7 @@ extension Controller {
             }
             if let body = change.forcedBody { rule.forcedBody = body }
             if let group = change.group { rule.group = group.map(RuleGroups.normalizedName) }
+            if let methods = change.methods { rule.methods = methods }
         }
     }
 
@@ -129,12 +135,14 @@ extension Controller {
         }
     }
 
-    private func editRule(_ reference: String, _ edit: (inout Rule) throws(ControlError) -> Void) async -> Result<Rule, ControlError> {
+    private func editRule(_ reference: String, check: ((Rule, [Rule]) throws(ControlError) -> Void)? = nil,
+                          _ edit: (inout Rule) throws(ControlError) -> Void) async -> Result<Rule, ControlError> {
         await change {
             var rules = config.rules
             do throws(ControlError) {
                 let index = try RuleEdits.find(reference, in: rules)
                 try edit(&rules[index])
+                try check?(rules[index], rules)
                 if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
                 return .success(rules[index])
             } catch {

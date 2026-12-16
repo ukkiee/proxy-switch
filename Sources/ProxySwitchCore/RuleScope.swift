@@ -23,6 +23,8 @@ public struct RuleScope: Equatable, Sendable {
     public let hosts: [Host]
     /// The pattern or regex as written.
     public let match: String
+    /// The only methods the rule takes, nil for every one (`Rule.methods`).
+    public let methods: Set<RuleMethod>?
     public let isRegex: Bool
     public let target: RuleTarget
     /// Header names only; values never leave the rule through this.
@@ -61,6 +63,7 @@ public struct RuleScope: Equatable, Sendable {
         name = rule.name
         enabled = rule.enabled
         group = rule.group
+        methods = rule.methods
         target = rule.target
         keepHost = rule.keepHost
         rewriteOrigin = rule.rewriteOrigin

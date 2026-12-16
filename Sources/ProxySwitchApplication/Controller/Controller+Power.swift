@@ -100,6 +100,8 @@ extension Controller {
             return .failure(ControlError(.ruleConflict, "the project rules clash with the saved rules",
                                          detail: .array(error.problems.map { .string("\($0.id): \($0.reason)") })))
         }
+        // Only with project rules: the saved rules alone passed this at their save.
+        if wanted != nil, let error = Self.totalError(effective.rules, withProject: true) { return .failure(error) }
         if let refusal = certificateRefusal() { return .failure(refusal) }
         project = wanted
         let hosts = book.routedHostPatterns

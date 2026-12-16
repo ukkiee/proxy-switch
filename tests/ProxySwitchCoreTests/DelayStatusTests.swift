@@ -80,15 +80,15 @@ import Testing
         let decided = try forwarding(try book([forward {
             $0.delayMilliseconds = 250
             $0.forcedStatus = 503
-        }]).decide(try request("https://app.example.com/x")))
+        }]).decide(try request("https://app.example.com/x"), method: "GET", headers: []))
         #expect(decided.delayMilliseconds == 250)
         #expect(decided.forcedStatus == 503)
-        let plain = try forwarding(try book([forward()]).decide(try request("https://app.example.com/x")))
+        let plain = try forwarding(try book([forward()]).decide(try request("https://app.example.com/x"), method: "GET", headers: []))
         #expect(plain.delayMilliseconds == nil && plain.forcedStatus == nil)
     }
 
     func answer(_ rule: Rule, status: Int, origin: String? = nil) throws -> [HTTPHeaderField] {
-        let decided = try forwarding(try book([rule]).decide(try request("https://app.example.com/x")))
+        let decided = try forwarding(try book([rule]).decide(try request("https://app.example.com/x"), method: "GET", headers: []))
         let headers = origin.map { [HTTPHeaderField(name: "Origin", value: $0)] } ?? []
         return decided.response.forcedAnswer(status: status, requestHeaders: headers)
     }

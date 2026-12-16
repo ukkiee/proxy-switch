@@ -277,7 +277,7 @@ struct UpstreamPlan {
         var local = false
         var delay: TimeAmount?
         var forced: ForcedAnswer?
-        switch rules.decide(url) {
+        switch rules.decide(url, method: clientHead.method.rawValue, headers: asSent) {
         case .forward(let forwarding):
             let destination = forwarding.destination
             fields = forwarding.headers.apply(to: fields)

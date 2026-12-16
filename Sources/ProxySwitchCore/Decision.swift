@@ -164,9 +164,25 @@ public struct HeaderPlan: Equatable, Sendable {
 }
 
 extension RuleBook {
-    /// Enabled rules top to bottom; the first that matches decides.
-    public func decide(_ url: RequestURL) -> Decision {
+    /// The method a request is matched against rules by: a CORS preflight
+    /// (OPTIONS with one Access-Control-Request-Method, Fetch) by the method
+    /// it asks about, so the preflight reaches the rule the request after it
+    /// will, and every other request by its own. Methods compare as sent:
+    /// HTTP methods are case-sensitive (RFC 9110 9.1).
+    public static func matchingMethod(_ method: String, headers: [HTTPHeaderField]) -> String {
+        guard method == RuleMethod.OPTIONS.rawValue else { return method }
+        let asked = headers.filter { $0.name.lowercased() == "access-control-request-method" }
+        guard asked.count == 1, isToken(asked[0].value) else { return method }
+        return asked[0].value
+    }
+
+    /// Enabled rules top to bottom; the first that matches the URL and takes
+    /// the request's method (`matchingMethod`) decides. `headers`: the
+    /// request's, read only to tell a preflight.
+    public func decide(_ url: RequestURL, method: String, headers: [HTTPHeaderField]) -> Decision {
+        let matching = Self.matchingMethod(method, headers: headers)
         for rule in compiled where rule.rule.enabled {
+            if let methods = rule.rule.methods, !methods.contains(where: { $0.rawValue == matching }) { continue }
             let ref = RuleRef(index: rule.index, id: rule.rule.id, name: rule.rule.name)
             switch rule.matcher.match(url) {
             case .miss: continue
@@ -199,7 +215,7 @@ extension RuleBook {
                 cacheOff: rule.rule.cacheOff,
                 set: rule.rule.responseHeaders.map { HTTPHeaderField(name: $0.name, value: $0.value) },
                 addresses: rule.rule.keepResponseAddresses ? nil
-                    : AddressFix(ruleID: ref.id, url: url, destination: destination, restoredPrefix: taken)
+                    : AddressFix(ruleID: ref.id, url: url, method: matching, destination: destination, restoredPrefix: taken)
             )
             return .forward(Forwarding(rule: ref, destination: destination, headers: plan, response: response,
                                        delayMilliseconds: rule.rule.delayMilliseconds, forcedStatus: rule.rule.forcedStatus,

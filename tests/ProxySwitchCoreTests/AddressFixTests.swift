@@ -13,7 +13,7 @@ import Testing
 
     func head(_ rules: [Rule], _ url: String, _ lines: [(String, String)]) throws -> [HTTPHeaderField] {
         let rules = try book(rules)
-        let forward = try forwarding(rules.decide(try request(url)))
+        let forward = try forwarding(rules.decide(try request(url), method: "GET", headers: []))
         return rules.responseHead(lines.map { HTTPHeaderField(name: $0.0, value: $0.1) }, plan: forward.response, requestHeaders: [])
     }
 
@@ -136,7 +136,7 @@ import Testing
         var kept = app
         kept.keepResponseAddresses = true
         let rules = try book([kept])
-        let forward = try forwarding(rules.decide(try request("https://app.example.com/")))
+        let forward = try forwarding(rules.decide(try request("https://app.example.com/"), method: "GET", headers: []))
         #expect(forward.response.addresses == nil)
         #expect(forward.response.changesNothing)
         let lines = [HTTPHeaderField(name: "Location", value: "http://localhost:3000/login"),

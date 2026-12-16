@@ -103,7 +103,7 @@ extension ConfigFile: Codable {
 extension Rule: Codable {
     enum Keys: String, CodingKey {
         case id, name, note, enabled, source, match, target, keepHost, rewriteOrigin, headers
-        case cors, cacheOff, responseHeaders, keepResponseAddresses, delayMilliseconds, forcedStatus, forcedBody, group
+        case cors, cacheOff, responseHeaders, keepResponseAddresses, delayMilliseconds, forcedStatus, forcedBody, group, methods
     }
 
     public init(from decoder: any Decoder) throws {
@@ -126,6 +126,18 @@ extension Rule: Codable {
         forcedStatus = try container.decodeIfPresent(Int.self, forKey: .forcedStatus)
         forcedBody = try container.decodeIfPresent(String.self, forKey: .forcedBody)
         group = try container.decodeIfPresent(String.self, forKey: .group)
+        methods = try container.decodeIfPresent([String].self, forKey: .methods).map { words in
+            // Read without case, as `RuleMethod.parse` reads typed ones. An empty
+            // list stays empty, so the checks name it rather than the reader.
+            var found = Set<RuleMethod>()
+            for (index, word) in words.enumerated() {
+                guard let method = RuleMethod(rawValue: word.uppercased()) else {
+                    throw ConfigFileError.unknownValue(at: codingPathText(container.codingPath + [Keys.methods]) + "[\(index)]", value: word)
+                }
+                found.insert(method)
+            }
+            return found
+        }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -150,6 +162,7 @@ extension Rule: Codable {
         try container.encodeIfPresent(forcedStatus, forKey: .forcedStatus)
         try container.encodeIfPresent(forcedBody, forKey: .forcedBody)
         try container.encodeIfPresent(group, forKey: .group)
+        try container.encodeIfPresent(methods.map { $0.sorted().map(\.rawValue) }, forKey: .methods)
     }
 }
 

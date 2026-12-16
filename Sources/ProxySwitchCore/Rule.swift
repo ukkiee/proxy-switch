@@ -50,6 +50,11 @@ public struct Rule: Equatable, Sendable {
     /// rules by, all at once. Nothing matches or routes by it, and on/off stays
     /// with `enabled` alone.
     public var group: String?
+    /// The request methods the rule takes; nil takes every method. A request
+    /// with another method is not this rule's: the next rule is tried. A CORS
+    /// preflight is matched by the method it asks about
+    /// (`RuleBook.matchingMethod`). Never empty: `RuleProblem.Reason.methodsEmpty`.
+    public var methods: Set<RuleMethod>?
 
     public init(
         id: String,
@@ -69,7 +74,8 @@ public struct Rule: Equatable, Sendable {
         delayMilliseconds: Int? = nil,
         forcedStatus: Int? = nil,
         forcedBody: String? = nil,
-        group: String? = nil
+        group: String? = nil,
+        methods: Set<RuleMethod>? = nil
     ) {
         self.id = id
         self.name = name
@@ -89,7 +95,51 @@ public struct Rule: Equatable, Sendable {
         self.forcedStatus = forcedStatus
         self.forcedBody = forcedBody
         self.group = group
+        self.methods = methods
     }
+}
+
+/// A method a rule may be limited to. CONNECT is left out: a tunnel is opened
+/// for the rule hosts whatever the requests inside it are, and those are
+/// matched one by one. TRACE is left out too: browsers never send it.
+public enum RuleMethod: String, CaseIterable, Comparable, Sendable {
+    case GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS
+
+    /// In `allCases` order, the order every list of methods is written in.
+    public static func < (lhs: RuleMethod, rhs: RuleMethod) -> Bool {
+        order[lhs]! < order[rhs]!
+    }
+
+    private static let order = Dictionary(uniqueKeysWithValues: allCases.enumerated().map { ($1, $0) })
+
+    /// Each word read without case, split at commas and trimmed: "post, Get"
+    /// is GET and POST. Repeats count once. An empty word or one not in
+    /// `allCases` is refused, named, before anything runs.
+    public static func parse(_ words: [String]) -> Result<Set<RuleMethod>, MethodParseError> {
+        var found = Set<RuleMethod>()
+        for word in words {
+            for piece in word.split(separator: ",", omittingEmptySubsequences: false) {
+                let text = piece.trimmingCharacters(in: .whitespaces)
+                guard !text.isEmpty else { return .failure(.empty) }
+                guard let method = RuleMethod(rawValue: text.uppercased()) else { return .failure(.notAllowed(text)) }
+                found.insert(method)
+            }
+        }
+        guard !found.isEmpty else { return .failure(.empty) }
+        return .success(found)
+    }
+
+    /// "GET, POST": a set as people read it, in `allCases` order.
+    public static func text(_ methods: Set<RuleMethod>) -> String {
+        methods.sorted().map(\.rawValue).joined(separator: ", ")
+    }
+}
+
+public enum MethodParseError: Error, Equatable, Sendable {
+    /// No method at all, or an empty one between commas.
+    case empty
+    /// Not one of `RuleMethod.allCases`, as given.
+    case notAllowed(String)
 }
 
 extension Rule {

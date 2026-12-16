@@ -8,8 +8,8 @@ import Testing
             patternRule("first", "example.com/a", .local(port: 2222)),
             patternRule("second", "example.com", .local(port: 3333)),
         ])
-        #expect(try forwarding(rules.decide(try request("https://example.com/a/b"))).destination.port == 2222)
-        #expect(try forwarding(rules.decide(try request("https://example.com/b"))).rule == RuleRef(index: 2, id: "second", name: nil))
+        #expect(try forwarding(rules.decide(try request("https://example.com/a/b"), method: "GET", headers: [])).destination.port == 2222)
+        #expect(try forwarding(rules.decide(try request("https://example.com/b"), method: "GET", headers: [])).rule == RuleRef(index: 2, id: "second", name: nil))
     }
 
     @Test func passthroughAndNoMatchAreDifferentAnswers() throws {
@@ -18,8 +18,8 @@ import Testing
             patternRule("app", "example.com", .local(port: 3000)),
         ])
         let untouched = HeaderPlan(host: .keepOriginal, originRewrite: nil, set: [])
-        #expect(rules.decide(try request("https://example.com/login")) == .passthrough(RuleRef(index: 0, id: "keep", name: "login stays"), untouched))
-        #expect(rules.decide(try request("https://other.com/login")) == .noMatch)
+        #expect(rules.decide(try request("https://example.com/login"), method: "GET", headers: []) == .passthrough(RuleRef(index: 0, id: "keep", name: "login stays"), untouched))
+        #expect(rules.decide(try request("https://other.com/login"), method: "GET", headers: []) == .noMatch)
     }
 
     @Test func aPassthroughCarriesItsHeadersAndLeavesHostAndOriginAlone() throws {
@@ -27,7 +27,7 @@ import Testing
             patternRule("keep", "example.com/login", .passthrough, keepHost: false, rewriteOrigin: true,
                         headers: [HeaderSetting(name: "X-Debug", value: "1")]),
         ])
-        guard case .passthrough(_, let plan) = rules.decide(try request("https://example.com/login")) else {
+        guard case .passthrough(_, let plan) = rules.decide(try request("https://example.com/login"), method: "GET", headers: []) else {
             Issue.record("expected passthrough")
             return
         }
@@ -44,7 +44,7 @@ import Testing
             patternRule("keep", "example.com/login", .passthrough, enabled: false),
             patternRule("app", "example.com", .local(port: 3000)),
         ])
-        #expect(try forwarding(rules.decide(try request("https://example.com/login"))).destination.url == "http://localhost:3000/login")
+        #expect(try forwarding(rules.decide(try request("https://example.com/login"), method: "GET", headers: [])).destination.url == "http://localhost:3000/login")
     }
 
     // Three regex rules from an earlier routing plan, as simple patterns.
@@ -75,7 +75,7 @@ import Testing
         ("https://gateway.dev.acme-apis.test/sample-app/sample-app/a", "http://localhost:3000/sample-app/a"),
     ])
     func threeAppsForward(_ url: String, _ expected: String) throws {
-        let decision = try book(Self.threeApps).decide(try request(url))
+        let decision = try book(Self.threeApps).decide(try request(url), method: "GET", headers: [])
         #expect(try forwarding(decision).destination.url == expected)
     }
 
@@ -85,7 +85,7 @@ import Testing
         ("https://acme.test/sample-app/_/api/v1/items", "studio-api"),
     ])
     func threeAppsExceptionsStayOnTheRealServer(_ url: String, _ rule: String) throws {
-        let decision = try book(Self.threeApps).decide(try request(url))
+        let decision = try book(Self.threeApps).decide(try request(url), method: "GET", headers: [])
         guard case .passthrough(let ref, _) = decision else {
             Issue.record("expected passthrough, got \(decision)")
             return
@@ -101,6 +101,6 @@ import Testing
         "https://dev.acme-apis.test/sample-app",
     ])
     func threeAppsLeaveTheRestAlone(_ url: String) throws {
-        #expect(try book(Self.threeApps).decide(try request(url)) == .noMatch)
+        #expect(try book(Self.threeApps).decide(try request(url), method: "GET", headers: []) == .noMatch)
     }
 }

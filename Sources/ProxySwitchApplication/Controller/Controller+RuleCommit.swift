@@ -16,12 +16,14 @@ extension Controller {
             }
             if let project {
                 if case .failure(let error) = check(ConfigFile(rules: fresh.rules + project.rules)) { return .failure(error) }
+                if let error = Self.totalError(fresh.rules + project.rules, withProject: true) { return .failure(error) }
             }
             do throws(ConfigSaveError) {
                 try settings.save(fresh)
             } catch {
                 switch error {
                 case .invalidRules(let problems):
+                    if let error = Self.totalError(problems, withProject: false) { return .failure(error) }
                     return .failure(ControlError(.invalidRule, "the rules do not pass the checks",
                                                  detail: .array(problems.map { .string("\($0.id): \($0.reason)") })))
                 case .writeFailed(let failure):
@@ -33,6 +35,22 @@ extension Controller {
         config = fresh
         publish()
         return await rulesChanged()
+    }
+
+    /// The sum of the forced bodies over `RuleBook.forcedBodyTotalLimit`, as
+    /// its own message: each body may be within its limit, so the rule-by-rule
+    /// reasons would point at no fault. `.invalidRule`, with the detail
+    /// naming the reason, `forcedBodiesTooLarge`, apart from a single body's
+    /// `forcedBody(tooLarge)`.
+    static func totalError(_ rules: [Rule], withProject: Bool) -> ControlError? {
+        totalError(RuleBook.totalProblems(rules), withProject: withProject)
+    }
+
+    static func totalError(_ problems: [RuleProblem], withProject: Bool) -> ControlError? {
+        guard problems.contains(where: { $0.reason == .forcedBodiesTooLarge }) else { return nil }
+        let whose = withProject ? "the saved and project rules" : "the rules"
+        return ControlError(.invalidRule, "the set response bodies of \(whose) add up to more than \(RuleBook.forcedBodyTotalLimit) bytes",
+                            detail: .array(problems.map { .string("\($0.id): \($0.reason)") }))
     }
 
     func check(_ effective: ConfigFile) -> Result<RuleBook, ControlError> {

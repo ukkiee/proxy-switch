@@ -8,7 +8,7 @@ let fullRule = Rule(
     keepHost: true, rewriteOrigin: true, headers: [HeaderSetting(name: "X-Debug", value: "1")],
     cors: true, cacheOff: true, responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")],
     keepResponseAddresses: true, delayMilliseconds: 1500, forcedStatus: 503,
-    forcedBody: #"{"error":"maintenance"}"#, group: "staging")
+    forcedBody: #"{"error":"maintenance"}"#, group: "staging", methods: [.POST])
 
 /// The stored properties of `rule` that still hold `Rule`'s defaults: a
 /// fixture with none of them shows a copy that drops a setting, including

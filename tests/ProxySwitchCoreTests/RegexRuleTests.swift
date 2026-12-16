@@ -9,7 +9,7 @@ import Testing
     /// Forwarded by this rule is a match and no match is a miss; anything
     /// else (undecidable, another rule) fails the test rather than counting.
     func matches(_ source: String, _ url: String) throws -> Bool {
-        let decision = try book([regexRule(source)]).decide(try request(url))
+        let decision = try book([regexRule(source)]).decide(try request(url), method: "GET", headers: [])
         switch decision {
         case .forward(let forwarding) where forwarding.rule.id == "r": return true
         case .noMatch: return false
@@ -46,7 +46,7 @@ import Testing
         let rules = try book([regexRule(Self.backtracking, hosts: ["slow.example.com"])])
         let url = try request("https://slow.example.com/" + String(repeating: "a", count: 38) + "c")
         let started = ContinuousClock.now
-        let decision = rules.decide(url)
+        let decision = rules.decide(url, method: "GET", headers: [])
         let elapsed = ContinuousClock.now - started
         if case .undecidable = decision {} else { Issue.record("expected undecidable, got \(decision)") }
         #expect(elapsed < .milliseconds(300), "took \(elapsed)")
@@ -60,7 +60,7 @@ import Testing
         let url = try request(prefix + String(repeating: "a", count: RuleBook.regexInputLimit - prefix.utf8.count - 1) + "c")
         #expect(url.matchText.utf8.count == RuleBook.regexInputLimit)
         let started = ContinuousClock.now
-        #expect(rules.decide(url) == .undecidable(RuleRef(index: 0, id: "r", name: nil), .timedOut))
+        #expect(rules.decide(url, method: "GET", headers: []) == .undecidable(RuleRef(index: 0, id: "r", name: nil), .timedOut))
         #expect(ContinuousClock.now - started < .milliseconds(300))
     }
 
@@ -90,9 +90,9 @@ import Testing
         let rules = try book([regexRule(#"https://example\.com/.*"#)])
         let atLimit = Self.longURL(bytes: 8192)
         #expect(atLimit.utf8.count == 8192)
-        #expect(try forwarding(rules.decide(try request(atLimit))).destination.port == 3000)
+        #expect(try forwarding(rules.decide(try request(atLimit), method: "GET", headers: [])).destination.port == 3000)
         let over = Self.longURL(bytes: 8193)
-        #expect(rules.decide(try request(over)) == .undecidable(RuleRef(index: 0, id: "r", name: nil), .tooLong))
+        #expect(rules.decide(try request(over), method: "GET", headers: []) == .undecidable(RuleRef(index: 0, id: "r", name: nil), .tooLong))
     }
 
     @Test func anUndecidableRegexStopsTheSearchWhileRulesAboveItStillDecide() throws {
@@ -102,13 +102,13 @@ import Testing
             patternRule("late", "example.com", .local(port: 2222)),
         ])
         let early = "https://example.com/early?q=" + String(repeating: "a", count: 9000)
-        #expect(try forwarding(rules.decide(try request(early))).destination.port == 1111)
-        #expect(rules.decide(try request(Self.longURL(bytes: 9000))) == .undecidable(RuleRef(index: 1, id: "r", name: nil), .tooLong))
+        #expect(try forwarding(rules.decide(try request(early), method: "GET", headers: [])).destination.port == 1111)
+        #expect(rules.decide(try request(Self.longURL(bytes: 9000)), method: "GET", headers: []) == .undecidable(RuleRef(index: 1, id: "r", name: nil), .tooLong))
     }
 
     @Test func patternRulesAreNotBoundByTheRegexLimit() throws {
         let rules = try book([patternRule("p", "example.com", .local(port: 3000))])
-        #expect(try forwarding(rules.decide(try request(Self.longURL(bytes: 20_000)))).destination.port == 3000)
+        #expect(try forwarding(rules.decide(try request(Self.longURL(bytes: 20_000)), method: "GET", headers: [])).destination.port == 3000)
     }
 
     @Test func aRegexThatDoesNotCompileIsASaveTimeProblem() {
@@ -133,10 +133,10 @@ import Testing
 
     @Test func stripPrefixTakesOffOnlyAtABoundary() throws {
         let rules = try book([regexRule(#"https://example\.com/.*"#, stripPrefix: "/sample-app")])
-        let under = try forwarding(rules.decide(try request("https://example.com/sample-app/a?q=1")))
+        let under = try forwarding(rules.decide(try request("https://example.com/sample-app/a?q=1"), method: "GET", headers: []))
         #expect(under.destination.path == "/a")
         #expect(under.destination.query == "q=1")
-        let beside = try forwarding(rules.decide(try request("https://example.com/sample-app-x")))
+        let beside = try forwarding(rules.decide(try request("https://example.com/sample-app-x"), method: "GET", headers: []))
         #expect(beside.destination.path == "/sample-app-x")
     }
 }

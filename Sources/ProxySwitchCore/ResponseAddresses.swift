@@ -20,8 +20,12 @@ public struct AddressFix: Equatable, Sendable {
     public let cookieHost: String
     /// The browser reached the site over https or wss: Secure may be added.
     public let secureCookies: Bool
+    /// The method the request was matched by. A redirect is followed with
+    /// GET or with this one (RFC 9110 15.4), and a rewritten Location must
+    /// come back to the rule either way.
+    public let method: String
 
-    init(ruleID: String, url: RequestURL, destination: Destination, restoredPrefix: String?) {
+    init(ruleID: String, url: RequestURL, method: String, destination: Destination, restoredPrefix: String?) {
         let web: Scheme = url.scheme.isSecure ? .https : .http
         var from: Set<String> = [destination.origin]
         // The engine reaches a localhost target on either loopback address
@@ -41,6 +45,7 @@ public struct AddressFix: Equatable, Sendable {
         self.restoredPrefix = restoredPrefix
         self.cookieHost = url.host
         self.secureCookies = url.scheme.isSecure
+        self.method = method
     }
 }
 
@@ -86,9 +91,10 @@ extension RuleBook {
         if let prefix = fix.restoredPrefix { path = prefix + path }
         var tail = path
         if let query = parts.percentEncodedQuery { tail += "?" + query }
-        guard let back = RequestURL(string: fix.toOrigin + tail), case .forward(let forwarding) = decide(back),
-              forwarding.rule.id == fix.ruleID
-        else { return nil }
+        guard let back = RequestURL(string: fix.toOrigin + tail) else { return nil }
+        for method in Set([RuleMethod.GET.rawValue, fix.method]) {
+            guard case .forward(let forwarding) = decide(back, method: method, headers: []), forwarding.rule.id == fix.ruleID else { return nil }
+        }
         if let fragment = parts.percentEncodedFragment { tail += "#" + fragment }
         return relative ? tail : fix.toOrigin + tail
     }

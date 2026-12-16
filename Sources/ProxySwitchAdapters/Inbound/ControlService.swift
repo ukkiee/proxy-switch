@@ -83,6 +83,7 @@ public struct ControlService: Sendable {
             map.forcedStatus = try arguments.int("forcedStatus")
             map.forcedBody = try arguments.string("forcedBody")
             map.group = try arguments.string("group")
+            map.methods = try arguments.strings("methods").map(Self.methods)
             try arguments.finish()
             let (rule, outcome, status) = try await controller.map(map).get()
             return .object(["outcome": .string(outcome.rawValue), "rule": JSONValue(encoding: rule), "status": status.json])
@@ -150,6 +151,11 @@ public struct ControlService: Sendable {
                 guard change.group == nil else { throw ControlError(.usage, "group and clearGroup together") }
                 change.group = .some(nil)
             }
+            if let methods = try arguments.strings("methods") { change.methods = .some(try Self.methods(methods)) }
+            if try arguments.bool("clearMethods") == true {
+                guard change.methods == nil else { throw ControlError(.usage, "methods and clearMethods together") }
+                change.methods = .some(nil)
+            }
             if let headers = try arguments.strings("responseHeaders") { change.responseHeaders = try headers.map(Self.responseHeader) }
             if try arguments.bool("clearResponseHeaders") == true {
                 guard change.responseHeaders == nil else { throw ControlError(.usage, "responseHeaders and clearResponseHeaders together") }
@@ -162,8 +168,9 @@ public struct ControlService: Sendable {
             let reference = try arguments.requiredString("rule")
             let pattern = try arguments.requiredString("pattern")
             let name = try arguments.string("name")
+            let methods = try arguments.strings("methods").map(Self.methods)
             try arguments.finish()
-            return .object(["rule": JSONValue(encoding: try await controller.copy(reference, pattern: pattern, name: name).get())])
+            return .object(["rule": JSONValue(encoding: try await controller.copy(reference, pattern: pattern, name: name, methods: methods).get())])
         case "groups.list":
             try arguments.finish()
             return .object(["groups": .array(RuleGroups.groups(await controller.status().rules).map(Self.groupJSON))])
@@ -234,6 +241,23 @@ public struct ControlService: Sendable {
             throw ControlError(.usage, "a header is Name=value", detail: .string(text))
         }
         return HeaderSetting(name: String(text[..<equals]), value: String(text[text.index(after: equals)...]))
+    }
+
+    /// Read as `pxs map --method` reads it (`RuleMethod.parse`), so the
+    /// socket takes no method the CLI would refuse.
+    static func methods(_ words: [String]) throws(ControlError) -> Set<RuleMethod> {
+        switch RuleMethod.parse(words) {
+        case .success(let methods): return methods
+        case .failure(let error): throw methodError(error)
+        }
+    }
+
+    public static func methodError(_ error: MethodParseError) -> ControlError {
+        let allowed = RuleMethod.allCases.map(\.rawValue).joined(separator: ", ")
+        switch error {
+        case .empty: return ControlError(.usage, "a method list needs at least one of \(allowed)")
+        case .notAllowed(let word): return ControlError(.usage, "a method is one of \(allowed)", detail: .string(word))
+        }
     }
 
     /// Read as `pxs on --for` reads it, so the socket accepts no other length.

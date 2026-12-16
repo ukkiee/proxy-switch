@@ -18,6 +18,10 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     public let pattern: String
     public let isRegex: Bool
     public let target: String
+    /// The only methods the rule takes, as `RuleMethod.text` writes them;
+    /// nil for every method. Shown ahead of the target, so two rules on one
+    /// pattern read apart.
+    public let methods: String?
     /// What the rule changes about the answer itself (delay, forced status),
     /// shown after the target: such a rule gives no real answer, easily forgotten.
     public let response: String?
@@ -32,6 +36,13 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     /// The target, then what the rule makes of the answer (a delay, a forced status).
     public var targetLine: String {
         response.map { target + " · " + $0 } ?? target
+    }
+
+    /// The pattern as the row's accessibility names read it: after its
+    /// methods, as a request line is written, so two rules on one pattern
+    /// have two names.
+    public var spokenPattern: String {
+        methods.map { $0 + " " + pattern } ?? pattern
     }
 }
 
@@ -57,6 +68,7 @@ public enum RuleRows {
             case .regex(let source, _, _): (source, true)
             }
             return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target),
+                           methods: rule.methods.map(RuleMethod.text),
                            response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus), enabled: rule.enabled,
                            isCLI: rule.source == .cli, group: rule.group, reach: reach, saving: rule.id == saving?.id)
         }

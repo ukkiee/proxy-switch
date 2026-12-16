@@ -10,6 +10,7 @@ public enum RuleScopeText {
             "hosts": .array(scope.hosts.map { .object(["host": .string($0.text), "wildcard": .bool($0.isWildcard)]) }),
             "match": .string(scope.match),
             "regex": .bool(scope.isRegex),
+            "methods": scope.methods.map { .array($0.sorted().map { .string($0.rawValue) }) } ?? .null,
             "target": .string(RuleEdits.targetText(scope.target)),
             "otherRemote": .bool(scope.sendsToOtherRemote),
             "headerNames": .array(scope.headerNames.map(JSONValue.string)),
@@ -40,6 +41,8 @@ public enum RuleScopeText {
         if scope["otherRemote"]?.bool == true { line += " (another server)" }
         var details: [String] = []
         details.append((scope["regex"]?.bool == true ? "regex " : "match ") + (scope["match"]?.string ?? ""))
+        let methods = (scope["methods"]?.array ?? []).compactMap(\.string)
+        if !methods.isEmpty { details.append("only " + methods.joined(separator: ", ")) }
         let headers = (scope["headerNames"]?.array ?? []).compactMap(\.string)
         if !headers.isEmpty { details.append("sets headers " + headers.joined(separator: ", ") + " (values hidden)") }
         if scope["keepHost"]?.bool == true { details.append("keeps Host") }

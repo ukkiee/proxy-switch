@@ -94,13 +94,12 @@ public enum RuleGroups {
     }
 
     /// The enabled rules outside `rule`'s group (rules in no group count as
-    /// one more group) whose pattern or regex reads the same as `rule`'s.
+    /// one more group) that could take `rule`'s requests (`RuleBook.sameMatch`).
     /// The first enabled rule on a match takes its requests, so with one of
     /// these on, `rule` would never be reached by its own pattern.
     public static func onInOtherGroups(sameMatchAs rule: Rule, in rules: [Rule]) -> [Rule] {
-        guard let key = RuleBook.matchKey(rule) else { return [] }
-        return rules.filter { other in
-            other.id != rule.id && other.enabled && other.group != rule.group && RuleBook.matchKey(other) == key
+        rules.filter { other in
+            other.id != rule.id && other.enabled && other.group != rule.group && RuleBook.sameMatch(rule, other)
         }
     }
 }

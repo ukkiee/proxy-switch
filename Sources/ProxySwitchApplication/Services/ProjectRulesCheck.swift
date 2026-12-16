@@ -11,7 +11,8 @@ extension ProjectRules {
     /// need none, nor do CORS and cache off, which open only to the rule
     /// hosts and loopback, nor the address fixes, which only narrow toward
     /// the request's own host, nor a delay or a bodiless forced status, which
-    /// send nothing anywhere and answer no more than a local target could.
+    /// send nothing anywhere and answer no more than a local target could,
+    /// nor a method list, which only leaves requests to the rules below.
     package static func checkConsent(_ project: ProjectRules, allowRemote: Bool, allowHeaders: Bool, allowBody: Bool = false) throws(ControlError) {
         let scopes = project.rules.map(RuleScope.init)
         let remote = allowRemote ? [] : scopes.filter(\.sendsToOtherRemote)

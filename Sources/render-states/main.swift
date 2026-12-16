@@ -72,6 +72,15 @@ enum Fake {
              responseHeaders: [ResponseHeader(name: "WWW-Authenticate", value: "Bearer")], delayMilliseconds: 1500, forcedStatus: 401),
     ] }
 
+    /// One path in two rules: reads to the dev server, writes answered 500.
+    static var methodRules: [Rule] { [
+        Rule(id: "h-1", match: .pattern("api.example.com/orders", stripPath: false), target: .local(port: 3000), methods: [.GET]),
+        Rule(id: "h-2", note: Language.current.text("주문 저장 실패 화면 확인", "Check the failed-order screen"),
+             match: .pattern("api.example.com/orders", stripPath: false), target: .local(port: 3000), forcedStatus: 500, methods: [.POST]),
+        Rule(id: "h-3", match: .pattern("api.example.com/orders", stripPath: false), target: .local(port: 3000), delayMilliseconds: 2000,
+             methods: [.PUT, .PATCH, .DELETE]),
+    ] }
+
     /// One site sent to this Mac in one group and to staging in another,
     /// plus a rule in no group; the "local" group is on.
     static var groupRules: [Rule] { [
@@ -243,6 +252,10 @@ func allCases() -> [RenderCase] { [
     // A delayed rule and a forced one: the row says so after the target.
     RenderCase(name: "04g-on-delay-forced-status") {
         panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.standInRules))
+    },
+    // Three rules on one path, apart only by method: each row leads with its methods.
+    RenderCase(name: "04n-on-methods") {
+        panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.methodRules))
     },
     // Rules in groups: each row names its group, and the foot of the screen
     // has the group menu with the group that is on beside its icon.
@@ -425,6 +438,13 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on, rules: Fake.rules + Fake.standInRules)) { store in
             store.openEdit("s-2")
             store.form.keepResponseAddresses = true
+            store.form.showsAdvanced = true
+        }
+    },
+    // A rule for some methods: the Advanced line says which.
+    RenderCase(name: "09e-edit-methods", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
+            store.openEdit("h-1")
             store.form.showsAdvanced = true
         }
     },

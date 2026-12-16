@@ -27,6 +27,8 @@ public struct MapRequest: Equatable, Sendable {
     public var forcedBody: String?
     /// Stored as `RuleGroups.normalizedName` gives it back.
     public var group: String?
+    /// nil takes every method (`Rule.methods`).
+    public var methods: Set<RuleMethod>?
 
     public init(pattern: String, target: String) {
         self.pattern = pattern
@@ -74,7 +76,7 @@ public enum RuleEdits {
                         cors: request.cors, cacheOff: request.cacheOff, responseHeaders: request.responseHeaders,
                         keepResponseAddresses: request.keepResponseAddresses,
                         delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus, forcedBody: request.forcedBody,
-                        group: request.group.map(RuleGroups.normalizedName))
+                        group: request.group.map(RuleGroups.normalizedName), methods: request.methods)
         let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
         guard problems.isEmpty else {
             throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))
@@ -171,31 +173,46 @@ public enum RuleEdits {
     /// off as the original is. Only a rule in the settings file is found, as
     /// for every other edit: project rules live in their own file. A copy on
     /// the match of a rule in its group is a conflict: one of the two would
-    /// never be reached. Another group's rule on that match is judged as
-    /// `map` judges it.
-    public static func copy(_ reference: String, pattern: String, name: String?, into config: ConfigFile,
+    /// never be reached; on the same match with methods that share none
+    /// (`methods`, else the original's) it is not. Another group's rule on
+    /// that match is judged as `map` judges it.
+    public static func copy(_ reference: String, pattern: String, name: String?, methods: Set<RuleMethod>? = nil, into config: ConfigFile,
                             newID: () -> String) throws(ControlError) -> (ConfigFile, Rule) {
         let rules = config.rules
         let original = rules[try find(reference, in: rules)]
-        let copy = original.copy(id: newID(), match: original.match.replacingPattern(with: pattern), name: name, source: .cli)
+        var copy = original.copy(id: newID(), match: original.match.replacingPattern(with: pattern), name: name, source: .cli)
+        if let methods { copy.methods = methods }
         let problems = RuleBook.problems(in: ConfigFile(rules: [copy]))
         guard problems.isEmpty else {
             throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))
         }
         if let clash = rules.first(where: { $0.group == copy.group && RuleBook.sameMatch($0, copy) }) {
-            throw ControlError(.ruleConflict, "another rule has this pattern; give the copy another one", detail: .object(["existing": summary(clash)]))
+            throw ControlError(.ruleConflict, "another rule has this pattern and one of its methods; give the copy another pattern or other methods",
+                               detail: .object(["existing": summary(clash)]))
         }
         if let name, let holder = rules.first(where: { $0.name == name }) {
             throw ControlError(.ruleConflict, "another rule has this name", detail: .object(["existing": summary(holder)]))
         }
-        if copy.enabled {
-            let blocking = RuleGroups.onInOtherGroups(sameMatchAs: copy, in: rules)
-            guard blocking.isEmpty else {
-                throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: copy.group, in: rules),
-                                   detail: .object(["existing": .array(blocking.map(summary))]))
-            }
-        }
+        if copy.enabled { try checkOtherGroups(copy, in: rules) }
         return (config.replacing(rules: rules + [copy]), copy)
+    }
+
+    /// `rule`, edited in place in `rules`, against every other rule as
+    /// `copy` judges a copy: no rule in its group on its match with a method
+    /// in common, and, while it is on, none on in another group.
+    public static func checkClash(_ rule: Rule, in rules: [Rule]) throws(ControlError) {
+        if let clash = rules.first(where: { $0.id != rule.id && $0.group == rule.group && RuleBook.sameMatch($0, rule) }) {
+            throw ControlError(.ruleConflict, "another rule has this pattern and one of these methods", detail: .object(["existing": summary(clash)]))
+        }
+        if rule.enabled { try checkOtherGroups(rule, in: rules) }
+    }
+
+    private static func checkOtherGroups(_ rule: Rule, in rules: [Rule]) throws(ControlError) {
+        let blocking = RuleGroups.onInOtherGroups(sameMatchAs: rule, in: rules)
+        guard blocking.isEmpty else {
+            throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: rule.group, in: rules),
+                               detail: .object(["existing": .array(blocking.map(summary))]))
+        }
     }
 
     /// The one rule `reference` names: an id, a name, or a pattern written
@@ -228,6 +245,7 @@ public enum RuleEdits {
         if let name = rule.name { object["name"] = .string(name) }
         if let note = rule.note { object["note"] = .string(note) }
         if let group = rule.group { object["group"] = .string(group) }
+        if let methods = rule.methods { object["methods"] = .array(methods.sorted().map { .string($0.rawValue) }) }
         return .object(object)
     }
 
