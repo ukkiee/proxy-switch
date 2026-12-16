@@ -267,8 +267,10 @@ public struct UpdateCheckRecord: Equatable, Sendable {
 
     /// The record once `outcome` arrived at `now`. A failure leaves the last
     /// answer as it was; a tag that does not read keeps the last version seen.
-    public func after(_ outcome: UpdateCheckOutcome, at now: Date) -> UpdateCheckRecord {
+    /// A newer release found by an asked check is told even when skipped.
+    public func after(_ outcome: UpdateCheckOutcome, at now: Date, trigger: UpdateCheckTrigger = .scheduled) -> UpdateCheckRecord {
         var next = self
+        if trigger == .asked, case .newer = outcome { next.skipped = nil }
         if case .failed(_, let retry) = outcome {
             next.lastFailed = now
             next.failures += 1
@@ -296,8 +298,18 @@ public struct UpdateCheckRecord: Equatable, Sendable {
     }
 }
 
+/// What started a check. The two differ only in `UpdateSchedule.allows`
+/// and in a skipped version (`UpdateCheckRecord.after`).
+public enum UpdateCheckTrigger: Equatable, Sendable {
+    /// Start or opening the panel: runs when the schedule says it is due.
+    case scheduled
+    /// The settings button: runs now, past the daily wait and the backoff,
+    /// but not before the time GitHub gave.
+    case asked
+}
+
 /// When a check may run: only from moments the app already has (start,
-/// opening the panel), never on a timer of its own.
+/// opening the panel, the settings button), never on a timer of its own.
 public enum UpdateSchedule {
     public static let interval: TimeInterval = 24 * 60 * 60
     /// After the first failure in a row: within GitHub's hourly rate-limit
@@ -326,23 +338,62 @@ public enum UpdateSchedule {
         return min(date, now.addingTimeInterval(interval))
     }
 
-    public static func isDue(_ record: UpdateCheckRecord, now: Date) -> Bool {
-        // A clock set back leaves the stored time in the future: due, rather than silent until then.
-        if let failed = record.lastFailed {
-            let wait = max(retryDelay(afterFailures: record.failures), record.notBefore.map { $0.timeIntervalSince(failed) } ?? 0)
-            if (0..<wait).contains(now.timeIntervalSince(failed)) { return false }
+    public static func allows(_ trigger: UpdateCheckTrigger, _ record: UpdateCheckRecord, now: Date) -> Bool {
+        switch trigger {
+        case .scheduled: isDue(record, now: now)
+        case .asked: !isHeldByGitHub(record, now: now)
         }
-        if let checked = record.lastChecked, (0..<interval).contains(now.timeIntervalSince(checked)) { return false }
+    }
+
+    public static func isDue(_ record: UpdateCheckRecord, now: Date) -> Bool {
+        if let failed = record.lastFailed {
+            let wait = max(retryDelay(afterFailures: record.failures), gitHubWait(record, after: failed))
+            if waiting(wait, since: failed, now: now) { return false }
+        }
+        if let checked = record.lastChecked, waiting(interval, since: checked, now: now) { return false }
         return true
+    }
+
+    /// Before the time GitHub gave after the latest failure.
+    public static func isHeldByGitHub(_ record: UpdateCheckRecord, now: Date) -> Bool {
+        guard let failed = record.lastFailed else { return false }
+        return waiting(gitHubWait(record, after: failed), since: failed, now: now)
+    }
+
+    private static func gitHubWait(_ record: UpdateCheckRecord, after failed: Date) -> TimeInterval {
+        record.notBefore.map { $0.timeIntervalSince(failed) } ?? 0
+    }
+
+    // A clock set back leaves the stored time in the future: not waiting, rather than silent until then.
+    private static func waiting(_ wait: TimeInterval, since moment: Date, now: Date) -> Bool {
+        (0..<wait).contains(now.timeIntervalSince(moment))
     }
 }
 
 public enum UpdateCheckRun: Equatable, Sendable {
+    /// `UpdateSchedule.allows` said no: nothing was sent.
     case notDue
     case ran(UpdateCheckOutcome)
 }
 
-/// Sends the check when the record says it is due, and reads the reply.
+/// What an asked check tells the person who pressed the button.
+public enum UpdateCheckAnswer: Equatable, Sendable {
+    case newer(ReleaseVersion)
+    /// The latest release is this version or older, or there is none.
+    case upToDate
+    /// Not sent (GitHub's wait), failed, or a tag that says nothing either way.
+    case notChecked
+
+    public init(_ run: UpdateCheckRun) {
+        switch run {
+        case .ran(.newer(let release)): self = .newer(release.version)
+        case .ran(.current), .ran(.noRelease): self = .upToDate
+        case .notDue, .ran(.unknownVersion), .ran(.failed): self = .notChecked
+        }
+    }
+}
+
+/// Sends the check when the schedule allows it, and reads the reply.
 public struct UpdateChecker: Sendable {
     public let feed: any ReleaseFeed
     public let current: ReleaseVersion
@@ -352,8 +403,8 @@ public struct UpdateChecker: Sendable {
         self.current = current
     }
 
-    public func runIfDue(_ record: UpdateCheckRecord, now: Date) async -> UpdateCheckRun {
-        guard UpdateSchedule.isDue(record, now: now) else { return .notDue }
+    public func run(_ record: UpdateCheckRecord, now: Date, trigger: UpdateCheckTrigger) async -> UpdateCheckRun {
+        guard UpdateSchedule.allows(trigger, record, now: now) else { return .notDue }
         return .ran(UpdateCheck.outcome(of: await feed.fetch(UpdateCheck.request(appVersion: current)), current: current))
     }
 }

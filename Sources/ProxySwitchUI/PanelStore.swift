@@ -56,6 +56,16 @@ public protocol PanelActions: AnyObject {
     func cancelUpdate()
     /// The noticed version is not told again; a later one still is.
     func skipNewVersion()
+    /// One release check now, past the daily wait; the answer lands in
+    /// `PanelStore.updateCheckShown`.
+    func checkForUpdateNow()
+}
+
+/// The settings line's release check, as pressed.
+public enum UpdateCheckShown: Equatable, Sendable {
+    case idle
+    case checking
+    case answered(UpdateCheckAnswer)
 }
 
 public enum PanelSurface: Sendable {
@@ -147,6 +157,10 @@ public final class PanelStore {
     public var confirmingCertificateRenewal = false
     /// A release newer than this app, not skipped, while checking is on.
     public var newVersion: LatestRelease?
+    /// This app's version; nil when the bundle has none (a bare `swift build`),
+    /// and then there is nothing to check against.
+    public var appVersion: ReleaseVersion?
+    public var updateCheckShown = UpdateCheckShown.idle
     /// The install's step while one runs; the notice takes no presses then.
     public var updateStage: UpdateStage?
     public var confirmingUpdate = false
@@ -231,6 +245,7 @@ public final class PanelStore {
         settings.certificateMessage = nil
         settings.exportMessage = nil
         settings.cliMessage = nil
+        if case .answered = updateCheckShown { updateCheckShown = .idle }
         navigation.push(.settings)
     }
 

@@ -267,12 +267,61 @@ import Testing
     @Test func notDueSendsNothing() async {
         let feed = CountingFeed(answer: reply())
         let checker = UpdateChecker(feed: feed, current: version("3.1.3"))
-        #expect(await checker.runIfDue(UpdateCheckRecord().after(.noRelease, at: start), now: start.addingTimeInterval(hour)) == .notDue)
+        #expect(await checker.run(UpdateCheckRecord().after(.noRelease, at: start), now: start.addingTimeInterval(hour), trigger: .scheduled) == .notDue)
         #expect(await feed.sent.isEmpty)
 
-        let run = await checker.runIfDue(UpdateCheckRecord(), now: start)
+        let run = await checker.run(UpdateCheckRecord(), now: start, trigger: .scheduled)
         guard case .ran(.newer) = run else { Issue.record("\(run)"); return }
         #expect(await feed.sent == [UpdateCheck.request(appVersion: version("3.1.3"))])
+    }
+
+    // MARK: Asked from settings
+
+    @Test func anAskedCheckSendsPastTheDailyWaitAndTheBackoff() async {
+        let feed = CountingFeed(answer: reply())
+        let checker = UpdateChecker(feed: feed, current: version("3.1.3"))
+        let answered = UpdateCheckRecord().after(.noRelease, at: start)
+        #expect(await checker.run(answered, now: start.addingTimeInterval(hour), trigger: .asked) != .notDue)
+        let failedTwice = UpdateCheckRecord().after(.failed(.status(410)), at: start).after(.failed(.status(410)), at: start.addingTimeInterval(hour))
+        #expect(await checker.run(failedTwice, now: start.addingTimeInterval(2 * hour), trigger: .asked) != .notDue)
+        #expect(await feed.sent.count == 2)
+    }
+
+    @Test func anAskedCheckSendsNothingBeforeGitHubsTime() async {
+        let feed = CountingFeed(answer: reply())
+        let checker = UpdateChecker(feed: feed, current: version("3.1.3"))
+        let limited = UpdateCheckRecord().after(.failed(.status(429), retry: .after(3 * hour)), at: start)
+        let run = await checker.run(limited, now: start.addingTimeInterval(2.9 * hour), trigger: .asked)
+        #expect(run == .notDue)
+        #expect(UpdateCheckAnswer(run) == .notChecked)
+        #expect(await feed.sent.isEmpty)
+        #expect(await checker.run(limited, now: start.addingTimeInterval(3 * hour), trigger: .asked) != .notDue)
+        #expect(await feed.sent.count == 1)
+    }
+
+    @Test func anAskedCheckTellsASkippedVersionAgainOnlyWhenItFindsANewerOne() {
+        let current = version("3.1.3")
+        let release = LatestRelease(version: version("3.2.0"), page: ReleaseSource.releasesPage)
+        var skipped = UpdateCheckRecord().after(.newer(release), at: start)
+        skipped.skipped = version("3.2.0")
+        let later = start.addingTimeInterval(hour)
+
+        #expect(skipped.after(.newer(release), at: later, trigger: .asked).notice(current: current) == release)
+        #expect(skipped.after(.newer(release), at: later).notice(current: current) == nil)
+        let older = LatestRelease(version: version("3.1.3"), page: ReleaseSource.releasesPage)
+        for outcome: UpdateCheckOutcome in [.current(older), .noRelease, .unknownVersion(tag: "nightly"), .failed(.status(500))] {
+            #expect(skipped.after(outcome, at: later, trigger: .asked).skipped == version("3.2.0"), "\(outcome)")
+        }
+    }
+
+    @Test func anAskedCheckAnswersOnlyWhatTheReplySays() {
+        let release = LatestRelease(version: version("3.2.0"), page: ReleaseSource.releasesPage)
+        #expect(UpdateCheckAnswer(.ran(.newer(release))) == .newer(version("3.2.0")))
+        #expect(UpdateCheckAnswer(.ran(.current(release))) == .upToDate)
+        #expect(UpdateCheckAnswer(.ran(.noRelease)) == .upToDate)
+        // A tag this app cannot read says nothing either way, so it is not "up to date".
+        #expect(UpdateCheckAnswer(.ran(.unknownVersion(tag: "nightly"))) == .notChecked)
+        #expect(UpdateCheckAnswer(.ran(.failed(.transport("offline")))) == .notChecked)
     }
 }
 
