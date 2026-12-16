@@ -143,7 +143,14 @@ final class PanelController {
         panel.level = .popUpMenu
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // macOS 26 draws a light rim along the shadow of a borderless window,
+        // which shows as a border around the glass in dark mode (seen on 26.5
+        // and 26.7; 27.0 draws none). The glass keeps its own edge without it.
+        if #available(macOS 27, *) {
+            panel.hasShadow = true
+        } else {
+            panel.hasShadow = false
+        }
         panel.isMovable = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
