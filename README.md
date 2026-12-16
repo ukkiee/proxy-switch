@@ -49,7 +49,7 @@ When you add a rule, the ports your dev servers are listening on show up under T
 
 "Turn off automatically" in Settings turns the proxy off after the time you choose. It is set to Never by default.
 
-The clock button at the bottom of the panel opens Recent requests: each request's result, where it was sent, and the rule that took it. Show only Problems or the requests that Matched a rule, and click a row for its details, such as the full address and why it failed.
+The clock button at the bottom of the panel opens Recent requests: each request's result, where it was sent, and the rule that took it. New requests come in on their own while the screen is open; the pause button stops that, and while you read an opened row or a scrolled list they wait under "N new" instead of moving the list. Type part of an address to find it, show only Problems or the requests that Matched a rule, and click a row for its details, such as the full address and why it failed. In the details, click the rule's name to see only its requests, "Edit this rule" to change it, or, for a request no rule took, "Add a rule for this address" to start one for its host. The line above the list counts what it shows, and the ⋯ menu sorts the slowest first or clears the log.
 
 ![Recent requests](docs/images/log.png)
 
@@ -78,6 +78,7 @@ pxs on --for 2h                             # turn on, then off after 2 hours
 pxs map app.example.com 3000 --group local  # add a rule to the "local" group
 pxs group use local                         # turn that group's rules on, other groups' off
 pxs phone on                                # open the phone connection
+pxs log clear                               # clear the recent requests
 ```
 
 Without `--for`, `pxs on` uses the auto-off time from Settings. `pxs group use` leaves rules in no group alone, and once you have groups the panel shows a menu to switch between them. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
