@@ -22,7 +22,8 @@ enum TestFailure: Error, CustomStringConvertible {
 struct FailureWithRequests: Error, CustomStringConvertible {
     let error: Error
     let requests: [RequestRecord]
-    /// What answers on [::1] at each local target's port (`loopbackIPv6Probes`).
+    /// What holds [::1] at each local target's port, and whether fake servers
+    /// lack it (`loopbackIPv6Probes`).
     var probes: [String] = []
 
     var description: String {
@@ -35,25 +36,109 @@ struct FailureWithRequests: Error, CustomStringConvertible {
     }
 }
 
-/// Whether anything accepts on [::1] at each local target's port. The engine
-/// tries ::1 before 127.0.0.1 (`Endpoint.local`) and most fake servers listen
-/// on 127.0.0.1 only, so a listener there that is not the test's own answers
-/// in the fake server's place: a 502 `badResponse` when it closes or does not
-/// speak HTTP.
+/// What holds [::1] at each local target's port. The engine tries ::1 before
+/// 127.0.0.1 (`Endpoint.local`), so a listener there that is not a fake
+/// server answers in the fake server's place: a 502 `badResponse` when it
+/// closes or does not speak HTTP. A fake server on `.bothLoopbacks` holds
+/// [::1] itself unless this Mac had no IPv6 loopback, which is said first.
 func loopbackIPv6Probes(_ requests: [RequestRecord]) async -> [String] {
     let ports = Set(requests.compactMap { $0.target.flatMap(URLComponents.init(string:)) }
         .filter { $0.host == "localhost" }.compactMap(\.port))
+    let (held, missing) = fakeListeners.withLock { ($0.held, $0.ipv6Missing) }
     var lines: [String] = []
+    if let missing { lines.append("fake servers listen on 127.0.0.1 alone: ::1 could not be bound (\(missing))") }
     for port in ports.sorted() {
+        if held.contains(Listener(ip: "::1", port: port)) {
+            lines.append("[::1]:\(port) is a fake server's")
+            continue
+        }
         do {
             let channel = try await ClientBootstrap(group: group).connectTimeout(.seconds(1)).connect(host: "::1", port: port).get()
             try? await channel.close()
-            lines.append("[::1]:\(port) accepts a connection")
+            lines.append("[::1]:\(port) accepts a connection, and no fake server holds it")
         } catch {
             lines.append("[::1]:\(port) \(error)")
         }
     }
     return lines
+}
+
+/// An address and port a fake server listens on.
+struct Listener: Hashable {
+    let ip: String
+    let port: Int
+}
+
+/// Every address the open fake servers listen on, and why `.bothLoopbacks`
+/// fell back to 127.0.0.1 alone if it ever did.
+let fakeListeners = Mutex<(held: Set<Listener>, ipv6Missing: String?)>(([], nil))
+
+/// Where a fake server listens.
+enum Listen: Sendable {
+    /// 127.0.0.1 and ::1 on one port, as a dev server reached through
+    /// `Endpoint.local` may be: the engine tries ::1 first, so a stranger on
+    /// [::1] at the same port would answer in the fake server's place. Falls
+    /// back to 127.0.0.1 alone on a Mac without IPv6 loopback, noted in
+    /// `fakeListeners`.
+    case bothLoopbacks
+    /// This address alone: for a test that needs one family or every address.
+    case only(String)
+}
+
+/// `.bothLoopbacks` found ::1 taken at every port 127.0.0.1 offered.
+struct LoopbackPortsTaken: Error, CustomStringConvertible {
+    let attempts: Int
+    var description: String { "no port free on both 127.0.0.1 and ::1 in \(attempts) attempts" }
+}
+
+/// Binds `listen` with a bootstrap from `make` per address. 127.0.0.1 picks
+/// the port and ::1 must take the same number; when another socket holds it,
+/// both are picked again.
+func bindListeners(_ listen: Listen, _ make: () -> ServerBootstrap) async throws -> [Channel] {
+    switch listen {
+    case .only(let host):
+        let channel = try await make().bind(host: host, port: 0).get()
+        hold([channel])
+        return [channel]
+    case .bothLoopbacks:
+        let attempts = 20
+        for _ in 0..<attempts {
+            let ipv4 = try await make().bind(to: try SocketAddress(ipAddress: "127.0.0.1", port: 0)).get()
+            let port = try #require(ipv4.localAddress?.port)
+            do {
+                let ipv6 = try await make().bind(to: try SocketAddress(ipAddress: "::1", port: port)).get()
+                hold([ipv4, ipv6])
+                return [ipv4, ipv6]
+            } catch let error as IOError where error.errnoCode == EADDRINUSE {
+                try? await ipv4.close()
+            } catch let error as IOError where error.errnoCode == EADDRNOTAVAIL || error.errnoCode == EAFNOSUPPORT {
+                fakeListeners.withLock { $0.ipv6Missing = $0.ipv6Missing ?? "\(error)" }
+                hold([ipv4])
+                return [ipv4]
+            } catch {
+                try? await ipv4.close()
+                throw error
+            }
+        }
+        throw LoopbackPortsTaken(attempts: attempts)
+    }
+}
+
+private func listeners(of channels: [Channel]) -> [Listener] {
+    channels.compactMap { channel in
+        guard let address = channel.localAddress, let ip = address.ipAddress, let port = address.port else { return nil }
+        return Listener(ip: ip, port: port)
+    }
+}
+
+private func hold(_ channels: [Channel]) {
+    let held = listeners(of: channels)
+    fakeListeners.withLock { $0.held.formUnion(held) }
+}
+
+private func release(_ channels: [Channel]) {
+    let held = listeners(of: channels)
+    fakeListeners.withLock { $0.held.subtract(held) }
 }
 
 /// A fresh folder under the system temporary directory.
@@ -123,37 +208,39 @@ final class FakeServer: @unchecked Sendable {
         case headersNamingPort([String], body: String)
     }
 
-    let channel: Channel
+    /// One listening channel per address, all on `port`.
+    let channels: [Channel]
     let port: Int
     private let received = Mutex<[ReceivedRequest]>([])
     private let written = Mutex(0)
     fileprivate let streams = Mutex<[Channel]>([])
 
-    private init(channel: Channel, port: Int) {
-        self.channel = channel
+    private init(channels: [Channel], port: Int) {
+        self.channels = channels
         self.port = port
     }
 
-    static func start(host: String = "127.0.0.1", tls: NIOSSLContext? = nil, reply: Reply) async throws -> FakeServer {
+    static func start(on listen: Listen = .bothLoopbacks, tls: NIOSSLContext? = nil, reply: Reply) async throws -> FakeServer {
         let box = Mutex<FakeServer?>(nil)
-        let channel = try await ServerBootstrap(group: group)
-            .childChannelInitializer { channel in
-                do {
-                    if let tls { try channel.pipeline.syncOperations.addHandler(NIOSSLServerHandler(context: tls)) }
-                    try channel.pipeline.syncOperations.addHandler(FakeHandler(reply: reply, onRequest: { request in
-                        box.withLock { $0?.record(request) }
-                    }, onWritten: { count in
-                        box.withLock { $0?.written.withLock { $0 += count } }
-                    }, onStream: { stream in
-                        box.withLock { $0?.streams.withLock { $0.append(stream) } }
-                    }))
-                    return channel.eventLoop.makeSucceededVoidFuture()
-                } catch {
-                    return channel.eventLoop.makeFailedFuture(error)
+        let channels = try await bindListeners(listen) {
+            ServerBootstrap(group: group)
+                .childChannelInitializer { channel in
+                    do {
+                        if let tls { try channel.pipeline.syncOperations.addHandler(NIOSSLServerHandler(context: tls)) }
+                        try channel.pipeline.syncOperations.addHandler(FakeHandler(reply: reply, onRequest: { request in
+                            box.withLock { $0?.record(request) }
+                        }, onWritten: { count in
+                            box.withLock { $0?.written.withLock { $0 += count } }
+                        }, onStream: { stream in
+                            box.withLock { $0?.streams.withLock { $0.append(stream) } }
+                        }))
+                        return channel.eventLoop.makeSucceededVoidFuture()
+                    } catch {
+                        return channel.eventLoop.makeFailedFuture(error)
+                    }
                 }
-            }
-            .bind(host: host, port: 0).get()
-        let server = FakeServer(channel: channel, port: try #require(channel.localAddress?.port))
+        }
+        let server = FakeServer(channels: channels, port: try #require(channels.first?.localAddress?.port))
         box.withLock { $0 = server }
         return server
     }
@@ -176,7 +263,8 @@ final class FakeServer: @unchecked Sendable {
     var bulkWritten: Int { written.withLock { $0 } }
 
     func stop() async {
-        try? await channel.close()
+        release(channels)
+        for channel in channels { try? await channel.close() }
     }
 }
 

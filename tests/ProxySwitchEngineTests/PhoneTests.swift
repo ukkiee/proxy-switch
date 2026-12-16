@@ -395,7 +395,7 @@ import Testing
     /// Bound with SO_REUSEADDR, the listener would take a socket on every
     /// address's connections to this one.
     @Test func aPortAnotherSocketHoldsOnEveryAddressIsReportedNotTaken() async throws {
-        let other = try await FakeServer.start(host: "0.0.0.0", reply: .text("other"))
+        let other = try await FakeServer.start(on: .only("0.0.0.0"), reply: .text("other"))
         try await Harness.with([]) { harness in
             let answer = try await Self.open(harness, port: other.port)
             #expect(answer.hasPrefix("HTTP/1.1 409"))

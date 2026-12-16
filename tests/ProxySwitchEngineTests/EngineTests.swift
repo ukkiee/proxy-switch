@@ -119,7 +119,7 @@ import Testing
     // (f)
     @Test(arguments: ["::1", "127.0.0.1"])
     func aLocalTargetOnEitherLoopbackIsReached(host: String) async throws {
-        let target = try await FakeServer.start(host: host, reply: .text(host))
+        let target = try await FakeServer.start(on: .only(host), reply: .text(host))
         try await Harness.with([rule("f", "family.test", .local(port: target.port))]) { harness in
             let client = try await harness.client()
             try await client.send("GET http://family.test/ HTTP/1.1\r\nHost: family.test\r\n\r\n")
@@ -127,6 +127,17 @@ import Testing
             #expect(target.requests.count == 1)
             await client.close()
         }
+        await target.stop()
+    }
+
+    // A fake server holds [::1] at its own port, so no other listener there
+    // answers in its place (`Listen.bothLoopbacks`).
+    @Test func aFakeServerHoldsBothLoopbacksOnOnePort() async throws {
+        let target = try await FakeServer.start(reply: .text("both"))
+        let ipv6Missing = fakeListeners.withLock { $0.ipv6Missing }
+        let bound = target.channels.compactMap { $0.localAddress.flatMap { address in address.ipAddress.map { ($0, address.port) } } }
+        #expect(Set(bound.map(\.0)) == (ipv6Missing == nil ? ["127.0.0.1", "::1"] : ["127.0.0.1"]), "\(ipv6Missing ?? "")")
+        #expect(bound.allSatisfy { $0.1 == target.port })
         await target.stop()
     }
 
