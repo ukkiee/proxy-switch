@@ -355,6 +355,17 @@ public struct ControlService: Sendable {
         case .noMatch, .undecidable:
             break
         }
+        if test.preflight, let answers = test.answers, case .object(var object) = answer {
+            func by(_ reply: Forwarding.Answer) -> JSONValue {
+                switch reply {
+                case .preflight: .object(["by": .string("proxy"), "status": .int(204)])
+                case .forced(let status, _): .object(["by": .string("forced"), "status": .int(status)])
+                case .target: .object(["by": .string("target")])
+                }
+            }
+            object["preflight"] = .object(["ruleHostPage": by(answers.ruleHostPage), "otherPage": by(answers.otherPage)])
+            answer = .object(object)
+        }
         var undecidable: JSONValue = .null
         if case .undecidable(_, let why) = test.decision {
             let text: String = switch why {

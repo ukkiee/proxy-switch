@@ -78,6 +78,19 @@ func proxyFor(_ script: String, host: String) throws -> String {
         #expect(!rules.routes(host: "off.test"))
     }
 
+    /// The engine's host list (`pxs on`, `pxs status`) reads this list, so a
+    /// host several rules share is named once.
+    @Test func aHostSeveralRulesShareIsRoutedOnce() throws {
+        let rules = try book([
+            Rule(id: "reads", match: .pattern("api.example.com/orders", stripPath: false), target: .local(port: 3000), methods: [.GET]),
+            Rule(id: "writes", match: .pattern("api.example.com/orders", stripPath: false), target: .local(port: 3000), methods: [.POST]),
+            patternRule("users", "api.example.com/users", .local(port: 3000)),
+            patternRule("web", "*.example.com", .local(port: 3001)),
+            patternRule("site", "api.example.com", .local(port: 3002)),
+        ])
+        #expect(rules.routedHostPatterns.map(\.text) == ["api.example.com", "*.example.com"])
+    }
+
     @Test func routesAgreesWithThePACFile() throws {
         let rules = try book(rules)
         let script = try script()

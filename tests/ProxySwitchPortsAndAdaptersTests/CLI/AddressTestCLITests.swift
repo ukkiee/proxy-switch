@@ -113,3 +113,74 @@ extension CLIRunTests {
         #expect(output.err.get.joined().contains("http:// or https://"))
     }
 }
+
+extension CLIRunTests {
+    /// A preflight is answered as the engine answers it (`Forwarding.answer`):
+    /// a CORS rule's own 204 for a page on a rule host or localhost, else the
+    /// rule's forced answer or its target.
+    @Test func aPreflightSaysWhoAnswersIt() async throws {
+        let body = #"{"error":"saving failed"}"#
+        var reads = localRule("reads", "api.example.com/orders", port: 38211, name: "reads")
+        reads.methods = [.GET]
+        var save = localRule("save", "api.example.com/orders", port: 38211, name: "fail-save")
+        save.methods = [.POST]
+        save.cors = true
+        save.forcedStatus = 500
+        save.forcedBody = body
+        var users = localRule("users", "api.example.com/users", port: 38211, name: "fail-users")
+        users.methods = [.POST]
+        users.forcedStatus = 500
+        users.forcedBody = body
+        var items = localRule("items", "api.example.com/items", port: 38212, name: "items")
+        items.methods = [.PUT]
+        var carts = localRule("carts", "api.example.com/carts", port: 38213, name: "carts")
+        carts.methods = [.DELETE]
+        carts.cors = true
+        let rig = Rig(rules: [reads, save, users, items, carts])
+        _ = await rig.controller.start()
+
+        func run(_ path: String, _ method: String) async -> String {
+            let output = Output()
+            _ = await PXSCLI.run(["test", "https://api.example.com" + path, "--method", method, "--preflight"], environment: environment(rig, output: output))
+            return output.out.get.joined(separator: "\n")
+        }
+        #expect(await run("/orders", "POST") == """
+            OPTIONS https://api.example.com/orders (CORS preflight for POST)
+            taken by rule 2 [fail-save] POST api.example.com/orders → localhost:38211
+              from a page on a rule host or localhost: answered 204 by the proxy at once; the target is not asked
+              from a page anywhere else: answered 500 with a set body of 25 bytes by the proxy; the target is not asked
+              adds: CORS for rule hosts and localhost
+            matches the address but did not take it:
+              rule 1 [reads] GET api.example.com/orders → localhost:38211: takes only GET
+            """)
+        #expect(await run("/users", "POST") == """
+            OPTIONS https://api.example.com/users (CORS preflight for POST)
+            taken by rule 3 [fail-users] POST api.example.com/users → localhost:38211
+              answered 500 with a set body of 25 bytes by the proxy; the target is not asked
+              if a page on another origin sends this preflight, the browser will not send the POST after it: add --cors
+            """)
+        #expect(await run("/items", "PUT") == """
+            OPTIONS https://api.example.com/items (CORS preflight for PUT)
+            taken by rule 4 [items] PUT api.example.com/items → localhost:38212
+              goes to http://localhost:38212/items
+            """)
+        #expect(await run("/carts", "DELETE") == """
+            OPTIONS https://api.example.com/carts (CORS preflight for DELETE)
+            taken by rule 5 [carts] DELETE api.example.com/carts → localhost:38213
+              from a page on a rule host or localhost: answered 204 by the proxy at once; the target is not asked
+              from a page anywhere else: goes to http://localhost:38213/carts
+              adds: CORS for rule hosts and localhost
+            """)
+
+        let json = Output()
+        _ = await PXSCLI.run(["test", "https://api.example.com/orders", "--method", "POST", "--preflight", "--json"],
+                             environment: environment(rig, output: json))
+        let answer = try JSONDecoder().decode(JSONValue.self, from: Data(json.out.get.joined().utf8))["answer"]
+        #expect(answer?["preflight"]?["ruleHostPage"] == .object(["by": .string("proxy"), "status": .int(204)]))
+        #expect(answer?["preflight"]?["otherPage"] == .object(["by": .string("forced"), "status": .int(500)]))
+        // Not a preflight: no such key.
+        let plain = Output()
+        _ = await PXSCLI.run(["test", "https://api.example.com/orders", "--method", "POST", "--json"], environment: environment(rig, output: plain))
+        #expect(try JSONDecoder().decode(JSONValue.self, from: Data(plain.out.get.joined().utf8))["answer"]?["preflight"] == nil)
+    }
+}

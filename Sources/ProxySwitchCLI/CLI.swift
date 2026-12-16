@@ -109,7 +109,8 @@ public enum CLIParser {
     a non-passthrough rule points a Location naming its target back at the rule host and fixes cookies the browser would drop;
     --keep-addresses leaves both as the target sent them. a cookie set this way stays on the site after the rule is off
     --delay waits MS milliseconds (1-\(RuleBook.delayLimitMilliseconds)) before the target is asked; --status answers CODE with no body and never asks the target
-    --status takes \(CLIParser.forcedStatusGrammar); a CORS preflight is still answered at once
+    --status takes \(CLIParser.forcedStatusGrammar); with --cors a preflight from a rule-host or localhost page is still answered 204 at once,
+    without it the preflight gets the --status too and the browser sends nothing after it
     --response-body answers the --status with this UTF-8 text (up to \(RuleBook.forcedBodyLimit) bytes, not with \(CLIParser.bodilessStatuses));
     its Content-Type is a --response-header Content-Type=… if given, else application/json for a JSON object or array and
     text/plain; charset=utf-8 for anything else. --no-status takes the body off too
@@ -771,11 +772,35 @@ public enum PXSCLI {
         case .taken?:
             let answer = result["answer"] ?? .null
             lines.append("taken by " + testRuleText(rule))
+            func reply(_ by: JSONValue?) -> String {
+                switch by?["by"]?.string {
+                case "proxy":
+                    return "answered 204 by the proxy at once; the target is not asked"
+                case "forced":
+                    let body = answer["forcedBodyBytes"]?.int.map { " with a set body of \($0) bytes" } ?? " with no body"
+                    return "answered \(by?["status"]?.int ?? 0)\(body) by the proxy; the target is not asked"
+                default:
+                    return "goes to " + (sentTo ?? "")
+                }
+            }
             if answer["kind"]?.string == "passthrough" {
                 lines.append("  goes to its own host unchanged: " + (sentTo ?? url))
+            } else if let preflight = answer["preflight"], preflight != .null {
+                let ruleHost = preflight["ruleHostPage"], other = preflight["otherPage"]
+                if ruleHost == other {
+                    lines.append("  " + reply(other))
+                } else {
+                    lines.append("  from a page on a rule host or localhost: " + reply(ruleHost))
+                    lines.append("  from a page anywhere else: " + reply(other))
+                }
+                // Forced even for a rule-host page: the rule has no CORS, so the answer lacks
+                // Access-Control-Allow-Origin and the preflight fails. A same-origin page sends
+                // no preflight, hence "if".
+                if ruleHost?["by"]?.string == "forced" {
+                    lines.append("  if a page on another origin sends this preflight, the browser will not send the \(method) after it: add --cors")
+                }
             } else if let status = answer["forcedStatus"]?.int {
-                let body = answer["forcedBodyBytes"]?.int.map { " with a set body of \($0) bytes" } ?? " with no body"
-                lines.append("  answered \(status)\(body) by the proxy; the target is not asked")
+                lines.append("  " + reply(.object(["by": .string("forced"), "status": .int(status)])))
             } else {
                 lines.append("  goes to " + (sentTo ?? ""))
             }

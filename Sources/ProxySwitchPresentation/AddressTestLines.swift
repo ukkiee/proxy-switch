@@ -19,7 +19,9 @@ public struct AddressTestLines: Equatable, Sendable {
         var adds: [String] = []
         switch (test.verdict, test.decision) {
         case (.taken, .forward(let forwarding)):
-            if let status = forwarding.forcedStatus {
+            if test.preflight, let answers = test.answers {
+                headline = Self.preflightHeadline(chosen ?? "", answers, to: forwarding.destination.url, method: test.method)
+            } else if let status = forwarding.forcedStatus {
                 headline = Copy.addressTestForced(chosen ?? "", status: status, body: forwarding.forcedBody != nil)
             } else {
                 headline = Copy.addressTestForward(chosen ?? "", to: forwarding.destination.url)
@@ -59,6 +61,27 @@ public struct AddressTestLines: Equatable, Sendable {
         if let hider, !hidden.isEmpty { clauses.append(Copy.addressTestHidden(hidden.joined(separator: ", "), by: hider)) }
         passedOver = clauses.isEmpty ? nil : clauses.joined(separator: " · ")
     }
+
+    /// The panel never asks for a preflight (`pxs test --preflight` does); a
+    /// report that is one is worded from the same answers.
+    private static func preflightHeadline(_ rule: String, _ answers: AddressTest.Answers, to target: String, method: RuleMethod) -> String {
+        var parts: [String] = []
+        switch answers.ruleHostPage {
+        case .preflight: parts.append(Copy.addressTestPreflightAnswered(rule))
+        case .forced(let status, let body): parts.append(Copy.addressTestForced(rule, status: status, body: body != nil))
+        case .target: parts.append(Copy.addressTestForward(rule, to: target))
+        }
+        if answers.otherPage != answers.ruleHostPage {
+            switch answers.otherPage {
+            case .forced(let status, _): parts.append(Copy.addressTestPreflightElsewhereForced(status))
+            case .target: parts.append(Copy.addressTestPreflightElsewhereSent(target))
+            case .preflight: break
+            }
+        }
+        // Forced even for a rule-host page: the rule has no CORS and the preflight fails.
+        if case .forced = answers.ruleHostPage { parts.append(Copy.addressTestPreflightBlocked(method.rawValue)) }
+        return parts.joined(separator: ". ")
+    }
 }
 
 /// What the panel shows under its address field once Return or the button is pressed.
@@ -79,5 +102,22 @@ public enum AddressTestShown: Equatable, Sendable {
             case .failure: return .refused(Copy.addressTestClash)
             }
         }
+    }
+}
+
+extension Copy {
+    static func addressTestPreflightAnswered(_ rule: String) -> String {
+        t("\(rule)이 받아서 CORS 확인에 앱이 바로 204로 답해요(규칙 호스트·localhost의 페이지)",
+          "\(rule) takes it and the app answers the CORS check with 204 at once (pages on rule hosts and localhost)")
+    }
+    static func addressTestPreflightElsewhereForced(_ status: Int) -> String {
+        t("다른 출처의 페이지에는 \(status) 응답을 줘요", "A page on any other origin gets \(status)")
+    }
+    static func addressTestPreflightElsewhereSent(_ target: String) -> String {
+        t("다른 출처의 페이지에서 오면 보내요 → \(target)", "From a page on any other origin it goes to \(target)")
+    }
+    static func addressTestPreflightBlocked(_ method: String) -> String {
+        t("다른 출처의 페이지가 보낸 확인이라면 브라우저가 \(method) 요청을 보내지 않아요. CORS를 켜세요",
+          "If a page on another origin sends this check, the browser won’t send the \(method) after it. Turn on CORS")
     }
 }

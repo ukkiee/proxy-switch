@@ -871,7 +871,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             }
             return
         }
-        if let answer = plan.response?.preflightAnswer(method: head.method.rawValue, requestHeaders: plan.requestHeaders) {
+        if let answer = plan.preflight {
             let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
             exchange = LocalExchange { [unowned self] in
                 self.sendHead(status: .noContent, headers: answer, keepAlive: keepAlive)

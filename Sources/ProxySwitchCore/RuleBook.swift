@@ -248,7 +248,10 @@ public struct RuleBook: Sendable {
         guard problems.isEmpty else { throw RuleProblems(problems: problems) }
         self.config = config
         self.compiled = compiled
+        var seen = Set<HostPattern>()
+        // Rules often share a host; it is listed once, where it first appears.
         self.routed = compiled.filter { $0.rule.enabled && ($0.target != .passthrough || !$0.headers.isEmpty) }.flatMap(\.pacHosts)
+            .filter { seen.insert($0).inserted }
     }
 
     public static func problems(in config: ConfigFile) -> [RuleProblem] {

@@ -54,6 +54,28 @@ public struct Forwarding: Equatable, Sendable {
     public let forcedBody: String?
 }
 
+extension Forwarding {
+    /// Who answers a request this rule took.
+    public enum Answer: Equatable, Sendable {
+        /// The engine's own 204 to a CORS preflight, with these headers
+        /// (`ResponsePlan.preflightAnswer`). No delay, no forced answer.
+        case preflight([HTTPHeaderField])
+        /// The rule's forced status and body (`forcedStatus`, `forcedBody`).
+        case forced(status: Int, body: String?)
+        case target
+    }
+
+    /// In the order the engine asks: its own answer to a CORS preflight from
+    /// an origin the rule's CORS allows, then the forced answer, then the
+    /// target. A preflight from any other origin, or with a rule that has no
+    /// CORS, goes on like any other request.
+    public func answer(method: String, requestHeaders: [HTTPHeaderField]) -> Answer {
+        if let headers = response.preflightAnswer(method: method, requestHeaders: requestHeaders) { return .preflight(headers) }
+        if let forcedStatus { return .forced(status: forcedStatus, body: forcedBody) }
+        return .target
+    }
+}
+
 public struct Destination: Equatable, Sendable {
     /// http or https, or ws or wss for a WebSocket request.
     public let scheme: Scheme

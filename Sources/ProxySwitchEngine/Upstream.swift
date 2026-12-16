@@ -240,6 +240,9 @@ struct UpstreamPlan {
     let requestHeaders: [HTTPHeaderField]
     /// How long to wait before connecting, or before the forced answer.
     let delay: TimeAmount?
+    /// The headers of the engine's own 204 to a CORS preflight, in place of
+    /// the target's answer and of the forced one.
+    let preflight: [HTTPHeaderField]?
     /// The engine's own answer in place of the target's.
     let forced: ForcedAnswer?
 
@@ -276,6 +279,7 @@ struct UpstreamPlan {
         var rule: RequestRecord.RuleName?
         var local = false
         var delay: TimeAmount?
+        var preflight: [HTTPHeaderField]?
         var forced: ForcedAnswer?
         switch rules.decide(url, method: clientHead.method.rawValue, headers: asSent) {
         case .forward(let forwarding):
@@ -289,10 +293,15 @@ struct UpstreamPlan {
             // target is the same machine and gets the same two tries.
             local = destination.host == "localhost"
             delay = forwarding.delayMilliseconds.map { .milliseconds(Int64($0)) }
-            forced = forwarding.forcedStatus.map { status in
-                ForcedAnswer(status: HTTPResponseStatus(statusCode: status),
-                             headers: forwarding.response.forcedAnswer(status: status, body: forwarding.forcedBody, requestHeaders: asSent),
-                             body: forwarding.forcedBody)
+            switch forwarding.answer(method: clientHead.method.rawValue, requestHeaders: asSent) {
+            case .preflight(let headers):
+                preflight = headers
+            case .forced(let status, let body):
+                forced = ForcedAnswer(status: HTTPResponseStatus(statusCode: status),
+                                      headers: forwarding.response.forcedAnswer(status: status, body: body, requestHeaders: asSent),
+                                      body: body)
+            case .target:
+                break
             }
         case .passthrough(let ref, let plan):
             fields = plan.apply(to: fields)
@@ -332,6 +341,7 @@ struct UpstreamPlan {
             rules: rules,
             requestHeaders: asSent,
             delay: delay,
+            preflight: preflight,
             forced: forced
         ))
     }

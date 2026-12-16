@@ -18,6 +18,17 @@ public struct AddressTest: Equatable, Sendable {
     /// Every rule whose pattern or regex matches the URL but that did not take
     /// the request, top to bottom.
     public let passedOver: [PassedOver]
+    /// Who answers when a forward rule takes it (`Forwarding.answer`), by the
+    /// page that asks; nil for any other decision. The two differ only for a
+    /// preflight to a rule with CORS.
+    public let answers: Answers?
+
+    public struct Answers: Equatable, Sendable {
+        /// A page on an origin the rule's CORS allows: a rule host or loopback (`CORSPolicy`).
+        public let ruleHostPage: Forwarding.Answer
+        /// A page on any other origin.
+        public let otherPage: Forwarding.Answer
+    }
 
     public enum Verdict: String, Equatable, Sendable {
         /// A rule takes the request: it forwards it or passes it through by name.
@@ -134,7 +145,15 @@ extension RuleBook {
             }
             passedOver.append(AddressTest.PassedOver(rule: ref, reason: reason))
         }
+        var answers: AddressTest.Answers?
+        if case .forward(let forwarding) = decision {
+            // localhost is always an allowed origin; no Origin at all is judged
+            // as one that is not allowed.
+            let allowed = headers + [HTTPHeaderField(name: "Origin", value: "http://localhost")]
+            answers = AddressTest.Answers(ruleHostPage: forwarding.answer(method: sent, requestHeaders: allowed),
+                                          otherPage: forwarding.answer(method: sent, requestHeaders: headers))
+        }
         return AddressTest(url: url, method: method, preflight: preflight, decision: decision, routed: routes(host: url.host),
-                           passedOver: passedOver)
+                           passedOver: passedOver, answers: answers)
     }
 }
