@@ -573,7 +573,11 @@ public enum PXSCLI {
             environment.out("removed \(ruleLine(result["removed"])) · " + statusLine(result["status"] ?? .null))
         case "rules.list":
             let rules = result["rules"]?.array ?? []
-            environment.out(rules.isEmpty ? "no rules" : rules.enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" }.joined(separator: "\n"))
+            var lines = rules.enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" + hitsText($0.element, result) }
+            if lines.isEmpty { lines = ["no rules"] }
+            // Off adds nothing: no counts on the rules already reads apart from "no hits yet".
+            if result["hitsState"]?.string == "unreadable" { lines.append("hits: the engine's counts could not be read") }
+            environment.out(lines.joined(separator: "\n"))
         case "rules.enable", "rules.disable", "rules.set":
             environment.out(ruleLine(result["rule"]))
         case "rules.copy":
@@ -719,6 +723,15 @@ public enum PXSCLI {
         case .off: "off"
         case nil: state
         }
+    }
+
+    /// " · 12 hits, last 2026-12-16T03:00:00Z", or " · no hits yet" for an
+    /// enabled rule, while counting; nothing while routing is off or the
+    /// counts did not read.
+    static func hitsText(_ rule: JSONValue, _ result: JSONValue) -> String {
+        guard let id = rule["id"]?.string, let hit = result["hits"]?[id] else { return "" }
+        guard let count = hit["count"]?.int, count > 0 else { return rule["enabled"]?.bool == true ? " · no hits yet" : "" }
+        return " · \(count) \(count == 1 ? "hit" : "hits")" + (hit["lastAt"]?.string.map { ", last " + $0 } ?? "")
     }
 
     static func ruleLine(_ rule: JSONValue?) -> String {

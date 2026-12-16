@@ -42,7 +42,7 @@ extension CLIRunTests {
 
         let listed = Output()
         #expect(await PXSCLI.run(["rules", "list"], environment: environment(rig, output: listed)) == 0)
-        #expect(listed.out.get.joined() == "1. app.example.com → localhost:3000 (on) [app] · keeps response addresses")
+        #expect(listed.out.get.joined() == "1. app.example.com → localhost:3000 (on) [app] · keeps response addresses · no hits yet")
 
         #expect(await PXSCLI.run(["rules", "set", "app", "--no-keep-addresses"], environment: environment(rig, output: Output())) == 0)
         #expect(!(try savedRule(rig).keepResponseAddresses))

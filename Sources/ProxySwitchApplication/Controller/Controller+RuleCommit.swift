@@ -51,6 +51,8 @@ extension Controller {
         case .failure(let error): return .failure(error)
         }
         let hosts = book.routedHostPatterns
+        let ruleIDs = Set(effective.rules.map(\.id))
+        ruleHitsCarried = ruleHitsCarried.filter { ruleIDs.contains($0.key) }
         guard let run = running else {
             guard !hosts.isEmpty else { return .success(()) }
             if let refusal = certificateRefusal() {
@@ -74,6 +76,7 @@ extension Controller {
         switch await launch(effective, hosts: hosts, again: true) {
         case .success(let fresh):
             running = fresh
+            await ruleHitsCapture(run, keeping: ruleIDs)
             // The old engine holds the phone port until it stops, so the
             // phone listener moves only after that.
             await phoneCapture(run)
@@ -98,6 +101,7 @@ extension Controller {
     /// The engine stopped and this run's system settings put back, as off
     /// does, while routing stays on.
     private func stopEngine(_ run: EngineRun) async -> RestoreSummary {
+        await ruleHitsCapture(run, keeping: Set((config.rules + (project?.rules ?? [])).map(\.id)))
         await phoneCapture(run)
         running = nil
         leftToUser = []

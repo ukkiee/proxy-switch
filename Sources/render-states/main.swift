@@ -85,6 +85,18 @@ enum Fake {
              match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
     ] }
 
+    static let hitsReadAt = Date(timeIntervalSince1970: 1_800_000_000)
+    /// Each wording of the age: just now, minutes, hours, days.
+    static var hits: RuleHitsSeen {
+        RuleHitsSeen(hits: [
+            "r-1": RuleHit(count: 12, lastAt: hitsReadAt.addingTimeInterval(-3 * 60)),
+            "r-2": RuleHit(count: 1, lastAt: hitsReadAt.addingTimeInterval(-20)),
+            "r-3": RuleHit(count: 4, lastAt: hitsReadAt.addingTimeInterval(-2 * 3600)),
+            "m-4": RuleHit(count: 1_284, lastAt: hitsReadAt.addingTimeInterval(-5 * 3600)),
+            "m-5": RuleHit(count: 37, lastAt: hitsReadAt.addingTimeInterval(-26 * 3600)),
+        ], readAt: hitsReadAt)
+    }
+
     static let answers = ["http://localhost:3000/": true, "https://staging.example.com/": true, "http://localhost:5173/": false]
 
     static func status(_ power: PowerState, rules: [Rule] = rules, problem: Problem? = nil) -> ControllerStatus {
@@ -228,6 +240,15 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "04-on") { panel(Fake.status(.on)) },
     RenderCase(name: "04a-on-nothing-routed") { panel(Fake.status(.on, rules: [Fake.rules[2]])) },
     RenderCase(name: "04b-on-many-rules", height: .underCap) { panel(Fake.status(.on, rules: Fake.manyRules)) },
+    // Counts beside each enabled rule: one long cut pattern still shows its
+    // count, the rule switched off shows none, the one with no request says so.
+    RenderCase(name: "04n-on-rule-hits", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Array(Fake.manyRules.suffix(3)))) { store in store.ruleHits = Fake.hits }
+    },
+    // Just turned on: every enabled rule is still waiting for its first request.
+    RenderCase(name: "04o-on-rule-hits-none", height: .underCap) {
+        panel(Fake.status(.on)) { store in store.ruleHits = RuleHitsSeen(hits: [:], readAt: Fake.hitsReadAt) }
+    },
     RenderCase(name: "04c-on-seven-rules", height: .underCap) { panel(Fake.status(.on, rules: Array(Fake.manyRules.prefix(7)))) },
     RenderCase(name: "04d-on-auto-off") {
         panel(Fake.status(.on)) { store in store.autoOffEndsAt = Date().addingTimeInterval(72 * 60) }

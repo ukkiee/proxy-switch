@@ -90,7 +90,22 @@ public enum Copy {
     /// What the rule row shows besides its name: read as the edit button's
     /// value, since the button hides the texts inside it.
     public static func ruleRowDetails(_ row: RuleRow) -> String {
-        ([row.targetLine] + [row.group.map(groupBadgeHelp), row.isCLI ? cliBadgeHelp : nil].compactMap { $0 }).joined(separator: ", ")
+        ([row.targetLine] + [row.activity, row.group.map(groupBadgeHelp), row.isCLI ? cliBadgeHelp : nil].compactMap { $0 }).joined(separator: ", ")
+    }
+    /// "3분 전 · 12회" for a rule that took requests this on period, "아직 요청 없음" for one that took none.
+    public static func ruleActivity(_ hit: RuleHit?, now: Date) -> String {
+        guard let hit else { return t("아직 요청 없음", "No requests yet") }
+        let ago = timeAgo(seconds: Int(now.timeIntervalSince(hit.lastAt)))
+        return t("\(ago) · \(hit.count)회", "\(ago) · \(hit.count) \(hit.count == 1 ? "request" : "requests")")
+    }
+    /// Whole units, rounded down; a time ahead of now (the clock moved back) is "just now".
+    static func timeAgo(seconds: Int) -> String {
+        switch seconds {
+        case ..<60: t("방금", "Just now")
+        case ..<3600: t("\(seconds / 60)분 전", "\(seconds / 60) min ago")
+        case ..<86400: t("\(seconds / 3600)시간 전", "\(seconds / 3600) hr ago")
+        default: t("\(seconds / 86400)일 전", seconds / 86400 == 1 ? "1 day ago" : "\(seconds / 86400) days ago")
+        }
     }
     public static var removeHeader: String { t("헤더 지우기", "Remove header") }
 

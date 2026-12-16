@@ -26,6 +26,9 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     /// Shown beside the pattern, so rules on one site in two groups read apart.
     public let group: String?
     public let reach: ReachDot
+    /// When the rule last took a request and how many, or that it has taken
+    /// none: only for an enabled rule while routing is on.
+    public let activity: String?
     /// Shown ahead of its save: the Controller has not answered yet.
     public let saving: Bool
 
@@ -35,12 +38,26 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     }
 }
 
+/// The Controller's counts as last read, with when: the row's "3 min ago" is
+/// worked out from that moment and does not tick on its own.
+public struct RuleHitsSeen: Equatable, Sendable {
+    public let hits: [String: RuleHit]
+    public let readAt: Date
+
+    public init(hits: [String: RuleHit], readAt: Date) {
+        self.hits = hits
+        self.readAt = readAt
+    }
+}
+
 public enum RuleRows {
     /// `answers` is keyed by `TargetProbe.key`; a target not asked yet is unknown.
     /// `saving`: a rule on its way to the Controller, shown in the place it
     /// will take (its old row when it replaces a rule, the end when new).
     /// `removing`: a rule being deleted, already out of the list.
-    public static func rows(_ rules: [Rule], saving: Rule? = nil, removing: String? = nil, answers: [String: Bool]) -> [RuleRow] {
+    /// `hits`: nil while routing is not on or nothing has been read.
+    public static func rows(_ rules: [Rule], saving: Rule? = nil, removing: String? = nil, answers: [String: Bool],
+                            hits: RuleHitsSeen? = nil) -> [RuleRow] {
         var shown = rules.filter { $0.id != removing }
         if let saving {
             if let index = shown.firstIndex(where: { $0.id == saving.id }) { shown[index] = saving } else { shown.append(saving) }
@@ -58,7 +75,9 @@ public enum RuleRows {
             }
             return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target),
                            response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus), enabled: rule.enabled,
-                           isCLI: rule.source == .cli, group: rule.group, reach: reach, saving: rule.id == saving?.id)
+                           isCLI: rule.source == .cli, group: rule.group, reach: reach,
+                           activity: hits.flatMap { seen in rule.enabled ? Copy.ruleActivity(seen.hits[rule.id], now: seen.readAt) : nil },
+                           saving: rule.id == saving?.id)
         }
     }
 

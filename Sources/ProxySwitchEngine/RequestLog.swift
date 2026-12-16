@@ -1,4 +1,5 @@
 import Foundation
+import ProxySwitchCore
 import Synchronization
 
 /// One handled request, as the recent-requests list shows it. Only what the
@@ -50,6 +51,21 @@ public struct RequestRecord: Codable, Equatable, Sendable {
     /// included, so a reader tells a new record from one it already holds.
     /// Set by `RequestLog.append`.
     public internal(set) var sequence: Int?
+
+    /// The rule this request counts for in `RuleHitCounter`: one a rule took,
+    /// sent to its target (also when the target could not be reached) or
+    /// answered for it (a forced status, a CORS preflight). Not the engine's
+    /// own answers, requests no rule matched, a regex the engine could not
+    /// run, or a body coding the engine refused before asking the target.
+    var hitRuleID: String? {
+        guard let rule else { return nil }
+        switch kind {
+        case .forward, .passthrough, .forced, .preflight:
+            return failure == RequestFailure.unsupportedTransferCoding.rawValue ? nil : rule.id
+        case .noMatch, .refused, .engine, .undecidable:
+            return nil
+        }
+    }
 }
 
 /// Every `RequestRecord.failure` the engine writes. The app's request log
@@ -79,10 +95,14 @@ public enum RequestFailure: String, CaseIterable, Sendable {
 public final class RequestLog: Sendable {
     public static let capacity = 100
     private let state = Mutex<(records: [RequestRecord], next: Int, written: Int)>(([], 0, 0))
+    /// Counted from every record as it is appended, so records the ring drops
+    /// and `clear()` leave the counts as they are.
+    public let ruleHits = RuleHitCounter()
 
     public init() {}
 
     public func append(_ record: RequestRecord) {
+        if let id = record.hitRuleID { ruleHits.add(id, at: record.time) }
         var record = record
         state.withLock { state in
             state.written += 1
@@ -110,5 +130,26 @@ public final class RequestLog: Sendable {
             guard state.records.count == Self.capacity else { return state.records }
             return Array(state.records[state.next...] + state.records[..<state.next])
         }
+    }
+}
+
+/// Requests per rule id over this engine's run.
+public final class RuleHitCounter: Sendable {
+    private let hits = Mutex<[String: RuleHit]>([:])
+
+    func add(_ id: String, at time: Date) {
+        hits.withLock { hits in
+            // Records are appended when their exchange ends, not in the order they began.
+            hits[id] = hits[id].map { RuleHit(count: $0.count + 1, lastAt: max($0.lastAt, time)) } ?? RuleHit(count: 1, lastAt: time)
+        }
+    }
+
+    public func snapshot() -> [String: RuleHit] {
+        hits.withLock { $0 }
+    }
+
+    /// A deleted rule's count goes with it.
+    func keep(only ids: Set<String>) {
+        hits.withLock { hits in hits = hits.filter { ids.contains($0.key) } }
     }
 }

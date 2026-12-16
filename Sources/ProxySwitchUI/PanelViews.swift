@@ -723,14 +723,12 @@ struct RuleRowView<Handle: View>: View {
                                 .help(Copy.groupBadgeHelp(group))
                         }
                     }
-                    if row.note != nil {
-                        Text(patternAndTarget)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        HStack(spacing: 4) {
+                    HStack(spacing: 4) {
+                        if row.note != nil {
+                            Text(patternAndTarget)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } else {
                             Image(systemName: "arrow.turn.down.right")
                                 .font(.system(size: 9))
                                 .accessibilityHidden(true)
@@ -738,9 +736,16 @@ struct RuleRowView<Handle: View>: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        // Kept whole: the target before it gives up width first.
+                        if let activity = row.activity {
+                            Text("· " + activity)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(.tertiary)
+                        }
                     }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                 }
                 .opacity(store.pendingEnabled[row.id] ?? row.enabled ? 1 : 0.55)
             }

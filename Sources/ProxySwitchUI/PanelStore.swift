@@ -84,6 +84,8 @@ public final class PanelStore {
     public var situation: AppSituation
     public var navigation = PanelNavigation()
     public var reachAnswers: [String: Bool] = [:]
+    /// The last read of the requests per rule; nil while routing is not on.
+    public var ruleHits: RuleHitsSeen?
     public var form = RuleForm()
     /// Listening ports offered under the add form's target field.
     public var portChips: [PortChip] = []
@@ -135,7 +137,10 @@ public final class PanelStore {
     }
 
     public var header: HeaderModel { HeaderModel(situation) }
-    public var rows: [RuleRow] { RuleRows.rows(situation.status.rules, saving: savingRule, removing: removingRule, answers: reachAnswers) }
+    public var rows: [RuleRow] {
+        RuleRows.rows(situation.status.rules, saving: savingRule, removing: removingRule, answers: reachAnswers,
+                      hits: situation.status.power == .on ? ruleHits : nil)
+    }
     public var groupItems: [GroupMenuItem] { GroupMenu.items(situation.status.rules) }
 
     public func chooseGroup(_ item: GroupMenuItem) {

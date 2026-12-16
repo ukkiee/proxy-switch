@@ -92,8 +92,9 @@ public struct ControlService: Sendable {
         case "rules.list":
             try arguments.finish()
             let status = await controller.status()
+            let (hitsState, hits) = Self.hitsJSON(await controller.ruleHits(), rules: status.rules + (status.projectRules?.rules ?? []))
             return .object(["rules": .array(status.rules.map { JSONValue(encoding: $0) }),
-                            "projectRules": status.json["projectRules"] ?? .null])
+                            "projectRules": status.json["projectRules"] ?? .null, "hitsState": .string(hitsState), "hits": hits])
         case "rules.enable", "rules.disable":
             let reference = try arguments.requiredString("rule")
             try arguments.finish()
@@ -213,6 +214,26 @@ public struct ControlService: Sendable {
         default:
             throw ControlError(.usage, "unknown command", detail: .object(["command": .string(request.command),
                                                                           "known": .array(Self.commands.map(JSONValue.string))]))
+        }
+    }
+
+    /// `hitsState` is "counting", "off" (routing is off: nothing is counted)
+    /// or "unreadable"; `hits` holds every rule by id while counting, a rule
+    /// with no request as count 0 and lastAt null, and is null otherwise.
+    static func hitsJSON(_ reading: Result<RuleHitsReading, ControlError>, rules: [Rule]) -> (String, JSONValue) {
+        switch reading {
+        case .success(.off):
+            return ("off", .null)
+        case .failure:
+            return ("unreadable", .null)
+        case .success(.counting(let hits)):
+            var entries: [String: JSONValue] = [:]
+            for rule in rules {
+                let hit = hits[rule.id]
+                entries[rule.id] = .object(["count": .int(hit?.count ?? 0),
+                                            "lastAt": hit.map { .string($0.lastAt.formatted(.iso8601)) } ?? .null])
+            }
+            return ("counting", .object(entries))
         }
     }
 

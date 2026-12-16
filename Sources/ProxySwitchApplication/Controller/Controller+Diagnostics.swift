@@ -45,6 +45,50 @@ extension Controller {
         }
     }
 
+    /// Requests per rule over this on period, for every rule there is now.
+    /// `.off` while routing is off or has a problem: nothing is counted then.
+    /// Like `status()`, does not wait for a change in progress once started.
+    public func ruleHits() async -> Result<RuleHitsReading, ControlError> {
+        guard started else { return await serial { await ruleHitsNow() } }
+        return await ruleHitsNow()
+    }
+
+    private func ruleHitsNow() async -> Result<RuleHitsReading, ControlError> {
+        guard power == .on || power == .turningOn else { return .success(.off) }
+        var hits = ruleHitsCarried
+        if let run = running {
+            switch await fetchRuleHits(run) {
+            case .success(let counted): hits = RuleHits.merge(hits, counted)
+            case .failure(let error): return .failure(error)
+            }
+        }
+        // A rule deleted while this read was out has no count to show.
+        let ids = Set((config.rules + (project?.rules ?? [])).map(\.id))
+        return .success(.counting(hits.filter { ids.contains($0.key) }))
+    }
+
+    /// Before an engine of this on period stops: its counts carry over to
+    /// the next one. A count that cannot be read is lost, not guessed.
+    func ruleHitsCapture(_ run: EngineRun, keeping ids: Set<String>) async {
+        guard case .success(let counted) = await fetchRuleHits(run) else { return }
+        ruleHitsCarried = RuleHits.merge(ruleHitsCarried, counted).filter { ids.contains($0.key) }
+    }
+
+    private func fetchRuleHits(_ run: EngineRun) async -> Result<[String: RuleHit], ControlError> {
+        guard let url = URL(string: run.ready.ruleHitsURL) else {
+            return .failure(ControlError(.engineFailed, "the engine's rule hits URL is not a URL"))
+        }
+        switch await env.http.send(HTTPRequest(url: url, route: .direct, timeout: .seconds(3))) {
+        case .success(let reply) where reply.status == 200:
+            guard let hits = RuleHits.decode(reply.body) else { return .failure(ControlError(.engineFailed, "the engine's rule hits did not read")) }
+            return .success(hits)
+        case .success(let reply):
+            return .failure(ControlError(.engineFailed, "the engine answered HTTP \(reply.status) for its rule hits"))
+        case .failure(let failure):
+            return .failure(ControlError(.engineFailed, "the engine's rule hits could not be fetched", detail: .string(failure.detail)))
+        }
+    }
+
     /// Certificates, the settings file, and whether each rule's target answers.
     public func doctor() async -> JSONValue {
         await serial {

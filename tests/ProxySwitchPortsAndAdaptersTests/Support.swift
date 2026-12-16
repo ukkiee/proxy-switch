@@ -318,7 +318,8 @@ final class FakeLauncher: ProcessLauncher, Sendable {
             let process = FakeProcess(pid: Int32(9000 + number))
             let ready = EngineReady(pid: process.pid, port: port, pacURL: "http://127.0.0.1:\(port)/\(token).pac", engineID: id,
                                     verifyPath: "/.well-known/proxy-switch/" + id, requestsURL: "http://127.0.0.1:\(port)/admin/requests",
-                                    reloadURL: "http://127.0.0.1:\(port)/admin/reload", phoneURL: "http://127.0.0.1:\(port)/admin/phone")
+                                    reloadURL: "http://127.0.0.1:\(port)/admin/reload", phoneURL: "http://127.0.0.1:\(port)/admin/phone",
+                                    ruleHitsURL: "http://127.0.0.1:\(port)/admin/rule-hits")
             process.say(String(decoding: try! JSONEncoder().encode(ready), as: UTF8.self))
             launched.with { $0.append((arguments, process, ready)) }
             return process
@@ -351,6 +352,8 @@ final class FakeHTTP: HTTPClient, Sendable {
     let reachable = Shared(true)
     let requests = Shared<[HTTPRequest]>([])
     let reloadStatus = Shared(200)
+    /// Each engine's requests per rule by engine port, as that engine counts them.
+    let ruleHits = Shared<[Int: [String: RuleHit]]>([:])
     /// Each engine's phone listener by engine port, as the engine keeps it.
     let phones = Shared<[Int: FakePhone]>([:])
     /// Phone ports some other process holds: opening one fails as portInUse.
@@ -443,6 +446,11 @@ final class FakeHTTP: HTTPClient, Sendable {
                 let engine = launcher.launched.get.first { $0.ready?.port == request.url.port }
                 guard let engine, !engine.process.hasEnded else { return .failure(HTTPFailure(detail: "connection refused")) }
                 return .success(phoneAnswer(request))
+            }
+            if request.url.path.hasSuffix("/admin/rule-hits"), request.method == "GET" {
+                let engine = launcher.launched.get.first { $0.ready?.port == request.url.port }
+                guard let engine, !engine.process.hasEnded, let port = request.url.port else { return .failure(HTTPFailure(detail: "connection refused")) }
+                return .success(HTTPReply(status: 200, body: RuleHits.encode(ruleHits.get[port] ?? [:])))
             }
             if request.method == "POST" { return .success(HTTPReply(status: reloadStatus.get, body: Data(#"{"reloaded":true}"#.utf8))) }
             if request.url.path.hasSuffix("/requests"), request.method == "GET" || request.method == "DELETE" {

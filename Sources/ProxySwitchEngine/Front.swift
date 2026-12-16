@@ -789,6 +789,8 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             case (.DELETE, identity.requestsPath):
                 self.proxy.log.clear()
                 self.sendJSON(.ok, AdminJSON.requests([]), keepAlive: keepAlive)
+            case (.GET, identity.ruleHitsPath):
+                self.sendJSON(.ok, RuleHits.encode(self.proxy.log.ruleHits.snapshot()), keepAlive: keepAlive)
             case (.POST, identity.reloadPath):
                 // Reading the file and compiling regexes would stall every
                 // connection on this event loop; the answer comes back to it.
@@ -806,7 +808,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
                         }
                     }
                 }
-            case (_, identity.requestsPath), (_, identity.reloadPath):
+            case (_, identity.requestsPath), (_, identity.reloadPath), (_, identity.ruleHitsPath):
                 self.sendSimple(status: .methodNotAllowed, body: "method not allowed\n", contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
             default:
                 self.sendSimple(status: .notFound, body: "not found\n", contentType: "text/plain; charset=utf-8", keepAlive: keepAlive)
