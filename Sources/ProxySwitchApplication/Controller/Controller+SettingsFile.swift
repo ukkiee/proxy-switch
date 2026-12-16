@@ -26,7 +26,7 @@ extension Controller {
                 saveBlocked = false
                 configIssue = nil
                 guard fresh != config else { return }
-                if let project, case .failure(let error) = check(ConfigFile(rules: fresh.rules + project.rules)) {
+                if let project, case .failure(let error) = check(ProjectRules.effective(fresh, project)) {
                     configIssue = ConfigIssue(kind: .rejectedEdit, detail: error.message)
                     return
                 }

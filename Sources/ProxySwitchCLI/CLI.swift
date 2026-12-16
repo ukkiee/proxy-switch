@@ -27,6 +27,11 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
     case phonePortInUse = 51
     /// `phone on` before the network's router could be read; try again soon.
     case phoneRouterUnreadable = 52
+    /// `test`: no rule takes the request, because none matches it or its
+    /// host never reaches the proxy. Not a failure of pxs: the answer was given.
+    case testNotTaken = 53
+    /// `test`: a regex rule could not be run on the URL, so the proxy refuses it.
+    case testUndecidable = 54
 
     public static func of(_ kind: ControlErrorKind) -> CLIExitCode {
         switch kind {
@@ -51,6 +56,8 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
 public enum CLICommand: Equatable, Sendable {
     /// Sent to the owner as it is.
     case request(ControlRequest)
+    /// `test`, with `--config`'s project rules file read here and sent as text.
+    case test(url: String, method: String?, preflight: Bool, projectFile: String?)
     /// `on`, with the project rules file read here and sent as text.
     /// `autoOff`: `--for`, nil when not given.
     /// `allowBody`: `--allow-body`, for project rules that answer with a set body.
@@ -96,6 +103,7 @@ public enum CLIParser {
            pxs phone on [--port N] | phone off | phone status
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
            pxs ports [--all]
+           pxs test <url> [--method M] [--preflight] [--config <project rules file>]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
     --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off, --response-header, --keep-addresses, --delay and --status need a non-passthrough target
     a non-passthrough rule points a Location naming its target back at the rule host and fixes cookies the browser would drop;
@@ -115,6 +123,10 @@ public enum CLIParser {
     on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
     group use switches the group's rules on and every other group's rules off in one save; rules in no group stay as they are.
     group off switches only that group's rules off. a group name is up to \(RuleGroups.nameLimit) characters, without control characters
+    test says which rule takes a request to <url> (GET unless --method; --preflight for the CORS preflight asking for it), where it goes
+    and what the rule adds, and which rules match but are off, take other methods or sit below the one that takes it. it changes
+    nothing and works with routing off; project rules count while on, or from --config. exit 0: a rule takes it, \(CLIExitCode.testNotTaken.rawValue): none does
+    or its host never reaches the proxy, \(CLIExitCode.testUndecidable.rawValue): a regex rule could not be run on it
     phone on listens on this Mac's private LAN address (port \(PhoneLink.defaultPort) unless --port) while routing is on; a phone joins only
     by opening the QR code on the Mac's screen. it closes when routing turns off or the network changes
     """
@@ -201,6 +213,13 @@ public enum CLIParser {
         case "import":
             let flags = try Flags(tail, positional: 1, switches: ["--replace", "--yes"])
             return .importRules(file: flags.positionals[0], replace: flags.has("--replace"), apply: flags.has("--yes"))
+        case "test":
+            let flags = try Flags(tail, positional: 1, values: ["--method", "--config"], switches: ["--preflight"])
+            // Checked here too, so a mistyped address is refused before the app is opened.
+            _ = try ControlService.address(flags.positionals[0])
+            _ = try ControlService.method(flags.value("--method"))
+            return .test(url: flags.positionals[0], method: flags.value("--method"), preflight: flags.has("--preflight"),
+                         projectFile: flags.value("--config"))
         case "ports":
             let flags = try Flags(tail, positional: 0, switches: ["--all"])
             return .ports(all: flags.has("--all"))
@@ -504,6 +523,20 @@ public enum PXSCLI {
             case .failure(let error):
                 return fail(error, json: json, environment)
             }
+        case .test(let url, let method, let preflight, let file):
+            var arguments: [String: JSONValue] = ["url": .string(url)]
+            if let method { arguments["method"] = .string(method) }
+            if preflight { arguments["preflight"] = .bool(true) }
+            if let file {
+                switch environment.readFile(file) {
+                case .success(let data):
+                    arguments["projectPath"] = .string(file)
+                    arguments["projectContents"] = .string(String(decoding: data, as: UTF8.self))
+                case .failure(let error):
+                    return fail(error, json: json, environment)
+                }
+            }
+            request = ControlRequest(command: "test", arguments: arguments)
         case .request(let given):
             request = given
         case .requestWithBodyFile(let given, let file):
@@ -526,6 +559,9 @@ public enum PXSCLI {
         case .success(.failure(let error)):
             return fail(error, json: json, environment)
         case .success(.success(let result)):
+            if request.command == "test", result["verdict"]?.string.flatMap(AddressTest.Verdict.init(rawValue:)) == nil {
+                return fail(ControlError(.protocolError, "the owner's test answer has no verdict"), json: json, environment)
+            }
             // A preview is said only when the owner said nothing was applied.
             if request.command == "import", result["applied"]?.bool == nil {
                 return fail(ControlError(.protocolError, "the owner's import answer has no applied field; nothing can be said about what changed"),
@@ -533,6 +569,10 @@ public enum PXSCLI {
             }
             show(result, command: request.command, json: json, environment)
             if request.command == "import", result["conflicts"]?.array?.isEmpty == false { return CLIExitCode.ruleConflict.rawValue }
+            if request.command == "test" {
+                guard let verdict = result["verdict"]?.string.flatMap(AddressTest.Verdict.init(rawValue:)) else { return CLIExitCode.failure.rawValue }
+                return testExitCode(verdict).rawValue
+            }
             return CLIExitCode.ok.rawValue
         }
     }
@@ -694,6 +734,8 @@ public enum PXSCLI {
             }.joined(separator: "\n"))
         case "log.clear":
             environment.out("cleared the request log")
+        case "test":
+            environment.out(testText(result))
         case "import":
             environment.out(importText(result))
         case "restore":
@@ -706,6 +748,89 @@ public enum PXSCLI {
         default:
             environment.out(result.pretty())
         }
+    }
+
+    static func testExitCode(_ verdict: AddressTest.Verdict) -> CLIExitCode {
+        switch verdict {
+        case .taken: .ok
+        case .noRule, .notRouted: .testNotTaken
+        case .undecidable: .testUndecidable
+        }
+    }
+
+    /// The address test: the request, what happens to it, then each rule
+    /// that matches its address and why it did not take it.
+    static func testText(_ result: JSONValue) -> String {
+        let url = result["url"]?.string ?? ""
+        let host = URLComponents(string: url)?.host ?? url
+        let method = result["method"]?.string ?? ""
+        var lines = [result["preflight"]?.bool == true ? "OPTIONS \(url) (CORS preflight for \(method))" : "\(method) \(url)"]
+        let rule = result["rule"].flatMap { $0 == .null ? nil : $0 }
+        let sentTo = result["sentTo"]?.string
+        switch result["verdict"]?.string.flatMap(AddressTest.Verdict.init(rawValue:)) {
+        case .taken?:
+            let answer = result["answer"] ?? .null
+            lines.append("taken by " + testRuleText(rule))
+            if answer["kind"]?.string == "passthrough" {
+                lines.append("  goes to its own host unchanged: " + (sentTo ?? url))
+            } else if let status = answer["forcedStatus"]?.int {
+                let body = answer["forcedBodyBytes"]?.int.map { " with a set body of \($0) bytes" } ?? " with no body"
+                lines.append("  answered \(status)\(body) by the proxy; the target is not asked")
+            } else {
+                lines.append("  goes to " + (sentTo ?? ""))
+            }
+            var adds: [String] = []
+            let headers = (answer["requestHeaderNames"]?.array ?? []).compactMap(\.string)
+            if !headers.isEmpty { adds.append("request headers " + headers.joined(separator: ", ") + " (values hidden)") }
+            if answer["hostHeader"]?.string == "original" { adds.append("keeps Host") }
+            if answer["rewritesOrigin"]?.bool == true { adds.append("rewrites Origin") }
+            if answer["cors"]?.bool == true { adds.append("CORS for rule hosts and localhost") }
+            if answer["cacheOff"]?.bool == true { adds.append("cache off") }
+            let responseHeaders = (answer["responseHeaderNames"]?.array ?? []).compactMap(\.string)
+            if !responseHeaders.isEmpty { adds.append("response headers " + responseHeaders.joined(separator: ", ")) }
+            if answer["keepsResponseAddresses"]?.bool == true { adds.append("keeps response addresses") }
+            if let delay = answer["delayMilliseconds"]?.int { adds.append("waits \(delay)ms") }
+            if !adds.isEmpty { lines.append("  adds: " + adds.joined(separator: " · ")) }
+        case .noRule?:
+            lines.append("no rule takes it: it goes to its own host, " + (sentTo ?? url))
+        case .notRouted?:
+            lines.append("not routed: no rule that is on sends \(host) to the proxy, so the browser goes straight to the server")
+            if let rule { lines.append("  \(testRuleText(rule)) matches it, but the request never reaches the proxy") }
+        case .undecidable?:
+            let why = result["undecidable"]?.string == "tooLong" ? "the URL is over \(RuleBook.regexInputLimit) bytes" : "the regex ran too long"
+            lines.append("undecidable: \(testRuleText(rule))'s regex could not be run (\(why)); the proxy refuses the request")
+        case nil:
+            break
+        }
+        let passed = result["passedOver"]?.array ?? []
+        if !passed.isEmpty {
+            lines.append("matches the address but did not take it:")
+            for entry in passed {
+                let why: String
+                switch entry["reason"]?.string {
+                case "disabled": why = "off"
+                case "method": why = "takes only " + (entry["methods"]?.array ?? []).compactMap(\.string).joined(separator: ", ")
+                default: why = "below " + testRuleText(entry["hiddenBy"], short: true) + ", which takes it first"
+                }
+                lines.append("  \(testRuleText(entry["rule"])): \(why)")
+            }
+        }
+        if let path = result["projectRules"]?.string { lines.append("with project rules from " + path) }
+        return lines.joined(separator: "\n")
+    }
+
+    /// "rule 2 [api] app.example.com/api → localhost:3000", or "project rule 1 …"
+    /// for one from the project file; `short` stops after the number and name.
+    static func testRuleText(_ rule: JSONValue?, short: Bool = false) -> String {
+        guard let rule, rule != .null else { return "" }
+        var text = (rule["list"]?.string == AddressTestReport.List.project.rawValue ? "project rule " : "rule ")
+            + String(rule["position"]?.int ?? 0)
+        if let name = rule["name"]?.string { text += " [\(name)]" }
+        if short { return text }
+        let methods = (rule["methods"]?.array ?? []).compactMap(\.string)
+        if !methods.isEmpty { text += " " + methods.joined(separator: ",") }
+        text += " " + (rule["regex"]?.bool == true ? "regex " : "") + (rule["match"]?.string ?? "")
+        return text + " → " + (rule["target"]?.string ?? "")
     }
 
     /// Every rule the import adds, skips, holds back or removes, one line

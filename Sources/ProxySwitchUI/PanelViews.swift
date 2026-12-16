@@ -739,32 +739,12 @@ struct RuleRowView<Handle: View>: View {
                                 .help(Copy.groupBadgeHelp(group))
                         }
                     }
-                    HStack(spacing: 4) {
-                        if row.note != nil {
-                            Text(patternAndTarget)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        } else {
-                            // Ahead of the target, which gives up width before it.
-                            if let methods = row.methods {
-                                Text(methods + " ·")
-                                    .lineLimit(1)
-                                    .layoutPriority(1)
-                            }
-                            Image(systemName: "arrow.turn.down.right")
-                                .font(.system(size: 9))
-                                .accessibilityHidden(true)
-                            Text(row.targetLine)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        // Kept whole: the target before it gives up width first.
-                        if let activity = row.activity {
-                            Text("· " + activity)
-                                .lineLimit(1)
-                                .fixedSize()
-                                .foregroundStyle(.tertiary)
-                        }
+                    // Whole first; then the count goes; only then the target is
+                    // cut, never past its tail.
+                    ViewThatFits(in: .horizontal) {
+                        RuleDetailLine(row: row, activity: row.activityShort, whole: true)
+                        RuleDetailLine(row: row, activity: row.activityTime, whole: true)
+                        RuleDetailLine(row: row, activity: row.activityTime, whole: false)
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -801,13 +781,72 @@ struct RuleRowView<Handle: View>: View {
     private var noteIsCut: Bool {
         row.note != nil && noteFullWidth > noteShownWidth + 0.5
     }
+}
 
-    /// One run of text, so the line is cut in its middle as a whole; only a
-    /// regex pattern is monospaced.
-    private var patternAndTarget: AttributedString {
-        var pattern = AttributedString(row.pattern)
-        if row.isRegex { pattern.font = .system(size: 11, design: .monospaced) }
-        return AttributedString(row.methods.map { $0 + " " } ?? "") + pattern + AttributedString(" → " + row.targetLine)
+/// A rule row's second line: methods, the pattern when a note took the first
+/// line, the target, what the rule makes of the answer, and the counts.
+private struct RuleDetailLine: View {
+    let row: RuleRow
+    let activity: String?
+    /// Every part at its full width, so `ViewThatFits` takes this line only
+    /// when all of it fits. Otherwise the pattern gives up width first, then
+    /// the target down to its tail.
+    let whole: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if row.note != nil {
+                if let methods = row.methodsShown {
+                    Text(methods)
+                        .fixedSize()
+                }
+                // Gives up width first, all of it if need be: the note above
+                // already names the rule, and nothing else on the line can shrink
+                // to nothing, so the row never grows past the panel.
+                Text(row.pattern)
+                    .font(.system(size: 11, design: row.isRegex ? .monospaced : .default))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: whole, vertical: false)
+                    .layoutPriority(-1)
+                Text("→")
+                    .fixedSize()
+            } else {
+                if let methods = row.methodsShown {
+                    Text(methods + " ·")
+                        .fixedSize()
+                }
+                Image(systemName: "arrow.turn.down.right")
+                    .font(.system(size: 9))
+                    .accessibilityHidden(true)
+            }
+            if whole {
+                Text(row.target)
+                    .fixedSize()
+            } else {
+                // Cut from the front, never past its tail: the hidden tail
+                // holds the least width the target may take.
+                ZStack(alignment: .leading) {
+                    Text("…" + row.targetTail)
+                        .fixedSize()
+                        .hidden()
+                    Text(row.target)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+            }
+            if let response = row.response {
+                Text("· " + response)
+                    .fixedSize()
+            }
+            if let activity {
+                Text("· " + activity)
+                    .fixedSize()
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
     }
 }
 

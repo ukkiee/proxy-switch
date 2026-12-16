@@ -94,7 +94,7 @@ extension Controller {
     /// A success starts the timer `requested` names, else the default.
     func turnOnNow(project wanted: ProjectRules?, autoOff requested: AutoOffSetting? = nil) async -> Result<Void, ControlError> {
         if certificateChanging { return .failure(Self.certificateChangingError) }
-        let effective = config.replacing(rules: config.rules + (wanted?.rules ?? []))
+        let effective = ProjectRules.effective(config, wanted)
         let book: RuleBook
         do { book = try RuleBook(effective) } catch {
             return .failure(ControlError(.ruleConflict, "the project rules clash with the saved rules",

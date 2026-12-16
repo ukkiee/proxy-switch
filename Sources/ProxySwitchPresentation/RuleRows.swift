@@ -22,6 +22,11 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     /// nil for every method. Shown ahead of the target, so two rules on one
     /// pattern read apart.
     public let methods: String?
+    /// `methods` as the row shows them: three or more cut to the first and a count (`Copy.methodsShort`).
+    public let methodsShown: String?
+    /// What the row keeps of the target however narrow it gets: the port of a
+    /// local target, the last two labels (and port) of a remote host.
+    public let targetTail: String
     /// What the rule changes about the answer itself (delay, forced status),
     /// shown after the target: such a rule gives no real answer, easily forgotten.
     public let response: String?
@@ -31,8 +36,12 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     public let group: String?
     public let reach: ReachDot
     /// When the rule last took a request and how many, or that it has taken
-    /// none: only for an enabled rule while routing is on.
+    /// none: only for an enabled rule while routing is on. In full, as
+    /// VoiceOver reads it; the row shows `activityShort` or `activityTime`.
     public let activity: String?
+    public let activityShort: String?
+    /// `activityShort` without the count, for a row with no room for it.
+    public let activityTime: String?
     /// Shown ahead of its save: the Controller has not answered yet.
     public let saving: Bool
 
@@ -84,12 +93,41 @@ public enum RuleRows {
             case .pattern(let text, _): (text, false)
             case .regex(let source, _, _): (source, true)
             }
+            let seen = rule.enabled ? hits : nil
             return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target),
-                           methods: rule.methods.map(RuleMethod.text),
+                           methods: rule.methods.map(RuleMethod.text), methodsShown: rule.methods.map(Copy.methodsShort),
+                           targetTail: targetTail(rule.target),
                            response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus), enabled: rule.enabled,
                            isCLI: rule.source == .cli, group: rule.group, reach: reach,
-                           activity: hits.flatMap { seen in rule.enabled ? Copy.ruleActivity(seen.hits[rule.id], now: seen.readAt) : nil },
+                           activity: seen.map { Copy.ruleActivity($0.hits[rule.id], now: $0.readAt) },
+                           activityShort: seen.map { Copy.ruleActivityShort($0.hits[rule.id], now: $0.readAt) },
+                           activityTime: seen.map { Copy.ruleActivityTime($0.hits[rule.id], now: $0.readAt) },
                            saving: rule.id == saving?.id)
+        }
+    }
+
+    /// The pattern or regex after the rule's methods, as `RuleRow.spokenPattern` reads it.
+    public static func matchText(_ rule: Rule) -> String {
+        let pattern = switch rule.match {
+        case .pattern(let text, _): text
+        case .regex(let source, _, _): source
+        }
+        return rule.methods.map { RuleMethod.text($0) + " " + pattern } ?? pattern
+    }
+
+    /// The end of `targetText` the row never cuts: ":3000", "acme.test",
+    /// "example.com:8443", or the whole text when it is short anyway.
+    public static func targetTail(_ target: RuleTarget) -> String {
+        switch target {
+        case .local(let port):
+            return ":\(port)"
+        case .remote(let origin):
+            guard let parts = URLComponents(string: origin), let host = parts.host else { return origin }
+            let labels = host.split(separator: ".")
+            let end = labels.count > 2 ? labels.suffix(2).joined(separator: ".") : host
+            return end + (parts.port.map { ":\($0)" } ?? "")
+        case .passthrough:
+            return Copy.passthroughTarget
         }
     }
 
