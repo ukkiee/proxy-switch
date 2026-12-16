@@ -55,7 +55,7 @@ import Testing
             try await client.send("GET http://api.test/v1/items HTTP/1.1\r\nHost: api.test\r\nOrigin: http://app.test\r\n\r\n")
             try await client.waitFor("hello from api /v1/items")
             #expect(target.requests.map(\.requestLine) == ["GET /v1/items HTTP/1.1"])
-            let records = harness.engine.recentRequests()
+            let records = try await harness.requests(count: 2)
             #expect(records.map(\.kind) == [.preflight, .forward])
             #expect(records.first?.status == 204)
             #expect(records.first?.rule?.id == "api")
@@ -74,7 +74,7 @@ import Testing
             #expect(response.hasPrefix("HTTP/1.1 200"))
             #expect(values("Access-Control-Allow-Origin", in: head(response)).isEmpty)
             #expect(target.requests.map(\.requestLine) == ["OPTIONS /v1 HTTP/1.1"])
-            #expect(harness.engine.recentRequests().map(\.kind) == [.forward])
+            #expect(try await harness.requests(count: 1).map(\.kind) == [.forward])
             await client.close()
         }
         await target.stop()
@@ -218,7 +218,7 @@ import Testing
             }
             #expect(real.requests.allSatisfy { $0.header("If-None-Match") == "\"r\"" })
             #expect(real.requests.count == 2)
-            #expect(harness.engine.recentRequests().map(\.kind) == [.passthrough, .noMatch])
+            #expect(try await harness.requests(count: 2).map(\.kind) == [.passthrough, .noMatch])
         }
         for server in [real, local] { await server.stop() }
     }

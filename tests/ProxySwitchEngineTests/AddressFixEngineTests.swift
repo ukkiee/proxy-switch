@@ -126,7 +126,7 @@ import Testing
                 #expect(values("Set-Cookie", in: lines) == ["a=1; Domain=localhost; SameSite=None"], "\(path)")
                 await client.close()
             }
-            #expect(harness.engine.recentRequests().map(\.kind) == [.passthrough, .noMatch])
+            #expect(try await harness.requests(count: 2).map(\.kind) == [.passthrough, .noMatch])
         }
         await real.stop()
     }

@@ -46,7 +46,7 @@ import Testing
             try await client.waitClosed(timeout: .seconds(3))
             #expect(client.text.hasPrefix("HTTP/1.1 501"))
             #expect(target.requests.isEmpty)
-            let record = try #require(harness.engine.recentRequests().last)
+            let record = try #require(try await harness.requests(count: 1).last)
             #expect(record.status == 501)
             #expect(record.failure == "unsupportedTransferCoding")
         }
@@ -76,7 +76,7 @@ import Testing
             try await client.send("GET http://hints.test/ HTTP/1.1\r\nHost: hints.test\r\n\r\n")
             let response = try await client.waitFor("HTTP/1.1 502", timeout: .seconds(3))
             #expect(response.components(separatedBy: "HTTP/1.1 103").count - 1 == 3)
-            #expect(harness.engine.recentRequests().last?.failure == "tooManyInformational")
+            #expect(try await harness.requests(count: 1).last?.failure == "tooManyInformational")
             await client.close()
         }
         await target.stop()
@@ -91,7 +91,7 @@ import Testing
             try await client.send("POST http://slow.test/up HTTP/1.1\r\nHost: slow.test\r\nContent-Length: 100\r\n\r\nabc")
             try await client.waitClosed(timeout: .seconds(3))
             #expect(client.text.hasPrefix("HTTP/1.1 408"))
-            #expect(harness.engine.recentRequests().last?.failure == "requestBodyTimeout")
+            #expect(try await harness.requests(count: 1).last?.failure == "requestBodyTimeout")
         }
         await target.stop()
     }

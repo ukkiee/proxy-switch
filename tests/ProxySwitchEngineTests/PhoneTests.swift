@@ -316,12 +316,11 @@ import Testing
         try await Harness.with([]) { harness in
             _ = try await Self.open(harness)
             let port = try await Self.phonePort(harness)
-            var held: [TestClient] = []
-            for _ in 0..<PhoneLink.unpairedConnectionsPerAddress { held.append(try await TestClient.connect(port: port)) }
-            let extra = try await TestClient.connect(port: port)
-            try await extra.waitClosed(timeout: .seconds(1))
-            for client in held { #expect(!client.isClosed) }
-            for client in held { await client.close() }
+            var clients: [TestClient] = []
+            for _ in 0...PhoneLink.unpairedConnectionsPerAddress { clients.append(try await TestClient.connect(port: port)) }
+            let held = try await Self.allButOneClosed(clients)
+            #expect(held.count == PhoneLink.unpairedConnectionsPerAddress)
+            for client in clients { await client.close() }
             #expect(try await Self.pairs(port: port))
         }
     }
@@ -330,13 +329,68 @@ import Testing
         try await Harness.with([rule("a", "plain.test", .local(port: 3000))]) { harness in
             _ = try await Self.open(harness, devices: ["127.0.0.1"], token: nil)
             let port = try await Self.phonePort(harness)
-            var held: [TestClient] = []
-            for _ in 0..<PhoneLink.connectionLimit { held.append(try await TestClient.connect(port: port)) }
-            let extra = try await TestClient.connect(port: port)
-            try await extra.waitClosed(timeout: .seconds(1))
-            try await held[0].send("GET \(PhoneLink.pacPath) HTTP/1.1\r\n\(Self.own(port))\r\n")
-            try await held[0].waitFor("FindProxyForURL")
-            for client in held { await client.close() }
+            var clients: [TestClient] = []
+            for _ in 0...PhoneLink.connectionLimit { clients.append(try await TestClient.connect(port: port)) }
+            let held = try await Self.allButOneClosed(clients)
+            #expect(held.count == PhoneLink.connectionLimit)
+            // Every connection left open holds a slot: each is answered.
+            for client in held {
+                try await client.send("GET \(PhoneLink.pacPath) HTTP/1.1\r\n\(Self.own(port))\r\n")
+                try await client.waitFor("FindProxyForURL")
+            }
+            #expect(clients.filter(\.isClosed).count == 1)
+            for client in clients { await client.close() }
+        }
+    }
+
+    /// Waits for one of `clients` to be closed and returns the others. Each
+    /// accepted connection takes its slot on its own event loop, so which one
+    /// comes last to the limit is not fixed by the order they connected in.
+    static func allButOneClosed(_ clients: [TestClient], timeout: Duration = .seconds(5)) async throws -> [TestClient] {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if clients.contains(where: \.isClosed) { return clients.filter { !$0.isClosed } }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw TestFailure.timedOut("one of \(clients.count) connections closed")
+    }
+
+    @Test func onlyADeviceLetInLeavesProgressAndADisconnectedOneLeavesNoneLater() {
+        let access = PhoneAccess()
+        access.reset(devices: ["192.168.0.20"], labels: [:], token: nil, lifetime: nil)
+        access.note(.pac, from: "192.168.0.99")
+        #expect(access.progress(of: "192.168.0.99") == PhoneProgress())
+        access.note(.pac, from: "192.168.0.20")
+        #expect(access.progress(of: "192.168.0.20").pac)
+        access.revoke("192.168.0.20")
+        // A handshake in a tunnel opened before the disconnect can end after it.
+        access.note(.tlsSucceeded, from: "192.168.0.20")
+        #expect(access.progress(of: "192.168.0.20") == PhoneProgress())
+    }
+
+    /// A clock a test moves by hand, as a Mac's sleep moves the continuous
+    /// clock while no uptime passes.
+    final class HandClock: Sendable {
+        private let start = ContinuousClock.now
+        private let elapsed = Mutex(Duration.zero)
+        func now() -> ContinuousClock.Instant { start + elapsed.withLock { $0 } }
+        func advance(_ amount: Duration) { elapsed.withLock { $0 += amount } }
+    }
+
+    @Test func aPairingCodeExpiresByTheClockThatKeepsCountingInSleep() {
+        for byReset in [false, true] {
+            let clock = HandClock()
+            let access = PhoneAccess(now: { clock.now() })
+            if byReset {
+                access.reset(devices: [], labels: [:], token: Self.token, lifetime: .seconds(60))
+            } else {
+                access.setPairing(token: Self.token, lifetime: .seconds(60))
+            }
+            clock.advance(.seconds(59))
+            #expect(access.pairingPending, "\(byReset)")
+            clock.advance(.seconds(2))
+            #expect(!access.pairingPending, "\(byReset)")
+            #expect(access.pair(token: Self.token, from: "192.168.0.20") == .refused, "\(byReset)")
         }
     }
 

@@ -42,7 +42,7 @@ import Testing
                 client.clear()
             }
             #expect(target.requests.isEmpty)
-            let records = harness.engine.recentRequests()
+            let records = try await harness.requests(count: 2)
             #expect(records.map(\.kind) == [.forced, .forced])
             #expect(records.map(\.status) == [503, 503])
             #expect(records.allSatisfy { $0.target == nil && $0.failure == nil && $0.rule?.id == "api" })
@@ -85,7 +85,7 @@ import Testing
             #expect(lines.first == "HTTP/1.1 503 Service Unavailable")
             #expect(values("Access-Control-Allow-Origin", in: lines) == ["http://app.test"])
             #expect(values("Access-Control-Allow-Credentials", in: lines) == ["true"])
-            #expect(harness.engine.recentRequests().map(\.kind) == [.preflight, .forced])
+            #expect(try await harness.requests(count: 2).map(\.kind) == [.preflight, .forced])
             #expect(target.requests.isEmpty)
             await client.close()
         }
@@ -101,7 +101,7 @@ import Testing
             _ = try await client.waitFor("body=hello world")
             #expect(ContinuousClock.now - asked >= .milliseconds(400))
             #expect(target.requests.map(\.requestLine) == ["POST /v1 HTTP/1.1"])
-            let record = try #require(harness.engine.recentRequests().first)
+            let record = try #require(try await harness.requests(count: 1).first)
             #expect(record.kind == .forward && record.status == 200 && record.durationMilliseconds >= 400)
             await client.close()
         }
@@ -132,7 +132,7 @@ import Testing
             await client.close()
             try await Task.sleep(for: .milliseconds(900))
             #expect(target.requests.isEmpty)
-            let records = harness.engine.recentRequests()
+            let records = try await harness.requests(count: 1)
             #expect(records.map(\.kind) == [status == nil ? .forward : .forced])
             #expect(records.first?.failure == RequestFailure.clientClosed.rawValue)
             #expect(records.first?.status == nil)

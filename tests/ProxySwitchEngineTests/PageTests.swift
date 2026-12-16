@@ -126,8 +126,8 @@ import Testing
         // Neither platform is guessed: both stay folded.
         #expect(!finished.html.contains("<details open>"))
 
-        var failed = done
-        failed.note(.tlsFailed)
+        var failed = PhoneProgress()
+        for fact: PhoneProgress.Fact in [.pac, .proxied, .tlsFailed] { failed.note(fact) }
         #expect(!failed.isDone)
     }
 
@@ -189,22 +189,37 @@ import Testing
         }
     }
 
-    @Test func anAndroidThatFailedHTTPSIsToldWhereUserCertificatesAreAndToInstallAgain() throws {
-        for (language, place, install) in [
-            (Language.korean, "‘사용자 인증서’를 검색", "CA 인증서로 설치"),
-            (Language.english, "search for “user certificates”", "install it as a CA certificate"),
+    /// The menu that lists user certificates has another name on each
+    /// maker's phone, so the page names none of them.
+    @Test func anAndroidThatFailedHTTPSIsToldToFindItsInstalledCertificatesAndToInstallAgain() throws {
+        for (language, place, varies, install) in [
+            (Language.korean, "설치된 인증서를 보는 메뉴", "메뉴 이름은 기기마다 달라요", "CA 인증서로 설치"),
+            (Language.english, "open the option that shows installed certificates", "Menu names vary by phone", "install it as a CA certificate"),
         ] {
             let html = Self.setup(language, [.certificate, .tlsFailed], platform: .android)
             let steps = try #require(Self.shown("<div data-certificate=\"seen\"", in: html))
             #expect(steps.contains(place))
+            #expect(steps.contains(varies))
             #expect(steps.contains(install))
             #expect(!html.contains("VPN"))
+            for name in ["사용자 인증서", "user certificates", "사용자 인증 정보", "User credentials"] { #expect(!steps.contains(name), "\(name)") }
         }
     }
 
     @Test func aLaterHTTPSSuccessClearsTheWarningAndShowsDone() {
         for language in Language.allCases {
             let html = Self.setup(language, [.certificate, .pac, .tlsFailed, .tlsSucceeded])
+            #expect(html.contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
+            #expect(html.contains("<div id=\"finished\" class=\"finished\">"))
+            #expect(html.contains("<li data-step=\"certificate\" class=\"done\">"))
+        }
+    }
+
+    /// An app on the same phone that takes no user certificates, or pins its
+    /// own, fails https after the browser worked; the page stays done.
+    @Test func anHTTPSFailureAfterASuccessKeepsThePageDone() {
+        for language in Language.allCases {
+            let html = Self.setup(language, [.certificate, .pac, .tlsSucceeded, .tlsFailed])
             #expect(html.contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
             #expect(html.contains("<div id=\"finished\" class=\"finished\">"))
             #expect(html.contains("<li data-step=\"certificate\" class=\"done\">"))

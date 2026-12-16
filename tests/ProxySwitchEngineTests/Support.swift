@@ -704,6 +704,19 @@ struct Harness {
         try await TestClient.connect(port: engine.port)
     }
 
+    /// The recent requests once at least `count` are in. A request is logged
+    /// when the engine is done with it, which can be after its client has
+    /// read the whole answer.
+    func requests(count: Int, timeout: Duration = .seconds(5)) async throws -> [RequestRecord] {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            let records = engine.recentRequests()
+            if records.count >= count { return records }
+            guard ContinuousClock.now < deadline else { throw TestFailure.timedOut("\(count) requests, have \(records.map(\.url))") }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     /// CONNECT, then TLS that trusts only this engine's CA.
     func tlsClient(host: String, port: Int = 443) async throws -> TestClient {
         let client = try await client()

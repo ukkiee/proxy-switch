@@ -116,7 +116,10 @@ final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
 
 /// Notes for a phone's setup page whether the TLS handshake inside its
 /// CONNECT tunnel worked. A failure there is most often a phone that does not
-/// trust the certificate yet; the engine cannot tell it from other failures.
+/// trust the certificate yet. A connection that ended inside the handshake is
+/// not counted: it says nothing of the certificate. Other failures are not
+/// told apart, as NIOSSL keeps BoringSSL's error codes private and only its
+/// end-of-connection errors can be matched.
 final class PhoneTLSWatcher: ChannelInboundHandler, RemovableChannelHandler {
     typealias InboundIn = ByteBuffer
 
@@ -140,9 +143,15 @@ final class PhoneTLSWatcher: ChannelInboundHandler, RemovableChannelHandler {
     func errorCaught(context: ChannelHandlerContext, error: Error) {
         if !settled, error is NIOSSLError || error is BoringSSLError {
             settled = true
-            access.note(.tlsFailed, from: device)
+            if !Self.endedMidHandshake(error) { access.note(.tlsFailed, from: device) }
         }
         context.fireErrorCaught(error)
+    }
+
+    /// What NIOSSL raises when the TCP connection goes during the handshake.
+    static func endedMidHandshake(_ error: Error) -> Bool {
+        guard case .handshakeFailed(.sslError(let stack))? = error as? NIOSSLError else { return false }
+        return stack == [.eofDuringHandshake]
     }
 }
 

@@ -11,13 +11,21 @@ final class PhoneAccess: Sendable {
     private struct State {
         var devices: [String] = []
         var token: [UInt8]?
-        var expires: NIODeadline?
+        var expires: ContinuousClock.Instant?
         var channels: [ObjectIdentifier: (device: String, channel: Channel)] = [:]
         var progress: [String: PhoneProgress] = [:]
         var labels: [String: PhoneDeviceLabel] = [:]
     }
 
     private let state = Mutex(State())
+    /// The pairing deadline's clock. Continuous, as the app's own deadline
+    /// is: it keeps counting while the Mac sleeps, so a code the app drops
+    /// as expired after a wake is expired here too.
+    private let now: @Sendable () -> ContinuousClock.Instant
+
+    init(now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) {
+        self.now = now
+    }
 
     func isAllowed(_ device: String) -> Bool {
         state.withLock { $0.devices.contains(device) }
@@ -30,7 +38,7 @@ final class PhoneAccess: Sendable {
     var pairingPending: Bool {
         state.withLock { state in
             guard state.token != nil, let expires = state.expires else { return false }
-            return expires > .now()
+            return expires > now()
         }
     }
 
@@ -42,7 +50,7 @@ final class PhoneAccess: Sendable {
             state.devices = Array(devices.prefix(PhoneLink.deviceLimit))
             if let token, let lifetime {
                 state.token = Array(token.utf8)
-                state.expires = .now() + lifetime
+                state.expires = now() + .nanoseconds(lifetime.nanoseconds)
             } else {
                 state.token = nil
                 state.expires = nil
@@ -58,7 +66,7 @@ final class PhoneAccess: Sendable {
     func setPairing(token: String, lifetime: TimeAmount) {
         state.withLock { state in
             state.token = Array(token.utf8)
-            state.expires = .now() + lifetime
+            state.expires = now() + .nanoseconds(lifetime.nanoseconds)
         }
     }
 
@@ -68,7 +76,7 @@ final class PhoneAccess: Sendable {
     /// when the device was already on the list.
     func pair(token candidate: String, from device: String) -> PairOutcome {
         state.withLock { state in
-            guard let token = state.token, let expires = state.expires, expires > .now(),
+            guard let token = state.token, let expires = state.expires, expires > now(),
                   constantTimeEqual(token, Array(candidate.utf8))
             else { return .refused }
             state.token = nil
@@ -355,7 +363,12 @@ struct PhoneProgress: Equatable, Sendable, Encodable {
         case tlsFailed
     }
 
-    /// The last TLS handshake inside one of its CONNECT tunnels.
+    /// The TLS handshakes inside its CONNECT tunnels: `ok` once any worked,
+    /// `failed` while only failures were seen. A failure after a success is
+    /// most often another app on the phone that takes no user certificates
+    /// or pins its own, so it does not undo the success. The cost: a phone
+    /// that removes the certificate later shows no failure until it is
+    /// disconnected or the phone listener closes, which forgets this.
     enum TLS: String, Equatable, Sendable, Encodable {
         case none
         case ok
@@ -368,7 +381,7 @@ struct PhoneProgress: Equatable, Sendable, Encodable {
     private(set) var tls: TLS = .none
 
     /// The proxy settings are in and a rule host's request came through,
-    /// with no TLS failure after the last success.
+    /// and https did not only fail.
     var isDone: Bool { pac && proxied && tls != .failed }
 
     mutating func note(_ fact: Fact) {
@@ -379,7 +392,8 @@ struct PhoneProgress: Equatable, Sendable, Encodable {
         case .tlsSucceeded:
             proxied = true
             tls = .ok
-        case .tlsFailed: tls = .failed
+        case .tlsFailed:
+            if tls == .none { tls = .failed }
         }
     }
 }
@@ -497,7 +511,7 @@ enum PhonePage {
         <ul>
         <li>\(t("Wi-Fi 프록시를 다시 ‘끔’으로 돌려요.", "Set the Wi-Fi proxy back to Off."))</li>
         <li>\(t("iPhone: 설정 → 일반에서 설치한 Proxy Switch 프로필을 찾아 지워요.", "iPhone: in Settings → General, find the Proxy Switch profile you installed and remove it."))</li>
-        <li>\(t("Android: 설정에서 ‘사용자 인증서’를 검색해 Proxy Switch 인증서를 지워요.", "Android: in Settings, search for “user certificates” and remove the Proxy Switch certificate."))</li>
+        <li>\(t("Android: 설정에서 ‘인증서’를 검색해 설치된 인증서를 보는 메뉴를 열고, Proxy Switch 인증서를 지워요. 메뉴 이름은 기기마다 달라요.", "Android: in Settings, search for “certificate”, open the option that shows installed certificates, and remove the Proxy Switch certificate. Menu names vary by phone."))</li>
         </ul>
         """
         return PageFrame.page(title: t("휴대폰 설정", "Phone Setup") + " · Proxy Switch", kind: .script(script, nonce: nonce), body: body)
@@ -596,7 +610,7 @@ enum PhonePage {
             case .android:
                 let steps: HTML = """
                 <ol>
-                <li>\(t("설정에서 ‘사용자 인증서’를 검색해 Proxy Switch 인증서가 있는지 봐요.", "In Settings, search for “user certificates” and check that the Proxy Switch certificate is there."))</li>
+                <li>\(t("설정에서 ‘인증서’를 검색해 설치된 인증서를 보는 메뉴를 열고, Proxy Switch 인증서가 있는지 봐요. 메뉴 이름은 기기마다 달라요.", "In Settings, search for “certificate”, open the option that shows installed certificates, and check that the Proxy Switch certificate is there. Menu names vary by phone."))</li>
                 <li>\(t("없으면 아래 ‘인증서 받기’로 다시 받고, 설정에서 ‘인증서’를 검색해 CA 인증서로 설치해요.", "If it isn’t, get it again with Get the Certificate below, then in Settings search for “certificate” and install it as a CA certificate."))</li>
                 </ol>
                 """

@@ -54,7 +54,7 @@ func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> B
             #expect(refused.contains("8192"))
             #expect(local.requests.count == 1)
             #expect(real.requests.isEmpty)
-            let record = try #require(harness.engine.recentRequests().last)
+            let record = try #require(try await harness.requests(count: 2).last)
             #expect(record.status == 414)
             #expect(record.rule?.id == "re")
             #expect(record.failure == "urlTooLongForRegex")
@@ -138,7 +138,7 @@ func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> B
             try await client.send("GET http://slow.test/ HTTP/1.1\r\nHost: slow.test\r\n\r\n")
             let response = try await client.waitFor("</html>", timeout: .seconds(3))
             #expect(response.hasPrefix("HTTP/1.1 504"))
-            #expect(harness.engine.recentRequests().last?.failure == "noResponse")
+            #expect(try await harness.requests(count: 1).last?.failure == "noResponse")
             await client.close()
         }
         await target.stop()
@@ -155,7 +155,7 @@ func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> B
             try await client.send("GET http://tls.test/ HTTP/1.1\r\nHost: tls.test\r\n\r\n")
             let response = try await client.waitFor("</html>", timeout: .seconds(3))
             #expect(response.hasPrefix("HTTP/1.1 502"))
-            #expect(harness.engine.recentRequests().last?.failure == "tlsTimeout")
+            #expect(try await harness.requests(count: 1).last?.failure == "tlsTimeout")
             await client.close()
         }
         await server.stop()
@@ -229,7 +229,7 @@ func until(_ what: String, timeout: Duration = .seconds(5), _ condition: () -> B
             try await client.send("hello")
             let response = try await client.waitFor("body=hello")
             #expect(response.hasPrefix("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200"))
-            #expect(harness.engine.recentRequests().last?.status == 200)
+            #expect(try await harness.requests(count: 1).last?.status == 200)
             await client.close()
         }
         await target.stop()

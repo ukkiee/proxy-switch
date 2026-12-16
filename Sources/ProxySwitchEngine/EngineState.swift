@@ -93,6 +93,10 @@ public struct EngineOptions: Sendable {
     /// The roots upstream https certificates are checked against. Tests add a
     /// fake real server's root; verification itself cannot be turned off.
     public var upstreamTrustRoots: NIOSSLTrustRoots = .default
+    /// Given the rules file's language on start and on every reload. Tests
+    /// watch it here: the process-wide pick it sets by default is shared by
+    /// every test running beside them.
+    public var followLanguage: @Sendable (LanguageChoice) -> Void = { Language.follow($0) }
 
     public init() {}
 }
@@ -126,7 +130,7 @@ final class ProxyContext: @unchecked Sendable {
         self.identity = identity
         self.options = options
         self.fileSystem = fileSystem
-        Language.follow(book.config.language)
+        options.followLanguage(book.config.language)
         let box = RuleBox(book)
         self.book = box
         var tls = TLSConfiguration.makeClientConfiguration()
@@ -145,7 +149,7 @@ final class ProxyContext: @unchecked Sendable {
         defer { reloading.unlock() }
         let loaded = loadRuleBook(path: configPath, fileSystem: fileSystem)
         if case .success(let fresh) = loaded {
-            Language.follow(fresh.config.language)
+            options.followLanguage(fresh.config.language)
             book.replace(with: fresh)
         }
         return loaded

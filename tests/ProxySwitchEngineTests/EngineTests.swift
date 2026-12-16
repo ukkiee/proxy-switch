@@ -2,6 +2,7 @@ import Foundation
 import NIOCore
 import NIOSSL
 import ProxySwitchCore
+import Synchronization
 import Testing
 @testable import ProxySwitchEngine
 
@@ -109,7 +110,7 @@ import Testing
             for leak in ["querysecret", "cookiesecret", "tokensecret", "evil.test", harness.engine.identity.engineID, harness.engine.identity.pacPath, harness.configPath] {
                 #expect(!response.contains(leak), "\(leak)")
             }
-            let record = try #require(harness.engine.recentRequests().last)
+            let record = try #require(try await harness.requests(count: 1).last)
             #expect(record.status == 502)
             #expect(record.failure == "connectFailed")
             await client.close()
@@ -167,7 +168,7 @@ import Testing
             #expect(plainReal.requests.first?.header("Host") == "real.test")
             #expect(local.requests.isEmpty)
 
-            let kinds = harness.engine.recentRequests().map(\.kind)
+            let kinds = try await harness.requests(count: 3).map(\.kind)
             #expect(kinds == [.noMatch, .passthrough, .noMatch])
             for client in [noMatch, passthrough, plain] { await client.close() }
         }
@@ -199,7 +200,7 @@ import Testing
             client.clear()
             try await client.send("GET /inside HTTP/1.1\r\nHost: tunnel.test\r\n\r\n")
             try await client.waitFor("hello from local /inside")
-            #expect(harness.engine.recentRequests().last?.url == "http://tunnel.test/inside")
+            #expect(try await harness.requests(count: 1).last?.url == "http://tunnel.test/inside")
             await client.close()
         }
         await target.stop()
@@ -217,7 +218,7 @@ import Testing
             let response = try await client.waitFor("</html>")
             #expect(response.hasPrefix("HTTP/1.1 502"))
             #expect(!response.contains("hello from stranger"))
-            #expect(harness.engine.recentRequests().last?.failure == "tlsFailed")
+            #expect(try await harness.requests(count: 1).last?.failure == "tlsFailed")
             await client.close()
         }
         await real.stop()
@@ -244,6 +245,25 @@ import Testing
         await real.stop()
     }
 
+    /// The rules file's language is what the engine's words follow, from
+    /// start and again on every reload. Watched through the option: the
+    /// process-wide pick it sets by default is shared with every test running
+    /// beside this one, and each engine start there sets it too.
+    @Test func theRulesFilesLanguageIsFollowedOnStartAndOnReload() async throws {
+        let followed = LanguagesFollowed()
+        var options = EngineOptions()
+        options.followLanguage = { followed.add($0) }
+        let configPath = try temporaryDirectory() + "/settings.json"
+        try ConfigFile(language: .english).encoded().write(to: URL(fileURLWithPath: configPath))
+        let ca = try TestCA.make()
+        let engine = try await Engine.start(configPath: configPath, authority: ca.authority, options: options)
+        #expect(followed.all == [.english])
+        try ConfigFile(language: .korean).encoded().write(to: URL(fileURLWithPath: configPath))
+        if case .failure(let failure) = engine.reload() { Issue.record("reload failed: \(failure)") }
+        #expect(followed.all == [.english, .korean])
+        await engine.stop()
+    }
+
     // (i) The engine's port is reachable by every local account and process:
     // it serves only the hosts the rules route, never as an open proxy.
     @Test func aCONNECTOrPlainRequestOutsideTheRuleHostsIsRefused() async throws {
@@ -255,7 +275,7 @@ import Testing
             try await connect.send("CONNECT outside.test:443 HTTP/1.1\r\nHost: outside.test:443\r\n\r\n")
             let refused = try await connect.waitFor("\r\n\r\n")
             #expect(refused.hasPrefix("HTTP/1.1 403"))
-            let record = try #require(harness.engine.recentRequests().last)
+            let record = try #require(try await harness.requests(count: 1).last)
             #expect(record.kind.rawValue == "refused")
             #expect(record.method == "CONNECT")
             #expect(record.status == 403)
@@ -267,7 +287,7 @@ import Testing
             let plain = try await harness.client()
             try await plain.send("GET http://outside.test/t HTTP/1.1\r\nHost: outside.test\r\n\r\n")
             #expect(try await plain.waitFor("\r\n\r\n").hasPrefix("HTTP/1.1 403"))
-            #expect(harness.engine.recentRequests().last?.kind.rawValue == "refused")
+            #expect(try await harness.requests(count: 3).last?.kind.rawValue == "refused")
             #expect(real.requests.isEmpty)
             for client in [connect, ipv6, plain] { await client.close() }
         }
@@ -310,7 +330,7 @@ import Testing
             try await secureCheck.send("GET \(identity.verifyPath) HTTP/1.1\r\nHost: pac.test\r\n\r\n")
             #expect(try await secureCheck.waitFor(identity.engineID).hasPrefix("HTTP/1.1 200"))
             #expect(target.requests.isEmpty)
-            #expect(harness.engine.recentRequests().map(\.kind) == [.engine, .engine])
+            #expect(try await harness.requests(count: 2).map(\.kind) == [.engine, .engine])
             for client in [pac, wrong, plainCheck, secureCheck] { await client.close() }
         }
         await target.stop()
@@ -411,4 +431,10 @@ import Testing
         }
         await target.stop()
     }
+}
+
+final class LanguagesFollowed: Sendable {
+    private let choices = Mutex<[LanguageChoice]>([])
+    var all: [LanguageChoice] { choices.withLock { $0 } }
+    func add(_ choice: LanguageChoice) { choices.withLock { $0.append(choice) } }
 }

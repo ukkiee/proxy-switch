@@ -1,6 +1,9 @@
 import Foundation
 import NIOCore
+import NIOPosix
+import NIOSSL
 import ProxySwitchCore
+import Synchronization
 import Testing
 @testable import ProxySwitchEngine
 
@@ -162,7 +165,44 @@ import Testing
             let fixed = try Self.body(try await Self.get(port, PhoneLink.setupPath, agent: Self.iPhoneAgent))
             #expect(fixed.contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
             #expect(fixed.contains("<div id=\"finished\" class=\"finished\">"))
+
+            // An app on the same phone that refuses the certificate after the browser took it.
+            let app = try await TestClient.connect(port: port)
+            try await app.send("CONNECT secure.test:443 HTTP/1.1\r\nHost: secure.test:443\r\n\r\n")
+            try await app.waitFor("\r\n\r\n")
+            app.clear()
+            try await app.startTLS(trusting: [stranger.root], serverName: "secure.test")
+            try await app.waitClosed()
+            #expect(try await Self.status(port)["tls"] == "ok")
+            let stillDone = try Self.body(try await Self.get(port, PhoneLink.setupPath, agent: Self.iPhoneAgent))
+            #expect(stillDone.contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
+            #expect(stillDone.contains("<div id=\"finished\" class=\"finished\">"))
         }
+    }
+
+    /// A connection that ends inside the handshake says nothing about the
+    /// certificate; a client that refuses it does. Same handlers, same order
+    /// as a phone's tunnel in the engine.
+    @Test func aConnectionThatEndsMidHandshakeIsNoHTTPSFailure() async throws {
+        let access = PhoneAccess()
+        access.reset(devices: ["127.0.0.1"], labels: [:], token: nil, lifetime: nil)
+        let ca = try TestCA.make()
+        let tunnel = try await WatchedTunnel.start(access: access, device: "127.0.0.1", tls: try ca.serverContext(for: "secure.test"))
+
+        // The first bytes of a TLS record, then the connection goes.
+        let dropped = try await TestClient.connect(port: tunnel.port)
+        try await dropped.send(bytes: [0x16, 0x03, 0x01])
+        await dropped.close()
+        try await tunnel.waitForCloses(1)
+        #expect(access.progress(of: "127.0.0.1").tls == PhoneProgress.TLS.none)
+
+        let stranger = try TestCA.make()
+        let refusing = try await TestClient.connect(port: tunnel.port)
+        try await refusing.startTLS(trusting: [stranger.root], serverName: "secure.test")
+        try await tunnel.waitForCloses(2)
+        #expect(access.progress(of: "127.0.0.1").tls == PhoneProgress.TLS.failed)
+        await refusing.close()
+        await tunnel.stop()
     }
 
     @Test func anotherDevicesHTTPSFailureStaysOffThisDevicesPage() {
@@ -339,5 +379,66 @@ import Testing
         #expect(access.labels == ["192.168.0.20": seen])
         access.reset(devices: [], labels: [:], token: nil, lifetime: nil)
         #expect(access.labels == [:])
+    }
+}
+
+/// A loopback listener whose connections carry what a phone's TLS tunnel
+/// does in the engine, TLS first and then `PhoneTLSWatcher`, with a last
+/// handler that counts closes: a close counted has passed the watcher.
+final class WatchedTunnel: Sendable {
+    let port: Int
+    private let server: Channel
+    private let closes: CloseCount
+
+    private init(port: Int, server: Channel, closes: CloseCount) {
+        self.port = port
+        self.server = server
+        self.closes = closes
+    }
+
+    static func start(access: PhoneAccess, device: String, tls: NIOSSLContext) async throws -> WatchedTunnel {
+        let closes = CloseCount()
+        let server = try await ServerBootstrap(group: group)
+            .childChannelInitializer { channel in
+                do {
+                    let operations = channel.pipeline.syncOperations
+                    try operations.addHandler(NIOSSLServerHandler(context: tls))
+                    try operations.addHandler(PhoneTLSWatcher(access: access, device: device))
+                    try operations.addHandler(closes)
+                    return channel.eventLoop.makeSucceededVoidFuture()
+                } catch {
+                    return channel.eventLoop.makeFailedFuture(error)
+                }
+            }
+            .bind(host: "127.0.0.1", port: 0).get()
+        return WatchedTunnel(port: try #require(server.localAddress?.port), server: server, closes: closes)
+    }
+
+    func waitForCloses(_ count: Int, timeout: Duration = .seconds(5)) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if closes.count >= count { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw TestFailure.timedOut("\(count) closes, saw \(closes.count)")
+    }
+
+    func stop() async {
+        try? await server.close()
+    }
+}
+
+final class CloseCount: ChannelInboundHandler, Sendable {
+    typealias InboundIn = ByteBuffer
+    private let closed = Mutex(0)
+    var count: Int { closed.withLock { $0 } }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        closed.withLock { $0 += 1 }
+        context.fireChannelInactive()
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        context.close(promise: nil)
     }
 }
