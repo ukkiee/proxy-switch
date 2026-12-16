@@ -420,23 +420,13 @@ final class TestClient: @unchecked Sendable {
         let box = Mutex<TestClient?>(nil)
         let channel = try await ClientBootstrap(group: group)
             .channelInitializer { channel in
+                // The client exists before the channel can fire anything: a
+                // server that closes on arrival can be read as closed on the
+                // event loop before the awaiting task resumes from connect.
+                let client = TestClient(channel: channel)
+                box.withLock { $0 = client }
                 do {
-                    try channel.pipeline.syncOperations.addHandler(CollectingHandler { event in
-                        box.withLock { client in
-                            client?.state.withLock { state in
-                                switch event {
-                                case .bytes(let text, let count):
-                                    state.count += count
-                                    // Only the start is kept as text; a bulk body is counted, not stored.
-                                    if state.kept < 64 * 1024 {
-                                        state.chunks.append((DispatchTime.now().uptimeNanoseconds, text))
-                                        state.kept += count
-                                    }
-                                case .closed: state.closed = true
-                                }
-                            }
-                        }
-                    })
+                    try channel.pipeline.syncOperations.addHandler(CollectingHandler { event in client.record(event) })
                     return channel.eventLoop.makeSucceededVoidFuture()
                 } catch {
                     return channel.eventLoop.makeFailedFuture(error)
@@ -444,9 +434,22 @@ final class TestClient: @unchecked Sendable {
             }
             .channelOption(ChannelOptions.autoRead, value: autoRead)
             .connect(host: "127.0.0.1", port: port).get()
-        let client = TestClient(channel: channel)
-        box.withLock { $0 = client }
-        return client
+        return try #require(box.withLock { $0 }.flatMap { $0.channel === channel ? $0 : nil })
+    }
+
+    fileprivate func record(_ event: CollectingHandler.Event) {
+        state.withLock { state in
+            switch event {
+            case .bytes(let text, let count):
+                state.count += count
+                // Only the start is kept as text; a bulk body is counted, not stored.
+                if state.kept < 64 * 1024 {
+                    state.chunks.append((DispatchTime.now().uptimeNanoseconds, text))
+                    state.kept += count
+                }
+            case .closed: state.closed = true
+            }
+        }
     }
 
     func send(_ text: String) async throws {

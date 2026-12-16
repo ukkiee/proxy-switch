@@ -178,14 +178,17 @@ import Testing
             let second = try await harness.client()
             try await second.send(request)
             try await second.waitFor("FindProxyForURL")
-            let third = try await harness.client()
-            try await third.waitClosed(timeout: .seconds(3))
-            #expect(third.text.isEmpty)
+            // A connection closed on arrival can also fail its connect with a
+            // reset, when the close lands before the connect is finished.
+            if let third = try? await harness.client() {
+                try await third.waitClosed(timeout: .seconds(3))
+                #expect(third.text.isEmpty)
+            }
             #expect(!second.isClosed)
             await first.close()
             var served = false
             for _ in 0..<50 where !served {
-                let next = try await harness.client()
+                guard let next = try? await harness.client() else { continue }
                 try? await next.send(request)
                 served = (try? await next.waitFor("FindProxyForURL", timeout: .milliseconds(200))) != nil
                 await next.close()
