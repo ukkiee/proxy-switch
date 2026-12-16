@@ -190,9 +190,15 @@ public struct ControllerStatus: Equatable, Sendable {
     /// true while a change (turning on, a rule edit) is still running, so
     /// the rest is the last known state. nil elsewhere.
     public var changeInProgress: Bool?
+    /// The auto-off timer while one runs.
+    public var autoOff: AutoOffStatus?
+    /// The last change of power was the timer turning routing off; false
+    /// again from the next change of power.
+    public var turnedOffByTimer: Bool
 
     public init(power: PowerState, problem: Problem? = nil, engine: EngineInfo? = nil, rules: [Rule], projectRules: ProjectRules? = nil,
-                configIssue: ConfigIssue? = nil, notices: [Notice] = [], revision: Int = 0) {
+                configIssue: ConfigIssue? = nil, notices: [Notice] = [], revision: Int = 0, autoOff: AutoOffStatus? = nil,
+                turnedOffByTimer: Bool = false) {
         self.revision = revision
         self.power = power
         self.problem = problem
@@ -201,6 +207,8 @@ public struct ControllerStatus: Equatable, Sendable {
         self.projectRules = projectRules
         self.configIssue = configIssue
         self.notices = notices
+        self.autoOff = autoOff
+        self.turnedOffByTimer = turnedOffByTimer
     }
 
     public var json: JSONValue {
@@ -214,6 +222,10 @@ public struct ControllerStatus: Equatable, Sendable {
         object["engine"] = engine.map { JSONValue(encoding: $0) } ?? .null
         object["configIssue"] = configIssue.map { JSONValue(encoding: $0) } ?? .null
         if let changeInProgress { object["changeInProgress"] = .bool(changeInProgress) }
+        object["autoOff"] = autoOff.map {
+            .object(["lengthMinutes": .int($0.length.minutes), "remainingSeconds": .int($0.remainingSeconds)])
+        } ?? .null
+        object["turnedOffByTimer"] = .bool(turnedOffByTimer)
         object["projectRules"] = projectRules.map {
             .object(["path": .string($0.path), "rules": .array($0.rules.map { JSONValue(encoding: $0) })])
         } ?? .null

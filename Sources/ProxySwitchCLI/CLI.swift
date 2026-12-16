@@ -40,7 +40,8 @@ public enum CLICommand: Equatable, Sendable {
     /// Sent to the owner as it is.
     case request(ControlRequest)
     /// `on`, with the project rules file read here and sent as text.
-    case on(projectFile: String?, allowRemote: Bool, allowHeaders: Bool)
+    /// `autoOff`: `--for`, nil when not given.
+    case on(projectFile: String?, allowRemote: Bool, allowHeaders: Bool, autoOff: AutoOffSetting? = nil)
     /// A preview unless `apply` (`--yes`).
     case importRules(file: String, replace: Bool, apply: Bool)
     /// Through the owner when one runs, else straight on the system settings.
@@ -62,7 +63,8 @@ public enum CLIParser {
     usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
                    [--cors] [--cache-off] [--response-header K=V ...] [--keep-addresses] [--regex --host H ... [--strip-prefix /p]]
            pxs unmap <pattern|name|id>
-           pxs on [--config <project rules file> [--allow-remote] [--allow-headers]] | pxs off | pxs status | pxs log | pxs doctor | pxs restore
+           pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers]]
+           pxs off | pxs status | pxs log | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
@@ -75,6 +77,7 @@ public enum CLIParser {
     a non-passthrough rule points a Location naming its target back at the rule host and fixes cookies the browser would drop;
     --keep-addresses leaves both as the target sent them. a cookie set this way stays on the site after the rule is off
     ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
+    on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
     """
 
     public static func parse(_ arguments: [String]) throws(ControlError) -> CLIInvocation {
@@ -97,12 +100,13 @@ public enum CLIParser {
             _ = try Flags(tail, positional: 0)
             return .restore
         case "on":
-            let flags = try Flags(tail, positional: 0, values: ["--config"], switches: ["--allow-remote", "--allow-headers"])
+            let flags = try Flags(tail, positional: 0, values: ["--config", "--for"], switches: ["--allow-remote", "--allow-headers"])
             let file = flags.value("--config")
+            let autoOff = try flags.value("--for").map(autoOffSetting)
             let allowRemote = flags.has("--allow-remote")
             let allowHeaders = flags.has("--allow-headers")
             if file == nil, allowRemote || allowHeaders { throw ControlError(.usage, "--allow-remote and --allow-headers go with --config") }
-            return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders)
+            return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders, autoOff: autoOff)
         case "map":
             let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix"], repeated: ["--header", "--host", "--response-header"],
                                   switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off", "--keep-addresses"])
@@ -144,6 +148,12 @@ public enum CLIParser {
         default:
             throw ControlError(.usage, "unknown command: \(name)")
         }
+    }
+
+    /// Refused here, before the app is asked, by the same reading the socket uses.
+    private static func autoOffSetting(_ text: String) throws(ControlError) -> AutoOffSetting {
+        guard let setting = AutoOffSetting(parsing: text) else { throw ControlError(.usage, "--for takes " + AutoOffSetting.grammar, detail: .string(text)) }
+        return setting
     }
 
     private static func parseRules(_ tail: [String]) throws(ControlError) -> CLICommand {
@@ -296,8 +306,9 @@ public enum PXSCLI {
                     return fail(error, json: json, environment)
                 }
             }
-        case .on(let file, let allowRemote, let allowHeaders):
+        case .on(let file, let allowRemote, let allowHeaders, let autoOff):
             var arguments: [String: JSONValue] = [:]
+            if let autoOff { arguments["autoOff"] = .string(autoOff.text) }
             if let file {
                 switch environment.readFile(file) {
                 case .success(let data):
@@ -506,6 +517,12 @@ public enum PXSCLI {
         } else if power == PowerState.on.rawValue, status["engine"]?.object == nil {
             // On with no engine: no enabled rule sends anywhere yet.
             line += " · nothing routed"
+        }
+        if let seconds = status["autoOff"]?["remainingSeconds"]?.int {
+            // Rounded up, so a running timer never reads 0m.
+            line += " · auto off in " + AutoOffLength.text(minutes: max(1, (seconds + 59) / 60))
+        } else if status["turnedOffByTimer"]?.bool == true {
+            line += " · turned off by the auto-off timer"
         }
         if let project = status["projectRules"], let path = project["path"]?.string {
             let count = project["rules"]?.array?.count ?? 0

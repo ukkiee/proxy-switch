@@ -18,6 +18,7 @@ public protocol PanelActions: AnyObject {
     func refreshLog()
     func setLaunchAtLogin(_ on: Bool)
     func setShowRuleCount(_ on: Bool)
+    func setAutoOff(_ setting: AutoOffSetting)
     func chooseImportFile()
     func confirmImport()
     func export(omitHeaderValues: Bool)
@@ -40,6 +41,7 @@ public struct SettingsState: Equatable, Sendable {
     public var launchAtLogin = false
     public var launchNeedsApproval = false
     public var showRuleCount = false
+    public var autoOff: AutoOffSetting = .never
     public var cliFolder: String?
     public var cliMessage: String?
     public var cliShellLine: String?
@@ -80,6 +82,11 @@ public final class PanelStore {
     public var logRows: [RequestRow] = []
     public var confirmingExport = false
     public var confirmingCertificateRemoval = false
+    /// When the running auto-off timer ends, on the wall clock.
+    public var autoOffEndsAt: Date?
+    /// When the timer turned routing off, until the panel has shown it and
+    /// closed, or routing turns on again.
+    public var autoOffEndedAt: Date?
     public let surface: PanelSurface
     public weak var actions: (any PanelActions)?
 

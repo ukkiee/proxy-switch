@@ -4,21 +4,25 @@ import ProxySwitchCore
 extension Controller {
     // MARK: On and off
 
-    public func turnOn(project source: ProjectRules? = nil) async -> Result<ControllerStatus, ControlError> {
+    /// `autoOff`: the timer to run, replacing the current one when already
+    /// on; nil starts the default from off and leaves a running timer alone.
+    public func turnOn(project source: ProjectRules? = nil, autoOff requested: AutoOffSetting? = nil) async -> Result<ControllerStatus, ControlError> {
         await change {
             let wanted = source ?? project
             if power == .on {
-                guard wanted != project else { return .success(snapshot()) }
-                let previous = project
-                project = wanted
-                if case .failure(let error) = await rulesChanged() {
-                    // A failed new engine has turned routing off, project and all.
-                    if power == .on { project = previous }
-                    return .failure(error)
+                if wanted != project {
+                    let previous = project
+                    project = wanted
+                    if case .failure(let error) = await rulesChanged() {
+                        // A failed new engine has turned routing off, project and all.
+                        if power == .on { project = previous }
+                        return .failure(error)
+                    }
                 }
+                if let requested { armAutoOff(requested) }
                 return .success(snapshot())
             }
-            switch await turnOnNow(project: wanted) {
+            switch await turnOnNow(project: wanted, autoOff: requested) {
             case .success: return .success(snapshot())
             case .failure(let error): return .failure(error)
             }
@@ -87,7 +91,8 @@ extension Controller {
     /// On with no rule that sends anywhere is on with nothing routed: no
     /// engine runs and the system settings stay as they are until a rule
     /// that sends somewhere arrives (`rulesChanged`).
-    func turnOnNow(project wanted: ProjectRules?) async -> Result<Void, ControlError> {
+    /// A success starts the timer `requested` names, else the default.
+    func turnOnNow(project wanted: ProjectRules?, autoOff requested: AutoOffSetting? = nil) async -> Result<Void, ControlError> {
         if certificateChanging { return .failure(Self.certificateChangingError) }
         let effective = ConfigFile(rules: config.rules + (wanted?.rules ?? []))
         let book: RuleBook
@@ -100,9 +105,12 @@ extension Controller {
         let hosts = book.routedHostPatterns
         guard !hosts.isEmpty else {
             setPower(.on)
+            armAutoOff(requested ?? autoOffDefault)
             return .success(())
         }
-        return await startEngine(effective, hosts: hosts)
+        let started = await startEngine(effective, hosts: hosts)
+        if case .success = started { armAutoOff(requested ?? autoOffDefault) }
+        return started
     }
 
     private static let certificateChangingError = ControlError(.certificateChanging,

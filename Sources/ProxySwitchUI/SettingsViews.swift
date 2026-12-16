@@ -26,6 +26,18 @@ struct SettingsScreen: View {
                 }
                 Toggle(Copy.showRuleCount, isOn: Binding(get: { store.settings.showRuleCount }, set: { store.actions?.setShowRuleCount($0) }))
                     .toggleStyle(PanelCheckboxStyle())
+                HStack {
+                    Text(Copy.autoOff)
+                    Spacer()
+                    Picker(Copy.autoOff, selection: Binding(get: { store.settings.autoOff }, set: { store.actions?.setAutoOff($0) })) {
+                        ForEach(AutoOffSetting.choices, id: \.self) { choice in
+                            Text(Copy.autoOffChoice(choice)).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
             }
             Section(title: Copy.rulesSection) {
                 HStack(spacing: 8) {

@@ -162,6 +162,20 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "04a-on-nothing-routed") { panel(Fake.status(.on, rules: [Fake.rules[2]])) },
     RenderCase(name: "04b-on-many-rules", height: .underCap) { panel(Fake.status(.on, rules: Fake.manyRules)) },
     RenderCase(name: "04c-on-seven-rules", height: .underCap) { panel(Fake.status(.on, rules: Array(Fake.manyRules.prefix(7)))) },
+    RenderCase(name: "04d-on-auto-off") {
+        panel(Fake.status(.on)) { store in store.autoOffEndsAt = Date().addingTimeInterval(72 * 60) }
+    },
+    // The timer line among the other notices over a full list: still under the cap.
+    RenderCase(name: "04e-on-seven-rules-auto-off", height: .underCap) {
+        panel(ControllerStatus(power: .on, rules: Array(Fake.manyRules.prefix(7)),
+                               projectRules: ProjectRules(path: "/Users/dev/projects/shop-web/pxs.json", rules: [Fake.rules[0]]))) { store in
+            store.autoOffEndsAt = Date().addingTimeInterval(8 * 3600)
+            store.actionFailure = Copy.failure(.reachCheckFailed)
+        }
+    },
+    RenderCase(name: "04f-off-turned-off-by-timer") {
+        panel(Fake.status(.off, rules: Array(Fake.rules.prefix(3)))) { store in store.autoOffEndedAt = Date() }
+    },
     RenderCase(name: "05-problem-engine-exited") {
         panel(Fake.status(.problem, problem: Problem(.engineExited, "the engine stopped"))) { store in
             store.actionFailure = Copy.failure(.reachCheckFailed)
@@ -303,6 +317,7 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on)) { store in
             store.openSettings()
             store.settings.showRuleCount = true
+            store.settings.autoOff = AutoOffSetting.choices[3]
             store.settings.cliFolder = "~/.local/bin"
             store.confirmingExport = true
         }

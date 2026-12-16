@@ -168,6 +168,76 @@ final class ScaledClock: ControlClock, Sendable {
     }
 }
 
+/// Time moves only when the test moves it. A sleep returns once `advance`
+/// passes its end, and throws when its task is cancelled. `jump` moves time
+/// without waking anyone, as a Mac asleep whose timers have not fired yet.
+final class ManualClock: ControlClock, Sendable {
+    private struct Sleeper {
+        let id: Int
+        let wake: Duration
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private struct State {
+        var now = Duration.zero
+        var sleepers: [Sleeper] = []
+        /// Cancelled before their sleep was registered.
+        var cancelled: Set<Int> = []
+        var nextID = 0
+    }
+
+    private let state = Shared(State())
+
+    func now() -> Duration { state.get.now }
+
+    /// When each sleep still waiting ends.
+    var wakes: [Duration] { state.get.sleepers.map(\.wake) }
+
+    func sleep(for duration: Duration) async throws {
+        let id = state.with { state in
+            state.nextID += 1
+            return state.nextID
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let cancelled: Bool? = state.with { state in
+                    if state.cancelled.remove(id) != nil { return true }
+                    guard duration > .zero else { return false }
+                    state.sleepers.append(Sleeper(id: id, wake: state.now + duration, continuation: continuation))
+                    return nil
+                }
+                switch cancelled {
+                case true?: continuation.resume(throwing: CancellationError())
+                case false?: continuation.resume()
+                case nil: break
+                }
+            }
+        } onCancel: {
+            let sleeper: Sleeper? = state.with { state in
+                if let index = state.sleepers.firstIndex(where: { $0.id == id }) { return state.sleepers.remove(at: index) }
+                state.cancelled.insert(id)
+                return nil
+            }
+            sleeper?.continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    func advance(by duration: Duration) {
+        let due: [Sleeper] = state.with { state in
+            state.now += duration
+            let now = state.now
+            let due = state.sleepers.filter { $0.wake <= now }
+            state.sleepers.removeAll { $0.wake <= now }
+            return due
+        }
+        for sleeper in due { sleeper.continuation.resume() }
+    }
+
+    func jump(by duration: Duration) {
+        state.with { $0.now += duration }
+    }
+}
+
 final class FakeProcess: RunningProcess, Sendable {
     let pid: Int32
     private let lines: Shared<AsyncStream<String>.Iterator?>
@@ -350,7 +420,9 @@ struct Rig {
     let watcher = FakeWatcher()
     let controller: Controller
 
-    init(trust: TrustLookup = .trustedForSSL, rules: [Rule] = [], caFiles: Bool = true, networkMonitor: (any NetworkChangeMonitor)? = nil) {
+    /// `clock`: the Controller's, when not `self.clock`.
+    init(trust: TrustLookup = .trustedForSSL, rules: [Rule] = [], caFiles: Bool = true, networkMonitor: (any NetworkChangeMonitor)? = nil,
+         clock: (any ControlClock)? = nil) {
         fs = FakeFileSystem(log: log)
         network = FakeNetworkSetup.standard(log: log)
         http = FakeHTTP(network: network, launcher: launcher)
@@ -365,7 +437,7 @@ struct Rig {
         let ids = Shared(0)
         let environment = ControllerEnvironment(
             paths: paths, fileSystem: fs, commands: network, launcher: launcher, engineExecutable: "/fake/pxs",
-            http: http, clock: clock, trust: FakeTrust(answer: trust), watcher: watcher, parentPID: 4242,
+            http: http, clock: clock ?? self.clock, trust: FakeTrust(answer: trust), watcher: watcher, parentPID: 4242,
             newID: { "id-\(ids.with { $0 += 1; return $0 })" }, reachLabel: { "probe" }, networkMonitor: networkMonitor)
         controller = Controller(environment: environment)
     }

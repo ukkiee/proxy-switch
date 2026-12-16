@@ -7,10 +7,18 @@ extension Controller {
     /// While on: writes the PAC URL to every service again, new ones included,
     /// and runs the reach check again on the same engine. A failure turns
     /// routing off, as a failed `turnOn` does. Runs on network changes; the
-    /// app also calls it after waking from sleep.
+    /// app also calls it after waking from sleep, so an auto-off deadline
+    /// that passed during sleep turns routing off here first.
     public func recheck() async -> ControllerStatus {
         await serial {
-            guard !stopping, power == .on, var run = running else { return snapshot() }
+            guard !stopping else { return snapshot() }
+            // Ahead of the engine check: on with nothing routed has no engine
+            // and still has its timer.
+            if autoOffOverdue {
+                await turnOffByTimer()
+                return snapshot()
+            }
+            guard power == .on, var run = running else { return snapshot() }
             let applied: ApplyReport
             do {
                 applied = try await systemProxy.apply(pacURL: run.ready.pacURL, writer: runID, again: true, skipping: leftToUser)

@@ -52,6 +52,14 @@ public actor Controller {
     var leftToUser: Set<String> = []
     /// The CA is being removed or replaced: turning on is refused meanwhile.
     var certificateChanging = false
+    /// The timer of this on period. Only while on or turning on: `setPower`
+    /// drops it on any other state, so no timer outlives its period.
+    var autoOff: AutoOffTimer?
+    var autoOffCount = 0
+    /// What turning on from off starts the timer with, unless the request names its own.
+    var autoOffDefault: AutoOffSetting = .never
+    /// The last change of power was the timer turning routing off.
+    var turnedOffByTimer = false
 
     struct EngineRun {
         let process: any RunningProcess
@@ -61,6 +69,14 @@ public actor Controller {
         var ruleIDs: [String]
         var applied: ApplyReport
         var checkedURL: URL
+    }
+
+    struct AutoOffTimer {
+        /// Tells this timer from a later one when its task comes due.
+        let id: Int
+        let length: AutoOffLength
+        let deadline: Duration
+        let task: Task<Void, Never>
     }
 
     public init(environment: ControllerEnvironment) {
@@ -153,13 +169,17 @@ public actor Controller {
                        hosts: run.hosts.map(\.text), ruleIDs: run.ruleIDs, checkedURL: run.checkedURL.absoluteString,
                        appliedServices: run.applied.appliedServices, failedServices: run.applied.failedServices.map(\.service))
         }
+        let now = env.clock.now()
+        let timer = autoOff.map { AutoOffStatus(length: $0.length, deadline: $0.deadline, remaining: max(.zero, $0.deadline - now)) }
         return ControllerStatus(power: power, problem: problem, engine: engine, rules: config.rules, projectRules: project,
-                                configIssue: configIssue, notices: notices, revision: revision)
+                                configIssue: configIssue, notices: notices, revision: revision, autoOff: timer, turnedOffByTimer: turnedOffByTimer)
     }
 
     func setPower(_ state: PowerState, problem: Problem? = nil) {
         power = state
         self.problem = problem
+        turnedOffByTimer = false
+        if state == .off || state == .problem { armAutoOff(.never) }
         publish()
     }
 }
