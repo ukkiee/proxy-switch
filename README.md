@@ -29,7 +29,7 @@ The certificate is needed to handle HTTPS requests. It is created on your Mac an
 
 ## Usage
 
-Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on. The app is in Korean when Korean is the first language in your Mac's preferred languages, and in English otherwise.
+Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on. The app is in the language picked in Settings → Language. By default it follows the Mac: Korean when Korean is the first language in your Mac's preferred languages, and English otherwise.
 
 ![Rule editor](docs/images/edit.png)
 
