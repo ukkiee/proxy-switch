@@ -3,9 +3,37 @@ import ProxySwitchApplication
 import ProxySwitchCore
 import ProxySwitchPresentation
 
+/// A place the form scrolls to so it can be seen: a field and its errors, a
+/// header row, or the errors under the whole form.
+enum FormSpot: Hashable {
+    case field(FormField)
+    case headerRow(HeaderField.ID)
+    case headerErrors
+    case formErrors
+}
+
+/// Scrolls the form the least that shows the spot whole. Waits a turn: the
+/// spot is often a view that only exists after this update.
+@MainActor
+struct FormReveal {
+    let proxy: ScrollViewProxy
+    let reduceMotion: Bool
+
+    func callAsFunction(_ spot: FormSpot) {
+        DispatchQueue.main.async {
+            if reduceMotion {
+                proxy.scrollTo(spot)
+            } else {
+                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(spot) }
+            }
+        }
+    }
+}
+
 /// Adding and editing share one screen; editing adds "규칙 삭제".
 struct RuleFormScreen: View {
     @Bindable var store: PanelStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isEditing: Bool {
         if case .edit = store.navigation.screen { return true }
@@ -16,14 +44,30 @@ struct RuleFormScreen: View {
         ScreenFrame {
             SubscreenHeader(title: isEditing ? Copy.editTitle : Copy.addTitle) { store.back() }
         } middle: {
-            fields
+            ScrollViewReader { proxy in
+                let reveal = FormReveal(proxy: proxy, reduceMotion: reduceMotion)
+                fields(reveal)
+                    .onChange(of: errorSpots) { old, new in
+                        if let spot = new.first(where: { !old.contains($0) }) { reveal(spot) }
+                    }
+            }
         } bottom: {
             actions
         }
     }
 
-    private var fields: some View {
-        fieldStack
+    /// The spots that hold an error, top to bottom.
+    private var errorSpots: [FormSpot] {
+        var spots = [FormField.pattern, .regexHosts, .target, .note]
+            .filter { !store.formErrors.of($0).isEmpty }
+            .map(FormSpot.field)
+        if !store.formErrors.of(.headers).isEmpty { spots.append(.headerErrors) }
+        if !store.formErrors.of(.general).isEmpty || store.formFailure != nil { spots.append(.formErrors) }
+        return spots
+    }
+
+    private func fields(_ reveal: FormReveal) -> some View {
+        fieldStack(reveal)
             .onChange(of: store.form.pattern) { store.formErrors.edited(.pattern) }
             .onChange(of: store.form.useRegex) { store.formErrors.edited(.pattern) }
             .onChange(of: store.form.regexHosts) { store.formErrors.edited(.regexHosts) }
@@ -33,7 +77,7 @@ struct RuleFormScreen: View {
             .onChange(of: store.form.headers) { store.formErrors.edited(.headers) }
     }
 
-    private var fieldStack: some View {
+    private func fieldStack(_ reveal: FormReveal) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -48,11 +92,13 @@ struct RuleFormScreen: View {
                     .font(.system(.body, design: store.form.useRegex ? .monospaced : .default))
                 ForEach(store.formErrors.of(.pattern), id: \.self) { ErrorLine($0) }
             }
+            .id(FormSpot.field(.pattern))
             if store.form.useRegex {
                 FieldBlock(label: Copy.regexHostsLabel, errors: store.formErrors.of(.regexHosts), hint: Copy.regexHostsHint) {
                     TextField(Copy.regexHostsPlaceholder, text: $store.form.regexHosts)
                         .panelField()
                 }
+                .id(FormSpot.field(.regexHosts))
             }
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -77,10 +123,12 @@ struct RuleFormScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .id(FormSpot.field(.target))
             FieldBlock(label: Copy.noteLabel, errors: store.formErrors.of(.note)) {
                 TextField(Copy.notePlaceholder, text: $store.form.note)
                     .panelField()
             }
+            .id(FormSpot.field(.note))
             Button {
                 // Fields appear at once and the surface grows over them: a
                 // text field fading in draws a black box for a moment.
@@ -98,13 +146,20 @@ struct RuleFormScreen: View {
             }
             .buttonStyle(HoverButtonStyle(color: .primary))
             if store.form.showsAdvanced {
-                AdvancedFields(store: store)
+                AdvancedFields(store: store, reveal: reveal)
             }
-            ForEach(store.formErrors.of(.general), id: \.self) { message in
-                ErrorLine(message)
-            }
-            if let failure = store.formFailure {
-                ErrorLine(failure)
+            // A stack only while there is something in it: an empty one
+            // would still take the stack's spacing.
+            if !store.formErrors.of(.general).isEmpty || store.formFailure != nil {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(store.formErrors.of(.general), id: \.self) { message in
+                        ErrorLine(message)
+                    }
+                    if let failure = store.formFailure {
+                        ErrorLine(failure)
+                    }
+                }
+                .id(FormSpot.formErrors)
             }
         }
     }
@@ -151,6 +206,7 @@ struct HintedToggle: View {
 
 struct AdvancedFields: View {
     @Bindable var store: PanelStore
+    let reveal: FormReveal
     /// The header row whose name field has the keyboard.
     @FocusState private var focusedHeader: UUID?
 
@@ -205,6 +261,7 @@ struct AdvancedFields: View {
                     }
                     .buttonStyle(HoverButtonStyle(inset: 3))
                 }
+                .id(FormSpot.headerRow(header.id))
             }
             Button {
                 // One unnamed row at a time: asking again goes to it.
@@ -212,13 +269,18 @@ struct AdvancedFields: View {
                 let row = unnamed?.id ?? store.addHeaderRow()
                 // The new row's field exists only after this update.
                 DispatchQueue.main.async { focusedHeader = row }
+                reveal(.headerRow(row))
             } label: {
                 Label(Copy.addHeader, systemImage: "plus")
                     .font(.callout)
             }
             .buttonStyle(HoverButtonStyle())
-            ForEach(store.formErrors.of(.headers), id: \.self) { message in
-                ErrorLine(message)
+            let errors = store.formErrors.of(.headers)
+            if !errors.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(errors, id: \.self) { ErrorLine($0) }
+                }
+                .id(FormSpot.headerErrors)
             }
         }
     }

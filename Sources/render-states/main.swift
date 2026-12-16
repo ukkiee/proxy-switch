@@ -215,6 +215,27 @@ func allCases() -> [RenderCase] { [
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
     },
+    // More header rows than fit under the cap: the middle scrolls while the
+    // title and the buttons stay put.
+    RenderCase(name: "08b-add-overflow", height: .atCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
+            store.form.target = "localhost:8080"
+            store.form.note = Language.current.text("결제 화면을 로컬에서 고칠 때", "While fixing the checkout page locally")
+            store.form.showsAdvanced = true
+            store.form.useRegex = true
+            store.form.regexHosts = "app.example.com"
+            store.form.keepHost = true
+            store.form.rewriteOrigin = true
+            store.form.cors = true
+            store.form.cacheOff = true
+            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
+            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "X-Tenant", value: "acme"),
+                                  HeaderField(name: "Accept-Language", value: "ko-KR"), HeaderField(name: "Connection", value: "close")]
+            store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
+        }
+    },
     RenderCase(name: "09-edit", height: .underCap) {
         panel(Fake.status(.on)) { store in
             store.openEdit("r-2")

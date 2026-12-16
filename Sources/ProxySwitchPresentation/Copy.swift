@@ -391,7 +391,7 @@ public enum Copy {
     public static var importWildcard: String { t("와일드카드", "Wildcard") }
     public static var importOtherRemote: String { t("다른 서버로 보내요", "Sends to another server") }
     public static func importHeaders(_ names: [String]) -> String {
-        t("헤더 바꿈: ", "Sets headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
+        t("요청 헤더 바꿈: ", "Sets request headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
     }
     public static var importRewritesOrigin: String { t("Origin 바꾸기", "Rewrites Origin") }
     public static func importStrips(_ path: String) -> String { t("앞부분 떼기 ", "Strips prefix ") + path }

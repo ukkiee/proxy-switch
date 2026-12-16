@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import ProxySwitchApplication
 import ProxySwitchCore
@@ -206,10 +207,13 @@ public struct PanelSurfaceModifier: ViewModifier {
 /// One screen on the surface. Asked for its own height it is as tall as its
 /// parts; given a height, the top stays at the top, the bottom sits on the
 /// lower edge and the middle takes the rest, scrolling inside when
-/// `scrolls` and its content is taller.
+/// `scrolls` and its content is taller. Content cut off above or below
+/// fades out at that edge.
 struct ScreenFrame<Top: View, Middle: View, Bottom: View>: View {
     var scrolls = true
     @Environment(\.screenOverflows) private var overflows
+    @State private var edges = ScrollEdges()
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
     @ViewBuilder var top: Top
     @ViewBuilder var middle: Middle
     @ViewBuilder var bottom: Bottom
@@ -232,7 +236,18 @@ struct ScreenFrame<Top: View, Middle: View, Bottom: View>: View {
                     // While the surface eases to a taller fit the content is
                     // briefly taller than it; that is not a reason to scroll.
                     .scrollDisabled(!overflows)
-                    .scrollIndicators(overflows ? .automatic : .never)
+                    // A legacy scroller takes its width from the content, so
+                    // the fields would narrow and rewrap the moment the screen
+                    // overflows. There the faded edges alone show there is more.
+                    .scrollIndicators(overflows && scrollerStyle == .overlay ? .automatic : .never)
+                    .onScrollGeometryChange(for: ScrollEdges.self, of: ScrollEdges.init) { _, now in edges = now }
+                    .mask {
+                        EdgeFade(top: overflows && edges.scrolledDown, bottom: overflows && !edges.atBottom)
+                            .animation(.easeOut(duration: 0.15), value: edges)
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+                        scrollerStyle = NSScroller.preferredScrollerStyle
+                    }
                 } else {
                     middle
                         .padding(.horizontal, PanelLook.padding)
@@ -247,6 +262,38 @@ struct ScreenFrame<Top: View, Middle: View, Bottom: View>: View {
             }
         }
         .buttonStyle(PanelButtonStyle())
+    }
+}
+
+/// Where a screen's scrolled middle is. The defaults are the unscrolled
+/// start, which is where a screen opens before any scroll is reported.
+private struct ScrollEdges: Equatable {
+    var scrolledDown = false
+    var atBottom = false
+
+    init() {}
+
+    init(_ geometry: ScrollGeometry) {
+        scrolledDown = geometry.visibleRect.minY > 1
+        atBottom = geometry.visibleRect.maxY >= geometry.contentSize.height - 1
+    }
+}
+
+/// A mask that is opaque except for a fade at each edge asked for.
+private struct EdgeFade: View {
+    let top: Bool
+    let bottom: Bool
+
+    private static let depth: CGFloat = 28
+
+    var body: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: top ? Self.depth : 0)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: bottom ? Self.depth : 0)
+        }
     }
 }
 
