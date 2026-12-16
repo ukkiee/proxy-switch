@@ -72,6 +72,19 @@ enum Fake {
              responseHeaders: [ResponseHeader(name: "WWW-Authenticate", value: "Bearer")], delayMilliseconds: 1500, forcedStatus: 401),
     ] }
 
+    /// One site sent to this Mac in one group and to staging in another,
+    /// plus a rule in no group; the "local" group is on.
+    static var groupRules: [Rule] { [
+        Rule(id: "g-1", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000), group: "local"),
+        Rule(id: "g-2", match: .pattern("api.example.com/v1", stripPath: true), target: .local(port: 4000), group: "local"),
+        Rule(id: "g-3", enabled: false, match: .pattern("app.example.com", stripPath: false), target: .remote("https://staging.example.com"),
+             group: "staging"),
+        Rule(id: "g-4", enabled: false, match: .pattern("api.example.com/v1", stripPath: false), target: .remote("https://staging.example.com"),
+             group: "staging"),
+        Rule(id: "g-5", note: Language.current.text("이미지는 늘 실서버로", "Images always from the real server"),
+             match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
+    ] }
+
     static let answers = ["http://localhost:3000/": true, "https://staging.example.com/": true, "http://localhost:5173/": false]
 
     static func status(_ power: PowerState, rules: [Rule] = rules, problem: Problem? = nil) -> ControllerStatus {
@@ -113,7 +126,7 @@ enum Fake {
                  cors: true, cacheOff: true,
                  responseHeaders: [ResponseHeader(name: "X-Served-By", value: "dev"), ResponseHeader(name: "Permissions-Policy", value: "camera=()")],
                  keepResponseAddresses: true, delayMilliseconds: 800, forcedStatus: 503),
-            Rule(id: "x-3", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://qa.example.net")),
+            Rule(id: "x-3", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://qa.example.net"), group: "qa"),
             Rule(id: "x-4", match: .pattern("docs.example.org", stripPath: false), target: .local(port: 8080),
                  headers: [HeaderSetting(name: "Authorization", value: nil)]),
             Rule(id: "x-5", match: .pattern("*.preview-environments.example.com", stripPath: false), target: .remote("https://collector.example.net"),
@@ -189,6 +202,29 @@ func allCases() -> [RenderCase] { [
     // A delayed rule and a forced one: the row says so after the target.
     RenderCase(name: "04g-on-delay-forced-status") {
         panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.standInRules))
+    },
+    // Rules in groups: each row names its group, and the foot of the screen
+    // has the group menu with the group that is on beside its icon.
+    RenderCase(name: "04h-on-groups", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.groupRules))
+    },
+    // A full list with a group partly on and a group name too long for the
+    // row's badge or the menu's summary: both are cut, the rows keep their height.
+    RenderCase(name: "04i-on-groups-partial-long-name", height: .underCap) {
+        let long = Language.current.text("결제 개편 스테이징 검증용 묶음", "checkout-redesign-staging-verification")
+        var rules = Fake.groupRules.map { rule in
+            var rule = rule
+            if rule.group == "staging" { rule.group = long }
+            return rule
+        }
+        rules[2].enabled = true
+        rules[0].enabled = false
+        rules.append(contentsOf: Fake.manyRules.prefix(2).map { rule in
+            var rule = rule
+            rule.group = "local"
+            return rule
+        })
+        return panel(Fake.status(.on, rules: rules))
     },
     RenderCase(name: "04f-off-turned-off-by-timer") {
         panel(Fake.status(.off, rules: Array(Fake.rules.prefix(3)))) { store in store.autoOffEndedAt = Date() }

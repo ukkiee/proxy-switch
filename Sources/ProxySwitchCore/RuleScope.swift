@@ -42,6 +42,9 @@ public struct RuleScope: Equatable, Sendable {
     /// The path taken off the front before forwarding, if any.
     public let stripPath: String?
     public let enabled: Bool
+    /// The group label, if any. Not part of what the rule takes over; shown
+    /// so two rules on the same hosts in different groups read apart.
+    public let group: String?
 
     /// A target that is neither this Mac nor the real server: requests, with
     /// the browser's cookies, go to someone else's server.
@@ -54,6 +57,7 @@ public struct RuleScope: Equatable, Sendable {
         id = rule.id
         name = rule.name
         enabled = rule.enabled
+        group = rule.group
         target = rule.target
         keepHost = rule.keepHost
         rewriteOrigin = rule.rewriteOrigin

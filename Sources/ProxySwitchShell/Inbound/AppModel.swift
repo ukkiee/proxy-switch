@@ -329,6 +329,26 @@ final class AppModel: PanelActions {
         }
     }
 
+    func useGroup(_ name: String) {
+        switchGroup { await $0.useGroup(name) }
+    }
+
+    func turnGroupOff(_ name: String) {
+        switchGroup { await $0.groupOff(name) }
+    }
+
+    private func switchGroup(_ run: @escaping @Sendable (Controller) async -> Result<RuleGroups.Group, ControlError>) {
+        let controller = controller
+        Task {
+            if case .failure(let error) = await run(controller) {
+                store.actionFailure = Copy.groupFailure(error)
+            } else {
+                store.actionFailure = nil
+            }
+            await showAnswer()
+        }
+    }
+
     func moveRule(_ id: String, toPosition position: Int) {
         Task {
             if case .failure(let error) = await controller.move(id, to: position) { store.actionFailure = Copy.failure(error) }

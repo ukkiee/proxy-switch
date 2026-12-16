@@ -13,7 +13,7 @@ public struct ControlService: Sendable {
 
     public static let commands: [String] = [
         "status", "on", "off", "restore", "map", "unmap", "rules.list", "rules.enable", "rules.disable", "rules.move", "rules.set",
-        "log", "doctor", "export", "import",
+        "log", "doctor", "export", "import", "groups.list", "groups.use", "groups.off",
     ]
 
     public func handle(_ request: ControlRequest) async -> ControlResponse {
@@ -80,6 +80,7 @@ public struct ControlService: Sendable {
             map.keepResponseAddresses = try arguments.bool("keepResponseAddresses") ?? false
             map.delayMilliseconds = try arguments.int("delayMilliseconds")
             map.forcedStatus = try arguments.int("forcedStatus")
+            map.group = try arguments.string("group")
             try arguments.finish()
             let (rule, outcome, status) = try await controller.map(map).get()
             return .object(["outcome": .string(outcome.rawValue), "rule": JSONValue(encoding: rule), "status": status.json])
@@ -137,6 +138,11 @@ public struct ControlService: Sendable {
                 guard change.forcedStatus == nil else { throw ControlError(.usage, "forcedStatus and clearForcedStatus together") }
                 change.forcedStatus = .some(nil)
             }
+            if let group = try arguments.string("group") { change.group = .some(group) }
+            if try arguments.bool("clearGroup") == true {
+                guard change.group == nil else { throw ControlError(.usage, "group and clearGroup together") }
+                change.group = .some(nil)
+            }
             if let headers = try arguments.strings("responseHeaders") { change.responseHeaders = try headers.map(Self.responseHeader) }
             if try arguments.bool("clearResponseHeaders") == true {
                 guard change.responseHeaders == nil else { throw ControlError(.usage, "responseHeaders and clearResponseHeaders together") }
@@ -145,6 +151,14 @@ public struct ControlService: Sendable {
             try arguments.finish()
             guard change != RuleUpdate() else { throw ControlError(.usage, "rules set needs at least one change") }
             return .object(["rule": JSONValue(encoding: try await controller.update(reference, change).get())])
+        case "groups.list":
+            try arguments.finish()
+            return .object(["groups": .array(RuleGroups.groups(await controller.status().rules).map(Self.groupJSON))])
+        case "groups.use", "groups.off":
+            let name = try arguments.requiredString("group")
+            try arguments.finish()
+            let group = request.command == "groups.use" ? await controller.useGroup(name) : await controller.groupOff(name)
+            return .object(["group": Self.groupJSON(try group.get()), "rules": .array(await controller.status().rules.map { JSONValue(encoding: $0) })])
         case "log":
             try arguments.finish()
             return .object(["requests": try await controller.recentRequests().get()])
@@ -176,6 +190,11 @@ public struct ControlService: Sendable {
             throw ControlError(.usage, "unknown command", detail: .object(["command": .string(request.command),
                                                                           "known": .array(Self.commands.map(JSONValue.string))]))
         }
+    }
+
+    static func groupJSON(_ group: RuleGroups.Group) -> JSONValue {
+        .object(["name": .string(group.name), "state": .string(group.state.rawValue),
+                 "rules": .int(group.ruleCount), "enabled": .int(group.enabledCount)])
     }
 
     /// "Name=value"; the name is everything before the first "=".

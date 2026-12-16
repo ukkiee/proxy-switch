@@ -42,6 +42,10 @@ public struct Rule: Equatable, Sendable {
     /// asked. nil lets the target answer. Forward targets only, and only a
     /// status `RuleBook.forcedStatusProblem` lets through.
     public var forcedStatus: Int?
+    /// The group the rule belongs to, if any: a label `RuleGroups` switches
+    /// rules by, all at once. Nothing matches or routes by it, and on/off stays
+    /// with `enabled` alone.
+    public var group: String?
 
     public init(
         id: String,
@@ -59,7 +63,8 @@ public struct Rule: Equatable, Sendable {
         responseHeaders: [ResponseHeader] = [],
         keepResponseAddresses: Bool = false,
         delayMilliseconds: Int? = nil,
-        forcedStatus: Int? = nil
+        forcedStatus: Int? = nil,
+        group: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -77,6 +82,7 @@ public struct Rule: Equatable, Sendable {
         self.keepResponseAddresses = keepResponseAddresses
         self.delayMilliseconds = delayMilliseconds
         self.forcedStatus = forcedStatus
+        self.group = group
     }
 }
 

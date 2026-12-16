@@ -88,6 +88,8 @@ public struct RuleForm: Equatable, Sendable {
     public var forcedStatus: Int?
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
+    /// Kept from the rule being edited; groups are set with pxs.
+    public var group: String?
     public var enabled = true
 
     public init() {}
@@ -119,6 +121,7 @@ public struct RuleForm: Equatable, Sendable {
         delayMilliseconds = rule.delayMilliseconds
         forcedStatus = rule.forcedStatus
         name = rule.name
+        group = rule.group
         note = rule.note ?? ""
         enabled = rule.enabled
         showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) }
@@ -210,7 +213,7 @@ public enum RuleFormCheck {
                         responseHeaders: mode.uses(.responseHeaders) ? form.responseHeaders : [],
                         keepResponseAddresses: mode.uses(.keepResponseAddresses) && form.keepResponseAddresses,
                         delayMilliseconds: mode.uses(.delay) ? form.delayMilliseconds : nil,
-                        forcedStatus: mode.uses(.forcedStatus) ? form.forcedStatus : nil)
+                        forcedStatus: mode.uses(.forcedStatus) ? form.forcedStatus : nil, group: form.group)
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
             RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)
@@ -236,6 +239,7 @@ public enum RuleFormCheck {
         case .nameInvalid: (.general, Copy.nameInvalid)
         case .nameDuplicate: (.general, Copy.nameDuplicate)
         case .noteInvalid: (.note, Copy.noteInvalid)
+        case .groupInvalid: (.general, Copy.groupInvalid)
         case .pattern(let error): (.pattern, Copy.patternError(error))
         case .regexDoesNotCompile: (.pattern, Copy.regexDoesNotCompile)
         case .regexHostsEmpty: (.regexHosts, Copy.regexHostsEmpty)

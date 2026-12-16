@@ -254,6 +254,8 @@ public struct RuleUpdate: Equatable, Sendable {
     public var delayMilliseconds: Int??
     /// .some(nil) removes the forced status.
     public var forcedStatus: Int??
+    /// .some(nil) takes the rule out of its group.
+    public var group: String??
 
     public init() {}
 }

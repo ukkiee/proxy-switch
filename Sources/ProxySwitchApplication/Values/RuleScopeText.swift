@@ -23,6 +23,7 @@ public enum RuleScopeText {
             "forcedStatus": scope.forcedStatus.map(JSONValue.int) ?? .null,
             "stripPath": scope.stripPath.map(JSONValue.string) ?? .null,
             "enabled": .bool(scope.enabled),
+            "group": scope.group.map(JSONValue.string) ?? .null,
         ])
     }
 
@@ -50,6 +51,7 @@ public enum RuleScopeText {
         if let delay = scope["delayMilliseconds"]?.int { details.append("waits \(delay)ms") }
         if let status = scope["forcedStatus"]?.int { details.append("answers \(status) without the target") }
         if let strip = scope["stripPath"]?.string { details.append("strips " + strip) }
+        if let group = scope["group"]?.string { details.append("group " + group) }
         details.append(scope["enabled"]?.bool == true ? "on" : "off")
         return line + " · " + details.joined(separator: " · ")
     }

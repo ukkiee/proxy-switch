@@ -21,6 +21,8 @@ public struct RuleProblem: Equatable, Sendable {
         /// Blank, longer than `RuleBook.noteLimit` characters, or holding a
         /// control character or a line break.
         case noteInvalid
+        /// Not a name `RuleGroups.isValidName` allows.
+        case groupInvalid
         case pattern(PatternError)
         case regexDoesNotCompile
         case regexHostsEmpty
@@ -214,6 +216,7 @@ public struct RuleBook: Sendable {
         if rule.id.isEmpty { reasons.append(.idEmpty) }
         if let name = rule.name, !isValidName(name) { reasons.append(.nameInvalid) }
         if let note = rule.note, !isValidNote(note) { reasons.append(.noteInvalid) }
+        if let group = rule.group, !RuleGroups.isValidName(group) { reasons.append(.groupInvalid) }
 
         var matcher: Matcher?
         var matchKey = ""

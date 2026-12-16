@@ -69,6 +69,43 @@ extension Controller {
             if let keep = change.keepResponseAddresses { rule.keepResponseAddresses = keep }
             if let delay = change.delayMilliseconds { rule.delayMilliseconds = delay }
             if let status = change.forcedStatus { rule.forcedStatus = status }
+            if let group = change.group { rule.group = group.map(RuleGroups.normalizedName) }
+        }
+    }
+
+    /// `pxs group use`: the group's rules on and every other group's off, in
+    /// one save, so the engine reloads or restarts once. Routing stays on or
+    /// off as it is, as for a rule's own switch.
+    public func useGroup(_ name: String) async -> Result<RuleGroups.Group, ControlError> {
+        await switchGroup(name) { rules throws(RuleGroups.SwitchError) in try RuleGroups.use(name, in: rules) }
+    }
+
+    /// `pxs group off`: the group's rules off; every other rule as it is.
+    public func groupOff(_ name: String) async -> Result<RuleGroups.Group, ControlError> {
+        await switchGroup(name) { rules throws(RuleGroups.SwitchError) in try RuleGroups.off(name, in: rules) }
+    }
+
+    private func switchGroup(_ name: String, _ switched: ([Rule]) throws(RuleGroups.SwitchError) -> [Rule]) async -> Result<RuleGroups.Group, ControlError> {
+        await change {
+            let rules: [Rule]
+            do throws(RuleGroups.SwitchError) { rules = try switched(config.rules) } catch {
+                return .failure(Self.groupError(error))
+            }
+            if rules != config.rules, case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+            guard let group = RuleGroups.groups(config.rules).first(where: { $0.name == name }) else {
+                return .failure(ControlError(.notFound, "no rule is in this group", detail: .string(name)))
+            }
+            return .success(group)
+        }
+    }
+
+    static func groupError(_ error: RuleGroups.SwitchError) -> ControlError {
+        switch error {
+        case .noSuchGroup(let name):
+            ControlError(.notFound, "no rule is in this group", detail: .string(name))
+        case .needsHeaderValues(let ids):
+            ControlError(.invalidRule, "some rules in the group have a header without a value and cannot be on; nothing was switched",
+                         detail: .array(ids.map(JSONValue.string)))
         }
     }
 

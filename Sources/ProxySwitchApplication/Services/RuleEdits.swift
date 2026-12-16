@@ -24,6 +24,8 @@ public struct MapRequest: Equatable, Sendable {
     public var keepResponseAddresses: Bool = false
     public var delayMilliseconds: Int?
     public var forcedStatus: Int?
+    /// Stored as `RuleGroups.normalizedName` gives it back.
+    public var group: String?
 
     public init(pattern: String, target: String) {
         self.pattern = pattern
@@ -70,7 +72,8 @@ public enum RuleEdits {
                         keepHost: request.keepHost, rewriteOrigin: request.rewriteOrigin, headers: request.headers,
                         cors: request.cors, cacheOff: request.cacheOff, responseHeaders: request.responseHeaders,
                         keepResponseAddresses: request.keepResponseAddresses,
-                        delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus)
+                        delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus,
+                        group: request.group.map(RuleGroups.normalizedName))
         let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
         guard problems.isEmpty else {
             throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))
@@ -82,8 +85,44 @@ public enum RuleEdits {
     /// another rule on the same match with a different target or options is a
     /// conflict. "Same" and "conflict" are the import's own judgments, which
     /// leave the note out: a rule already there takes the note given here,
-    /// and keeps its own when none is.
+    /// and keeps its own when none is. Rules in different groups may share a
+    /// match, but not while one in another group is on: that one would take
+    /// the requests, so the result is refused rather than reported as added.
     public static func map(_ request: MapRequest, into config: ConfigFile, newID: () -> String) throws(ControlError) -> (ConfigFile, Rule, MapOutcome) {
+        let placed = try place(request, into: config, newID: newID)
+        let blocking = RuleGroups.onInOtherGroups(sameMatchAs: placed.1, in: placed.0.rules)
+        guard blocking.isEmpty else {
+            throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: placed.1.group, in: config.rules),
+                               detail: .object(["existing": .array(blocking.map(summary))]))
+        }
+        return placed
+    }
+
+    /// How to clear the way: switch groups when the wanted group already has
+    /// rules to switch to, else turn the other group off; a rule in no group
+    /// is turned off by itself.
+    static func onInOtherGroupMessage(_ blocking: [Rule], wanted: String?, in rules: [Rule]) -> String {
+        var steps: [String] = []
+        if let wanted, rules.contains(where: { $0.group == wanted }) { steps.append("pxs group use \(shellWord(wanted))") }
+        var seen = Set<String>()
+        for rule in blocking {
+            if let group = rule.group {
+                if seen.insert(group).inserted { steps.append("pxs group off \(shellWord(group))") }
+            } else {
+                steps.append("pxs rules disable \(rule.id)")
+            }
+        }
+        return "a rule in another group is on for this pattern and would take its requests; first run " + steps.joined(separator: " or ")
+    }
+
+    /// A word a shell reads back as `text`: quoted when it holds more than
+    /// letters, digits and "-_.".
+    static func shellWord(_ text: String) -> String {
+        let plain = text.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) }
+        return plain ? text : "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private static func place(_ request: MapRequest, into config: ConfigFile, newID: () -> String) throws(ControlError) -> (ConfigFile, Rule, MapOutcome) {
         var rules = config.rules
         var replacedIndex: Int?
         var id = newID()
@@ -155,6 +194,7 @@ public enum RuleEdits {
                                            "enabled": .bool(rule.enabled), "source": .string(rule.source.rawValue)]
         if let name = rule.name { object["name"] = .string(name) }
         if let note = rule.note { object["note"] = .string(note) }
+        if let group = rule.group { object["group"] = .string(group) }
         return .object(object)
     }
 

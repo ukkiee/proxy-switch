@@ -10,6 +10,9 @@ import ProxySwitchPresentation
 public protocol PanelActions: AnyObject {
     func setPower(_ on: Bool)
     func setRuleEnabled(_ id: String, _ enabled: Bool)
+    /// The group's rules on and every other group's off, in one save.
+    func useGroup(_ name: String)
+    func turnGroupOff(_ name: String)
     func moveRule(_ id: String, toPosition position: Int)
     func saveForm()
     /// Reads the listening ports once for the add form; the answer lands in `portChips`.
@@ -97,6 +100,14 @@ public final class PanelStore {
 
     public var header: HeaderModel { HeaderModel(situation) }
     public var rows: [RuleRow] { RuleRows.rows(situation.status.rules, saving: savingRule, removing: removingRule, answers: reachAnswers) }
+    public var groupItems: [GroupMenuItem] { GroupMenu.items(situation.status.rules) }
+
+    public func chooseGroup(_ item: GroupMenuItem) {
+        switch item.choice {
+        case .use: actions?.useGroup(item.group.name)
+        case .off: actions?.turnGroupOff(item.group.name)
+        }
+    }
 
     public var editingRule: Rule? {
         guard case .edit(let id) = navigation.screen else { return nil }

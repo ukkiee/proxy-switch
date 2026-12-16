@@ -62,7 +62,7 @@ public enum CLIParser {
     public static let usage = """
     usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
                    [--cors] [--cache-off] [--response-header K=V ...] [--keep-addresses] [--delay MS] [--status CODE]
-                   [--regex --host H ... [--strip-prefix /p]]
+                   [--regex --host H ... [--strip-prefix /p]] [--group G]
            pxs unmap <pattern|name|id>
            pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers]]
            pxs off | pxs status | pxs log | pxs doctor | pxs restore
@@ -71,6 +71,8 @@ public enum CLIParser {
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
                                 [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
                                 [--keep-addresses | --no-keep-addresses] [--delay MS | --no-delay] [--status CODE | --no-status]
+                                [--group G | --no-group]
+           pxs group list | use <group> | off <group>
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
            pxs ports [--all]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
@@ -81,6 +83,8 @@ public enum CLIParser {
     --status takes \(CLIParser.forcedStatusGrammar); a CORS preflight is still answered at once
     ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
     on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
+    group use switches the group's rules on and every other group's rules off in one save; rules in no group stay as they are.
+    group off switches only that group's rules off. a group name is up to \(RuleGroups.nameLimit) characters, without control characters
     """
 
     public static func parse(_ arguments: [String]) throws(ControlError) -> CLIInvocation {
@@ -111,13 +115,14 @@ public enum CLIParser {
             if file == nil, allowRemote || allowHeaders { throw ControlError(.usage, "--allow-remote and --allow-headers go with --config") }
             return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders, autoOff: autoOff)
         case "map":
-            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix", "--delay", "--status"],
+            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix", "--delay", "--status", "--group"],
                                   repeated: ["--header", "--host", "--response-header"],
                                   switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off", "--keep-addresses"])
             var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
             if let note = flags.value("--note") { arguments["note"] = .string(note) }
             if let prefix = flags.value("--strip-prefix") { arguments["stripPrefix"] = .string(prefix) }
+            if let group = flags.value("--group") { arguments["group"] = .string(group) }
             if flags.has("--strip") { arguments["strip"] = .bool(true) }
             if flags.has("--keep-host") { arguments["keepHost"] = .bool(true) }
             if flags.has("--rewrite-origin") { arguments["rewriteOrigin"] = .bool(true) }
@@ -138,6 +143,8 @@ public enum CLIParser {
             return .request(ControlRequest(command: "unmap", arguments: ["rule": .string(flags.positionals[0])]))
         case "rules":
             return try parseRules(tail)
+        case "group":
+            return try parseGroup(tail)
         case "export":
             let flags = try Flags(tail, positional: 0, switches: ["--omit-header-values"])
             return .request(ControlRequest(command: "export", arguments: flags.has("--omit-header-values") ? ["omitHeaderValues": .bool(true)] : [:]))
@@ -192,17 +199,21 @@ public enum CLIParser {
             guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
             return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
         case "set":
-            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note", "--delay", "--status"], repeated: ["--header", "--response-header"],
+            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note", "--delay", "--status", "--group"],
+                                  repeated: ["--header", "--response-header"],
                                   switches: ["--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
                                              "--rewrite-origin", "--no-rewrite-origin", "--no-headers", "--cors", "--no-cors",
                                              "--cache-off", "--no-cache-off", "--no-response-headers", "--keep-addresses", "--no-keep-addresses",
-                                             "--no-delay", "--no-status"])
+                                             "--no-delay", "--no-status", "--no-group"])
             var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0])]
             if let target = flags.value("--target") { arguments["target"] = .string(target) }
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
             if flags.has("--no-name") { arguments["clearName"] = .bool(true) }
             if let note = flags.value("--note") { arguments["note"] = .string(note) }
             if flags.has("--no-note") { arguments["clearNote"] = .bool(true) }
+            if flags.value("--group") != nil, flags.has("--no-group") { throw ControlError(.usage, "--group and --no-group together") }
+            if let group = flags.value("--group") { arguments["group"] = .string(group) }
+            if flags.has("--no-group") { arguments["clearGroup"] = .bool(true) }
             for (on, off, key) in [("--strip", "--no-strip", "strip"), ("--keep-host", "--no-keep-host", "keepHost"),
                                    ("--rewrite-origin", "--no-rewrite-origin", "rewriteOrigin"), ("--cors", "--no-cors", "cors"),
                                    ("--cache-off", "--no-cache-off", "cacheOff"), ("--keep-addresses", "--no-keep-addresses", "keepResponseAddresses")] {
@@ -227,6 +238,21 @@ public enum CLIParser {
             return .request(ControlRequest(command: "rules.set", arguments: arguments))
         default:
             throw ControlError(.usage, "unknown rules subcommand: \(sub)")
+        }
+    }
+
+    private static func parseGroup(_ tail: [String]) throws(ControlError) -> CLICommand {
+        guard let sub = tail.first else { throw ControlError(.usage, "group needs list, use or off") }
+        let rest = Array(tail.dropFirst())
+        switch sub {
+        case "list":
+            _ = try Flags(rest, positional: 0)
+            return .request(ControlRequest(command: "groups.list"))
+        case "use", "off":
+            let flags = try Flags(rest, positional: 1)
+            return .request(ControlRequest(command: "groups." + sub, arguments: ["group": .string(flags.positionals[0])]))
+        default:
+            throw ControlError(.usage, "unknown group subcommand: \(sub)")
         }
     }
 }
@@ -494,6 +520,14 @@ public enum PXSCLI {
             environment.out(rules.isEmpty ? "no rules" : rules.enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" }.joined(separator: "\n"))
         case "rules.enable", "rules.disable", "rules.set":
             environment.out(ruleLine(result["rule"]))
+        case "groups.list":
+            let groups = result["groups"]?.array ?? []
+            environment.out(groups.isEmpty ? "no groups; pxs map --group or pxs rules set --group puts a rule in one" : groups.map(groupLine).joined(separator: "\n"))
+        case "groups.use", "groups.off":
+            let rules = result["rules"]?.array ?? []
+            var lines = [groupLine(result["group"] ?? .null)]
+            lines += rules.enumerated().filter { $0.element["group"]?.string != nil }.map { "\($0.offset + 1). \(ruleLine($0.element))" }
+            environment.out(lines.joined(separator: "\n"))
         case "rules.move":
             environment.out((result["rules"]?.array ?? []).enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" }.joined(separator: "\n"))
         case "log":
@@ -557,7 +591,29 @@ public enum PXSCLI {
         }
         if let message = status["problem"]?["message"]?.string { line += "\nproblem: " + message }
         if let issue = status["configIssue"]?["kind"]?.string { line += "\nsettings: " + issue }
+        let groups = RuleGroups.groups(rules.compactMap { $0.decoded(as: Rule.self) })
+        if !groups.isEmpty {
+            line += "\ngroups: " + groups.map { "\($0.name) (\(groupStateText($0.state.rawValue)))" }.joined(separator: ", ")
+        }
         return line
+    }
+
+    /// "staging · on · 3 rules", from the socket's group JSON.
+    static func groupLine(_ group: JSONValue) -> String {
+        let count = group["rules"]?.int ?? 0
+        let enabled = group["enabled"]?.int ?? 0
+        var line = "\(group["name"]?.string ?? "") · \(groupStateText(group["state"]?.string ?? "")) · \(count) rule\(count == 1 ? "" : "s")"
+        if group["state"]?.string == RuleGroups.State.partial.rawValue { line += ", \(enabled) on" }
+        return line
+    }
+
+    static func groupStateText(_ state: String) -> String {
+        switch RuleGroups.State(rawValue: state) {
+        case .on: "on"
+        case .partial: "partly on"
+        case .off: "off"
+        case nil: state
+        }
     }
 
     static func ruleLine(_ rule: JSONValue?) -> String {
@@ -576,6 +632,7 @@ public enum PXSCLI {
         let state = rule["enabled"]?.bool == true ? "on" : "off"
         let name = rule["name"]?.string.map { " [\($0)]" } ?? ""
         let note = rule["note"]?.string.map { " \"\($0)\"" } ?? ""
+        let group = rule["group"]?.string.map { " · group \($0)" } ?? ""
         var response: [String] = []
         if rule["cors"]?.bool == true { response.append("cors") }
         if rule["cacheOff"]?.bool == true { response.append("cache off") }
@@ -585,6 +642,6 @@ public enum PXSCLI {
         let headers = (rule["responseHeaders"]?.array ?? []).compactMap { $0["name"]?.string }
         if !headers.isEmpty { response.append("response headers " + headers.joined(separator: ", ")) }
         let options = response.map { " · " + $0 }.joined()
-        return "\(match) → \(target) (\(state))\(name)\(note)\(options)"
+        return "\(match) → \(target) (\(state))\(name)\(group)\(note)\(options)"
     }
 }

@@ -148,6 +148,7 @@ public enum Copy {
         case .nameInvalid: nameInvalid
         case .nameDuplicate: nameDuplicate
         case .noteInvalid: noteInvalid
+        case .groupInvalid: groupInvalid
         case .pattern(let error): patternError(error)
         case .regexDoesNotCompile: regexDoesNotCompile
         case .regexHostsEmpty: regexHostsEmpty
@@ -204,6 +205,29 @@ public enum Copy {
     public static var addRule: String { t("규칙 추가", "Add rule") }
     public static let cliBadge = "CLI"
     public static var cliBadgeHelp: String { t("CLI로 추가됨", "Added from the CLI") }
+    public static func groupBadgeHelp(_ name: String) -> String { t("묶음: \(name)", "Group: \(name)") }
+    public static var groupInvalid: String {
+        t("묶음 이름은 \(RuleGroups.nameLimit)자 이하로, 앞뒤 공백과 제어 문자 없이 써 주세요",
+          "Use a group name of up to \(RuleGroups.nameLimit) characters, with no spaces around it and no control characters")
+    }
+    public static var groupsMenu: String { t("규칙 묶음", "Rule groups") }
+    public static var groupsMenuHelp: String {
+        t("묶음을 고르면 그 묶음 규칙을 켜고 다른 묶음 규칙은 꺼요. 켜진 묶음을 다시 고르면 꺼요",
+          "Choose a group to turn its rules on and other groups’ rules off. Choose an active group again to turn it off")
+    }
+    /// A group's name in the menu, with how much of it is on when that is not all or nothing.
+    public static func groupMenuItem(_ group: RuleGroups.Group) -> String {
+        switch group.state {
+        case .on, .off: group.name
+        case .partial: t("\(group.name) (\(group.ruleCount)개 중 \(group.enabledCount)개 켜짐)", "\(group.name) (\(group.enabledCount) of \(group.ruleCount) on)")
+        }
+    }
+    /// Beside the menu's icon: the groups with any rule on, nil when none has.
+    public static func groupsMenuSummary(_ groups: [RuleGroups.Group]) -> String? {
+        let active = groups.filter { $0.state != .off }
+        guard !active.isEmpty else { return nil }
+        return active.map { $0.state == .partial ? t("\($0.name)(일부)", "\($0.name) (partly)") : $0.name }.joined(separator: ", ")
+    }
     public static var passthroughTarget: String { t("실서버 유지", "Original server") }
     public static var recentRequests: String { t("최근 요청", "Recent requests") }
     public static var settings: String { t("설정", "Settings") }
@@ -512,6 +536,17 @@ public enum Copy {
     public static func importResponseHeaders(_ names: [String]) -> String {
         t("응답 헤더 바꿈: ", "Sets response headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
     }
+    /// Why the group menu's choice did not go through.
+    public static func groupFailure(_ error: ControlError) -> String {
+        switch error.kind {
+        case .invalidRule:
+            t("헤더 값이 빠진 규칙이 있어서 묶음을 켜지 못했어요. 그 규칙을 열어 값을 채워 주세요",
+              "Couldn’t turn the group on because a rule in it is missing header values. Open that rule and fill them in")
+        case .notFound: t("그 묶음에 든 규칙이 없어요", "No rule is in that group")
+        default: failure(error)
+        }
+    }
+    public static func importGroup(_ name: String) -> String { t("묶음: \(name)", "Group: \(name)") }
     public static var importAddsOn: String { t("켜진 채 추가돼요", "Added turned on") }
     public static var importAddsOff: String { t("꺼진 채 추가돼요", "Added turned off") }
 

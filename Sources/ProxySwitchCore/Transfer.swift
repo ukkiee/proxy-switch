@@ -36,7 +36,7 @@ public enum ImportMode: Sendable {
 
 public struct ImportConflict: Equatable, Sendable {
     public enum Reason: Equatable, Sendable {
-        /// Same pattern or regex, different target, options or headers.
+        /// Same pattern or regex and group, different target, options or headers.
         case sameMatchDifferentRule
         /// A different rule already uses this name.
         case nameTaken
@@ -53,8 +53,8 @@ public struct ImportPlan: Equatable, Sendable {
     /// As they will be added: a clashing id replaced, and switched off when an
     /// export left a header value out.
     public let additions: [Rule]
-    /// Already there with the same match, target, options and headers. Name,
-    /// note, id and on/off are not compared.
+    /// Already there with the same match, group, target, options and headers.
+    /// Name, note, id and on/off are not compared.
     public let duplicates: [Rule]
     /// Not added; the person decides.
     public let conflicts: [ImportConflict]
@@ -91,7 +91,9 @@ public struct ImportPlan: Equatable, Sendable {
                 duplicates.append(candidate.rule)
                 continue
             }
-            if let clash = kept.first(where: { $0.matchKey == candidate.matchKey }) {
+            // Rules in different groups may share a match: switching groups is
+            // how one site is sent to one target or another.
+            if let clash = kept.first(where: { $0.matchKey == candidate.matchKey && $0.rule.group == candidate.rule.group }) {
                 conflicts.append(ImportConflict(incoming: candidate.rule, existing: clash.rule, reason: .sameMatchDifferentRule))
                 continue
             }
@@ -131,13 +133,14 @@ private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
     return rule
 }
 
-/// Same match, target, path stripping, PAC hosts, Host and Origin options,
-/// headers, CORS, cache off, response headers, kept response addresses, delay
-/// and forced status. A request header the
+/// Same match, group, target, path stripping, PAC hosts, Host and Origin
+/// options, headers, CORS, cache off, response headers, kept response
+/// addresses, delay and forced status. A request header the
 /// incoming rule has no value for matches any value; response headers always
 /// carry theirs.
 private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool {
     guard current.matchKey == incoming.matchKey,
+          current.rule.group == incoming.rule.group,
           current.target == incoming.target,
           current.stripPrefix == incoming.stripPrefix,
           Set(current.pacHosts) == Set(incoming.pacHosts),

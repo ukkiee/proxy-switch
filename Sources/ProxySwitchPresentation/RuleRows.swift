@@ -23,6 +23,8 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     public let response: String?
     public let enabled: Bool
     public let isCLI: Bool
+    /// Shown beside the pattern, so rules on one site in two groups read apart.
+    public let group: String?
     public let reach: ReachDot
     /// Shown ahead of its save: the Controller has not answered yet.
     public let saving: Bool
@@ -51,7 +53,7 @@ public enum RuleRows {
             }
             return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target),
                            response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus), enabled: rule.enabled,
-                           isCLI: rule.source == .cli, reach: reach, saving: rule.id == saving?.id)
+                           isCLI: rule.source == .cli, group: rule.group, reach: reach, saving: rule.id == saving?.id)
         }
     }
 

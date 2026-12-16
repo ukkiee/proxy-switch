@@ -32,6 +32,10 @@ public enum PanelLook {
     public static let ruleListMaxRows = 7
     /// Notices above the rule list scroll past this, so the list keeps room.
     public static let noticesMaxHeight: CGFloat = 150
+    /// A longer group name is cut in the row, so the pattern keeps its room.
+    public static let groupBadgeMaxWidth: CGFloat = 90
+    /// The bottom bar's group menu, its summary cut past this.
+    public static let groupMenuMaxWidth: CGFloat = 150
 }
 
 /// The panel's surface: the shown screen on glass, as tall as the screen's
@@ -332,6 +336,10 @@ struct MainScreen: View {
                     .buttonStyle(HoverButtonStyle())
                 }
                 Spacer()
+                // Only for someone who has put a rule in a group with pxs.
+                if !store.groupItems.isEmpty {
+                    GroupMenuButton(store: store)
+                }
                 IconButton(symbol: "clock.arrow.circlepath", help: Copy.recentRequests) { store.openLog() }
                 IconButton(symbol: "gearshape", help: Copy.settings) { store.openSettings() }
                 IconButton(symbol: "power", help: Copy.quitApp) { store.actions?.quit() }
@@ -638,6 +646,19 @@ struct RuleRowView<Handle: View>: View {
                             .background(Color.primary.opacity(0.1), in: Capsule())
                             .help(Copy.cliBadgeHelp)
                     }
+                    if let group = row.group {
+                        WidthCap(cap: PanelLook.groupBadgeMaxWidth) {
+                            Text(group)
+                                .font(.system(size: 9, weight: .semibold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(BrandColor.color.opacity(0.16), in: Capsule())
+                            .layoutPriority(1)
+                            .help(Copy.groupBadgeHelp(group))
+                    }
                 }
                 if row.note != nil {
                     Text(patternAndTarget)
@@ -750,6 +771,55 @@ struct HoverButtonStyle: ButtonStyle {
                 .onHover { hovered = $0 && enabled }
                 .animation(.easeOut(duration: 0.12), value: hovered)
         }
+    }
+}
+
+/// Offers its content no more than `cap` and takes the size the content
+/// picks, so a short label stays short; a frame with a maximum width would
+/// stretch it to that width.
+struct WidthCap: Layout {
+    let cap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.map { min($0, cap) } ?? cap
+        return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+/// The group menu at the foot of the main screen: an icon, and the names of
+/// the groups with any rule on, so which one is active reads without opening it.
+struct GroupMenuButton: View {
+    @Bindable var store: PanelStore
+
+    var body: some View {
+        let items = store.groupItems
+        Menu {
+            ForEach(items) { item in
+                Toggle(item.title, isOn: Binding(get: { item.checked }, set: { _ in store.chooseGroup(item) }))
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 13))
+                if let summary = Copy.groupsMenuSummary(items.map(\.group)) {
+                    Text(summary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(height: 22)
+        }
+        .menuStyle(.button)
+        .buttonStyle(HoverButtonStyle(inset: 3))
+        .menuIndicator(.hidden)
+        .frame(maxWidth: PanelLook.groupMenuMaxWidth, alignment: .trailing)
+        .fixedSize(horizontal: false, vertical: true)
+        .help(Copy.groupsMenuHelp)
+        .accessibilityLabel(Copy.groupsMenu)
     }
 }
 
