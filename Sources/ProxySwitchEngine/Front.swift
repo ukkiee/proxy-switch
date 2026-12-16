@@ -484,6 +484,19 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         finishExchange(keepAlive: keepAlive)
     }
 
+    /// A response with these headers, which already carry the body's
+    /// Content-Length, and the body itself; ends the exchange. A HEAD gets the
+    /// same head alone.
+    func sendWhole(status: HTTPResponseStatus, headers fields: [HTTPHeaderField], body: String, keepAlive: Bool) {
+        guard let context else { return }
+        var headers = HTTPHeaders(fields.map { ($0.name, $0.value) })
+        if !keepAlive { headers.add(name: "Connection", value: "close") }
+        write(.head(HTTPResponseHead(version: .http1_1, status: status, headers: headers)), flush: false)
+        if !answeringHEAD { write(.body(.byteBuffer(context.channel.allocator.buffer(string: body))), flush: false) }
+        write(.end(nil), flush: true)
+        finishExchange(keepAlive: keepAlive)
+    }
+
     /// The response is out. Closes when either side asked to, or when the
     /// request body was still arriving (its rest cannot be told apart from a
     /// next request); otherwise starts what queued up.
@@ -880,11 +893,15 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
             let log = proxy.log
             func record(status: Int?, failure: RequestFailure?) {
-                log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: plan.logURL, kind: .forced, rule: plan.rule,
+                log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: plan.logURL, kind: forced.body == nil ? .forced : .forcedBody, rule: plan.rule,
                                          target: nil, status: status, durationMilliseconds: milliseconds(since: started), failure: failure?.rawValue))
             }
             exchange = LocalExchange(after: plan.delay, on: context.eventLoop, reply: { [unowned self] in
-                self.sendHead(status: forced.status, headers: forced.headers, keepAlive: keepAlive)
+                if let body = forced.body {
+                    self.sendWhole(status: forced.status, headers: forced.headers, body: body, keepAlive: keepAlive)
+                } else {
+                    self.sendHead(status: forced.status, headers: forced.headers, keepAlive: keepAlive)
+                }
                 record(status: Int(forced.status.code), failure: nil)
             }, cancelled: { record(status: nil, failure: .clientClosed) })
             return

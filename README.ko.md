@@ -72,6 +72,8 @@ pxs off                       # 끄기
 
 `--delay MS` 를 붙이면 대상에 보내기 전에 그만큼 기다리고(최대 60000), `--status CODE` 를 붙이면 대상에 보내지 않고 그 상태 코드를 빈 본문으로 돌려줍니다. 느리거나 실패하는 서버를 흉내 낼 때 씁니다. 두 옵션도 "실서버 유지" 규칙에는 적용되지 않습니다.
 
+본문까지 정해서 돌려주려면 `--response-body TEXT` 나 `--response-body-file PATH` 를 함께 붙입니다(UTF-8, 64KB까지). JSON 객체나 배열이면 `application/json`, 나머지는 일반 텍스트로 나가고, `--response-header Content-Type=…` 을 주면 그 값을 씁니다. `pxs rules set --no-response-body` 는 본문만, `--no-status` 는 둘 다 지웁니다.
+
 ```sh
 pxs ports                                   # 개발 서버가 열어 둔 포트 보기
 pxs on --for 2h                             # 켜고 2시간 뒤 끄기

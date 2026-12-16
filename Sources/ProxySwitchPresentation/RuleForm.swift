@@ -35,7 +35,7 @@ public enum TargetMode: Equatable, Sendable {
         // The real server's answer reaches the browser untouched; Core refuses
         // these on a passthrough rule.
         case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .responseHeaders), (.passthrough, .keepResponseAddresses),
-             (.passthrough, .delay), (.passthrough, .forcedStatus): false
+             (.passthrough, .delay), (.passthrough, .forcedStatus), (.passthrough, .forcedBody): false
         }
     }
 }
@@ -54,6 +54,8 @@ public enum RuleOption: CaseIterable, Sendable {
     case delay
     /// Set with pxs only: `Rule.forcedStatus`.
     case forcedStatus
+    /// Set with pxs only: `Rule.forcedBody`.
+    case forcedBody
 }
 
 /// The add and edit screens' fields as typed. Nothing is checked here; `check` does.
@@ -86,6 +88,8 @@ public struct RuleForm: Equatable, Sendable {
     public var delayMilliseconds: Int?
     /// Set with pxs, like `responseHeaders`.
     public var forcedStatus: Int?
+    /// Set with pxs, like `responseHeaders`.
+    public var forcedBody: String?
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
     /// Kept from the rule being edited; groups are set with pxs.
@@ -120,6 +124,7 @@ public struct RuleForm: Equatable, Sendable {
         keepResponseAddresses = rule.keepResponseAddresses
         delayMilliseconds = rule.delayMilliseconds
         forcedStatus = rule.forcedStatus
+        forcedBody = rule.forcedBody
         name = rule.name
         group = rule.group
         note = rule.note ?? ""
@@ -133,7 +138,8 @@ public struct RuleForm: Equatable, Sendable {
         Copy.setWithPxs(responseHeaders: targetMode.uses(.responseHeaders) ? responseHeaders.count : 0,
                         keepsAddresses: targetMode.uses(.keepResponseAddresses) && keepResponseAddresses,
                         delayMilliseconds: targetMode.uses(.delay) ? delayMilliseconds : nil,
-                        forcedStatus: targetMode.uses(.forcedStatus) ? forcedStatus : nil)
+                        forcedStatus: targetMode.uses(.forcedStatus) ? forcedStatus : nil,
+                        forcedBodyBytes: targetMode.uses(.forcedBody) ? forcedBody?.utf8.count : nil)
     }
 
     /// Whether the panel's field for `option` holds something set. Path
@@ -145,7 +151,7 @@ public struct RuleForm: Equatable, Sendable {
         case .headers: !headers.isEmpty
         case .cors: cors
         case .cacheOff: cacheOff
-        case .stripPath, .responseHeaders, .keepResponseAddresses, .delay, .forcedStatus: false
+        case .stripPath, .responseHeaders, .keepResponseAddresses, .delay, .forcedStatus, .forcedBody: false
         }
     }
 }
@@ -213,7 +219,8 @@ public enum RuleFormCheck {
                         responseHeaders: mode.uses(.responseHeaders) ? form.responseHeaders : [],
                         keepResponseAddresses: mode.uses(.keepResponseAddresses) && form.keepResponseAddresses,
                         delayMilliseconds: mode.uses(.delay) ? form.delayMilliseconds : nil,
-                        forcedStatus: mode.uses(.forcedStatus) ? form.forcedStatus : nil, group: form.group)
+                        forcedStatus: mode.uses(.forcedStatus) ? form.forcedStatus : nil,
+                        forcedBody: mode.uses(.forcedBody) ? form.forcedBody : nil, group: form.group)
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
             RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)
@@ -255,7 +262,7 @@ public enum RuleFormCheck {
         case .headerValueMissing(let name): (.headers, Copy.headerValueMissing(name))
         // The panel has no fields for these; they come from pxs or a file.
         case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed,
-             .forcedStatusNeedsHeader: (.general, Copy.ruleProblem(reason))
+             .forcedStatusNeedsHeader, .forcedBody: (.general, Copy.ruleProblem(reason))
         }
     }
 }

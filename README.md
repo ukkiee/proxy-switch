@@ -72,6 +72,8 @@ pxs off                       # turn off
 
 They also take `--delay MS` (up to 60000) to wait before asking the target, and `--status CODE` to answer with that status and an empty body without asking the target. Use them to try out a slow or failing server. Neither applies to "Original" rules.
 
+To answer with a body too, add `--response-body TEXT` or `--response-body-file PATH` (UTF-8, up to 64 KB). A JSON object or array goes out as `application/json` and anything else as plain text, unless you set `--response-header Content-Type=…`. `pxs rules set --no-response-body` removes the body, and `--no-status` removes both.
+
 ```sh
 pxs ports                                   # ports your dev servers are listening on
 pxs on --for 2h                             # turn on, then off after 2 hours

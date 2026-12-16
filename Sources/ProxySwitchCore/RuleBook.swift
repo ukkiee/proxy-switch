@@ -46,9 +46,9 @@ public struct RuleProblem: Equatable, Sendable {
         case responseHeader(String, ResponseHeaderProblem)
         /// More than `RuleBook.responseHeaderLimit` response headers.
         case responseHeadersTooMany
-        /// CORS, cache off, response headers, kept response addresses, a delay
-        /// or a forced status on a passthrough rule: the real server's answers
-        /// reach the browser unchanged.
+        /// CORS, cache off, response headers, kept response addresses, a delay,
+        /// a forced status or a forced body on a passthrough rule: the real
+        /// server's answers reach the browser unchanged.
         case responseOptionsOnPassthrough
         /// A delay outside 1...`RuleBook.delayLimitMilliseconds`.
         case delayOutOfRange
@@ -57,7 +57,20 @@ public struct RuleProblem: Equatable, Sendable {
         /// A forced status that RFC 9110 requires this response header with,
         /// and the rule does not set it.
         case forcedStatusNeedsHeader(String)
+        /// A forced body the rule may not carry, and why.
+        case forcedBody(ForcedBodyProblem)
     }
+}
+
+public enum ForcedBodyProblem: Equatable, Sendable {
+    /// A body with no forced status: the target answers, and the body would never be sent.
+    case needsStatus
+    /// No text at all; a forced answer without `forcedBody` already has no body.
+    case empty
+    /// Longer than `RuleBook.forcedBodyLimit` UTF-8 bytes.
+    case tooLarge
+    /// A status that must not carry content (`RuleBook.forcedStatusesWithoutBody`).
+    case statusHasNoBody
 }
 
 public enum ResponseHeaderProblem: Equatable, Sendable {
@@ -176,6 +189,33 @@ public struct RuleBook: Sendable {
         return nil
     }
 
+    /// The largest forced body, in UTF-8 bytes. Our own limit: the body is
+    /// stored in the settings file, read by the panel and sent over the
+    /// control socket with every rule list, so it stays small.
+    public static let forcedBodyLimit = 64 * 1024
+
+    /// Statuses that must not carry content: 204 (RFC 9110 15.3.5) and 205 (15.3.6).
+    public static let forcedStatusesWithoutBody: Set<Int> = [204, 205]
+
+    /// Why `body` cannot be the forced body of a rule forcing `status`, or nil when it can.
+    public static func forcedBodyProblem(_ body: String, status: Int?) -> ForcedBodyProblem? {
+        guard let status else { return .needsStatus }
+        if body.isEmpty { return .empty }
+        if body.utf8.count > forcedBodyLimit { return .tooLarge }
+        if forcedStatusesWithoutBody.contains(status) { return .statusHasNoBody }
+        return nil
+    }
+
+    /// The Content-Type a forced body goes out with when the rule sets none
+    /// as a response header: JSON for a body that parses as a JSON object or
+    /// array, plain UTF-8 text for anything else. A bare number or string is
+    /// left as text: as a made-up API answer it is more often a message than a
+    /// JSON value. application/json has no charset parameter (RFC 8259 11).
+    public static func defaultContentType(forBody body: String) -> String {
+        if (try? JSONSerialization.jsonObject(with: Data(body.utf8))) != nil { return "application/json" }
+        return "text/plain; charset=utf-8"
+    }
+
     /// What cache off takes out of a response, before it adds Cache-Control: no-store.
     public static let cacheOffResponseHeaders: Set<String> = ["cache-control", "etag", "last-modified", "expires"]
 
@@ -291,12 +331,15 @@ public struct RuleBook: Sendable {
     static func responseProblems(_ rule: Rule) -> [RuleProblem.Reason] {
         var reasons: [RuleProblem.Reason] = []
         if rule.target == .passthrough, rule.cors || rule.cacheOff || !rule.responseHeaders.isEmpty || rule.keepResponseAddresses
-            || rule.delayMilliseconds != nil || rule.forcedStatus != nil {
+            || rule.delayMilliseconds != nil || rule.forcedStatus != nil || rule.forcedBody != nil {
             reasons.append(.responseOptionsOnPassthrough)
         }
         if let delay = rule.delayMilliseconds, !(1...delayLimitMilliseconds).contains(delay) { reasons.append(.delayOutOfRange) }
         if let status = rule.forcedStatus, let problem = forcedStatusProblem(status, responseHeaders: rule.responseHeaders) {
             reasons.append(problem)
+        }
+        if let body = rule.forcedBody, let problem = forcedBodyProblem(body, status: rule.forcedStatus) {
+            reasons.append(.forcedBody(problem))
         }
         if rule.responseHeaders.count > responseHeaderLimit { reasons.append(.responseHeadersTooMany) }
         var seen = Set<String>()

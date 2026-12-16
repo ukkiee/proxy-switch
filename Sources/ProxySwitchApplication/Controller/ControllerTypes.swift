@@ -274,8 +274,11 @@ public struct RuleUpdate: Equatable, Sendable {
     public var keepResponseAddresses: Bool?
     /// .some(nil) removes the delay.
     public var delayMilliseconds: Int??
-    /// .some(nil) removes the forced status.
+    /// .some(nil) removes the forced status, and with it the forced body,
+    /// which has no use without one.
     public var forcedStatus: Int??
+    /// .some(nil) removes the forced body.
+    public var forcedBody: String??
     /// .some(nil) takes the rule out of its group.
     public var group: String??
 

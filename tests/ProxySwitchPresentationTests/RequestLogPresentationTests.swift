@@ -42,12 +42,13 @@ import Testing
         case .refused, .undecidable: .refused
         case .preflight: .preflight
         case .forced: .forced
+        case .forcedBody: .forcedBody
         case .engine: nil
         }
     }
 
     @Test func eachEngineKindHasADestination() throws {
-        let kinds: [RequestRecord.Kind] = [.forward, .passthrough, .noMatch, .refused, .engine, .preflight, .undecidable, .forced]
+        let kinds: [RequestRecord.Kind] = [.forward, .passthrough, .noMatch, .refused, .engine, .preflight, .undecidable, .forced, .forcedBody]
         for kind in kinds {
             let rows = RequestLog.rows(.array([record(kind: kind, rule: "r-1")]), rules: [], timeZone: TimeZone(identifier: "UTC")!)
             #expect(rows.first?.destination == expected(kind), "\(kind)")

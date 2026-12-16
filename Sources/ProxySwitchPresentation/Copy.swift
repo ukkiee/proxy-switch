@@ -178,6 +178,7 @@ public enum Copy {
         case .delayOutOfRange: delayOutOfRange
         case .forcedStatusNotAllowed: forcedStatusNotAllowed
         case .forcedStatusNeedsHeader(let name): forcedStatusNeedsHeader(name)
+        case .forcedBody(let problem): forcedBodyProblem(problem)
         }
     }
 
@@ -188,8 +189,8 @@ public enum Copy {
         case .ambiguousRule: t("같은 패턴의 규칙이 여러 개예요", "More than one rule has this pattern")
         case .notFound: t("그 규칙을 찾지 못했어요", "Couldn’t find that rule")
         case .ruleConflict: t("같은 패턴에 다른 대상을 가진 규칙이 있어요", "Another rule has this pattern with a different target")
-        case .projectNeedsApproval: t("프로젝트 규칙이 다른 서버로 보내거나 헤더를 바꿔요. 허용 옵션을 붙여 다시 켜 주세요",
-                                      "Project rules send requests to another server or change headers. Turn on again with the allow options")
+        case .projectNeedsApproval: t("프로젝트 규칙이 다른 서버로 보내거나 헤더나 응답 본문을 정해요. 허용 옵션을 붙여 다시 켜 주세요",
+                                      "Project rules send requests to another server, change headers or set a response body. Turn on again with the allow options")
         case .onboardingIncomplete: t("인증서를 먼저 설치해 주세요", "Install the certificate first")
         case .reachCheckFailed: t("요청이 프록시를 거치지 않아서 켜지 않았어요", "Requests weren’t going through the proxy, so it stayed off")
         case .engineFailed: t("프록시를 시작하지 못했어요", "Couldn’t start the proxy")
@@ -316,9 +317,19 @@ public enum Copy {
     public static func forcedStatusSetWithPxs(_ status: Int) -> String {
         t("대상에 보내지 않고 \(status) 로 답해요 (pxs 로 설정)", "Answers \(status) without asking the target (set with pxs)")
     }
+    /// A forced body never comes alone (it needs a forced status), so it only
+    /// ever shows in the list form.
+    public static func forcedBodyPhrase(_ bytes: Int) -> String { t("응답 본문 \(bodySize(bytes))", "body (\(bodySize(bytes)))") }
+    /// Bytes under 1 KB as bytes, else KB with at most one decimal.
+    public static func bodySize(_ bytes: Int) -> String {
+        guard bytes >= 1024 else { return t("\(bytes)바이트", bytes == 1 ? "1 byte" : "\(bytes) bytes") }
+        let tenths = (bytes * 10 + 512) / 1024
+        return (tenths % 10 == 0 ? "\(tenths / 10)" : "\(tenths / 10).\(tenths % 10)") + "KB"
+    }
     /// One line for everything only pxs sets: Advanced has no room for two.
     /// One setting gets its sentence; more are listed after one label.
-    public static func setWithPxs(responseHeaders count: Int, keepsAddresses: Bool, delayMilliseconds: Int? = nil, forcedStatus: Int? = nil) -> String? {
+    public static func setWithPxs(responseHeaders count: Int, keepsAddresses: Bool, delayMilliseconds: Int? = nil, forcedStatus: Int? = nil,
+                                  forcedBodyBytes: Int? = nil) -> String? {
         var sentences: [String] = []
         var parts: [String] = []
         if count > 0 {
@@ -336,6 +347,10 @@ public enum Copy {
         if let forcedStatus {
             sentences.append(forcedStatusSetWithPxs(forcedStatus))
             parts.append(forcedStatusPhrase(forcedStatus))
+        }
+        if let forcedBodyBytes {
+            sentences.append(forcedBodyPhrase(forcedBodyBytes))
+            parts.append(forcedBodyPhrase(forcedBodyBytes))
         }
         switch sentences.count {
         case 0: return nil
@@ -428,8 +443,8 @@ public enum Copy {
         t("응답 헤더는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can set at most \(RuleBook.responseHeaderLimit) response headers")
     }
     public static var responseOptionsOnPassthrough: String {
-        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더·주소 그대로 두기·지연·상태 코드 강제를 쓸 수 없어요",
-          "An Original server rule can’t use CORS, cache off, response headers, kept addresses, a delay or a forced status")
+        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더·주소 그대로 두기·지연·상태 코드 강제·응답 본문을 쓸 수 없어요",
+          "An Original server rule can’t use CORS, cache off, response headers, kept addresses, a delay, a forced status or a response body")
     }
     public static var delayOutOfRange: String {
         t("지연은 1부터 \(RuleBook.delayLimitMilliseconds)ms 까지예요", "The delay must be between 1 and \(RuleBook.delayLimitMilliseconds) ms")
@@ -442,6 +457,16 @@ public enum Copy {
     }
     public static func forcedStatusNeedsHeader(_ name: String) -> String {
         t("이 상태 코드로 답하려면 \(name) 응답 헤더가 필요해요", "Answering with this status needs a \(name) response header")
+    }
+    public static func forcedBodyProblem(_ problem: ForcedBodyProblem) -> String {
+        switch problem {
+        case .needsStatus: return t("응답 본문은 상태 코드를 강제하는 규칙에만 붙여요", "A response body needs a forced status")
+        case .empty: return t("응답 본문이 비어 있어요", "The response body is empty")
+        case .tooLarge: return t("응답 본문은 \(bodySize(RuleBook.forcedBodyLimit))까지예요", "A response body can be at most \(bodySize(RuleBook.forcedBodyLimit))")
+        case .statusHasNoBody:
+            let statuses = RuleBook.forcedStatusesWithoutBody.sorted().map(String.init).joined(separator: ", ")
+            return t("\(statuses) 응답에는 본문을 붙일 수 없어요", "A \(statuses) answer can’t have a body")
+        }
     }
 
     // MARK: Auto-off
@@ -560,6 +585,7 @@ public enum Copy {
     public static var importKeepsResponseAddresses: String { t("리다이렉트·쿠키 주소 그대로", "Keeps redirect and cookie addresses") }
     public static func importDelays(_ milliseconds: Int) -> String { t("\(delayLength(milliseconds)) 지연", "Delays \(delayLength(milliseconds))") }
     public static func importForcesStatus(_ status: Int) -> String { t("\(status) 응답 강제", "Forces \(status)") }
+    public static func importSetsBody(_ bytes: Int) -> String { t("응답 본문 \(bodySize(bytes))", "Answers with a body (\(bodySize(bytes)))") }
     public static func importResponseHeaders(_ names: [String]) -> String {
         t("응답 헤더 바꿈: ", "Sets response headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
     }
@@ -590,6 +616,8 @@ public enum Copy {
     public static var logFailed: String { t("실패", "Failed") }
     /// In the target's place for a rule's forced answer: nothing was sent.
     public static var logForcedTarget: String { t("강제 응답", "Forced response") }
+    /// As `logForcedTarget`, when the answer carried the rule's set body.
+    public static var logForcedBodyTarget: String { t("강제 응답·본문", "Forced with body") }
 
     public static var logFilterLabel: String { t("보기", "Show") }
     /// No counts here: the summary line counts what the list shows.
@@ -650,6 +678,7 @@ public enum Copy {
         case .realServer: passthroughTarget
         case .unrouted: t("실서버", "Real server")
         case .forced: logForcedTarget
+        case .forcedBody: logForcedBodyTarget
         case .preflight: t("CORS 확인에 바로 응답", "Answered CORS check")
         case .refused: t("프록시가 거절", "Refused by the proxy")
         }

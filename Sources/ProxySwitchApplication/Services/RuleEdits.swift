@@ -24,6 +24,7 @@ public struct MapRequest: Equatable, Sendable {
     public var keepResponseAddresses: Bool = false
     public var delayMilliseconds: Int?
     public var forcedStatus: Int?
+    public var forcedBody: String?
     /// Stored as `RuleGroups.normalizedName` gives it back.
     public var group: String?
 
@@ -72,7 +73,7 @@ public enum RuleEdits {
                         keepHost: request.keepHost, rewriteOrigin: request.rewriteOrigin, headers: request.headers,
                         cors: request.cors, cacheOff: request.cacheOff, responseHeaders: request.responseHeaders,
                         keepResponseAddresses: request.keepResponseAddresses,
-                        delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus,
+                        delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus, forcedBody: request.forcedBody,
                         group: request.group.map(RuleGroups.normalizedName))
         let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
         guard problems.isEmpty else {

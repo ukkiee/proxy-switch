@@ -53,7 +53,12 @@ public enum CLICommand: Equatable, Sendable {
     case request(ControlRequest)
     /// `on`, with the project rules file read here and sent as text.
     /// `autoOff`: `--for`, nil when not given.
-    case on(projectFile: String?, allowRemote: Bool, allowHeaders: Bool, autoOff: AutoOffSetting? = nil)
+    /// `allowBody`: `--allow-body`, for project rules that answer with a set body.
+    case on(projectFile: String?, allowRemote: Bool, allowHeaders: Bool, allowBody: Bool = false, autoOff: AutoOffSetting? = nil)
+    /// `map` or `rules set` with `--response-body-file`: the file is read
+    /// here, where its path means what the person typed, and goes to the
+    /// owner as the `forcedBody` text.
+    case requestWithBodyFile(ControlRequest, file: String)
     /// A preview unless `apply` (`--yes`).
     case importRules(file: String, replace: Bool, apply: Bool)
     /// Through the owner when one runs, else straight on the system settings.
@@ -74,16 +79,16 @@ public enum CLIParser {
     public static let usage = """
     usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
                    [--cors] [--cache-off] [--response-header K=V ...] [--keep-addresses] [--delay MS] [--status CODE]
-                   [--regex --host H ... [--strip-prefix /p]] [--group G]
+                   [--response-body TEXT | --response-body-file PATH] [--regex --host H ... [--strip-prefix /p]] [--group G]
            pxs unmap <pattern|name|id>
-           pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers]]
+           pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers] [--allow-body]]
            pxs off | pxs status | pxs log [clear] | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
                                 [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
                                 [--keep-addresses | --no-keep-addresses] [--delay MS | --no-delay] [--status CODE | --no-status]
-                                [--group G | --no-group]
+                                [--response-body TEXT | --response-body-file PATH | --no-response-body] [--group G | --no-group]
            pxs group list | use <group> | off <group>
            pxs phone on [--port N] | phone off | phone status
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
@@ -94,6 +99,10 @@ public enum CLIParser {
     --keep-addresses leaves both as the target sent them. a cookie set this way stays on the site after the rule is off
     --delay waits MS milliseconds (1-\(RuleBook.delayLimitMilliseconds)) before the target is asked; --status answers CODE with no body and never asks the target
     --status takes \(CLIParser.forcedStatusGrammar); a CORS preflight is still answered at once
+    --response-body answers the --status with this UTF-8 text (up to \(RuleBook.forcedBodyLimit) bytes, not with \(CLIParser.bodilessStatuses));
+    its Content-Type is a --response-header Content-Type=… if given, else application/json for a JSON object or array and
+    text/plain; charset=utf-8 for anything else. --no-status takes the body off too
+    a project rules file needs --allow-remote for another server, --allow-headers for headers, --allow-body for a set body
     ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
     on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
     group use switches the group's rules on and every other group's rules off in one save; rules in no group stay as they are.
@@ -129,15 +138,19 @@ public enum CLIParser {
             _ = try Flags(tail, positional: 0)
             return .restore
         case "on":
-            let flags = try Flags(tail, positional: 0, values: ["--config", "--for"], switches: ["--allow-remote", "--allow-headers"])
+            let flags = try Flags(tail, positional: 0, values: ["--config", "--for"], switches: ["--allow-remote", "--allow-headers", "--allow-body"])
             let file = flags.value("--config")
             let autoOff = try flags.value("--for").map(autoOffSetting)
             let allowRemote = flags.has("--allow-remote")
             let allowHeaders = flags.has("--allow-headers")
-            if file == nil, allowRemote || allowHeaders { throw ControlError(.usage, "--allow-remote and --allow-headers go with --config") }
-            return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders, autoOff: autoOff)
+            let allowBody = flags.has("--allow-body")
+            if file == nil, allowRemote || allowHeaders || allowBody {
+                throw ControlError(.usage, "--allow-remote, --allow-headers and --allow-body go with --config")
+            }
+            return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders, allowBody: allowBody, autoOff: autoOff)
         case "map":
-            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix", "--delay", "--status", "--group"],
+            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix", "--delay", "--status", "--group",
+                                                                "--response-body", "--response-body-file"],
                                   repeated: ["--header", "--host", "--response-header"],
                                   switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off", "--keep-addresses"])
             var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
@@ -159,7 +172,11 @@ public enum CLIParser {
                 arguments["responseHeaders"] = .array(flags.all("--response-header").map(JSONValue.string))
             }
             if !flags.all("--host").isEmpty { arguments["hosts"] = .array(flags.all("--host").map(JSONValue.string)) }
-            return .request(ControlRequest(command: "map", arguments: arguments))
+            let bodyFile = try responseBody(flags, into: &arguments, clearing: false)
+            if arguments["forcedBody"] != nil || bodyFile != nil, flags.value("--status") == nil {
+                throw ControlError(.usage, "--response-body and --response-body-file need --status")
+            }
+            return withBodyFile(ControlRequest(command: "map", arguments: arguments), bodyFile)
         case "unmap":
             let flags = try Flags(tail, positional: 1)
             return .request(ControlRequest(command: "unmap", arguments: ["rule": .string(flags.positionals[0])]))
@@ -196,6 +213,28 @@ public enum CLIParser {
         return "\(ranges) but not \(excluded); \(needs)"
     }
 
+    /// What `--response-body` may not go with, from Core's own list.
+    static var bodilessStatuses: String {
+        RuleBook.forcedStatusesWithoutBody.sorted().map(String.init).joined(separator: " or ")
+    }
+
+    /// `--response-body` into `arguments`, and `--no-response-body` when
+    /// `clearing` allows it; returns the `--response-body-file` path, read later.
+    private static func responseBody(_ flags: Flags, into arguments: inout [String: JSONValue], clearing: Bool) throws(ControlError) -> String? {
+        let given = [flags.value("--response-body") != nil, flags.value("--response-body-file") != nil, clearing && flags.has("--no-response-body")]
+        guard given.filter({ $0 }).count <= 1 else {
+            throw ControlError(.usage, clearing ? "--response-body, --response-body-file and --no-response-body go one at a time"
+                                                : "--response-body and --response-body-file go one at a time")
+        }
+        if let text = flags.value("--response-body") { arguments["forcedBody"] = .string(text) }
+        if clearing, flags.has("--no-response-body") { arguments["clearForcedBody"] = .bool(true) }
+        return flags.value("--response-body-file")
+    }
+
+    private static func withBodyFile(_ request: ControlRequest, _ file: String?) -> CLICommand {
+        file.map { .requestWithBodyFile(request, file: $0) } ?? .request(request)
+    }
+
     /// A whole number for `flag`; the range is Core's check, made where the rule is saved.
     private static func number(_ flag: String, _ text: String) throws(ControlError) -> Int {
         guard let value = Int(text) else { throw ControlError(.usage, "\(flag) takes a whole number", detail: .string(text)) }
@@ -223,12 +262,13 @@ public enum CLIParser {
             guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
             return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
         case "set":
-            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note", "--delay", "--status", "--group"],
+            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note", "--delay", "--status", "--group",
+                                                                "--response-body", "--response-body-file"],
                                   repeated: ["--header", "--response-header"],
                                   switches: ["--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
                                              "--rewrite-origin", "--no-rewrite-origin", "--no-headers", "--cors", "--no-cors",
                                              "--cache-off", "--no-cache-off", "--no-response-headers", "--keep-addresses", "--no-keep-addresses",
-                                             "--no-delay", "--no-status", "--no-group"])
+                                             "--no-delay", "--no-status", "--no-group", "--no-response-body"])
             var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0])]
             if let target = flags.value("--target") { arguments["target"] = .string(target) }
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
@@ -259,7 +299,8 @@ public enum CLIParser {
                 if let text = flags.value(flag) { arguments[key] = .int(try number(flag, text)) }
                 if flags.has(off) { arguments[clear] = .bool(true) }
             }
-            return .request(ControlRequest(command: "rules.set", arguments: arguments))
+            let bodyFile = try responseBody(flags, into: &arguments, clearing: true)
+            return withBodyFile(ControlRequest(command: "rules.set", arguments: arguments), bodyFile)
         default:
             throw ControlError(.usage, "unknown rules subcommand: \(sub)")
         }
@@ -405,7 +446,7 @@ public enum PXSCLI {
                     return fail(error, json: json, environment)
                 }
             }
-        case .on(let file, let allowRemote, let allowHeaders, let autoOff):
+        case .on(let file, let allowRemote, let allowHeaders, let allowBody, let autoOff):
             var arguments: [String: JSONValue] = [:]
             if let autoOff { arguments["autoOff"] = .string(autoOff.text) }
             if let file {
@@ -415,6 +456,7 @@ public enum PXSCLI {
                     arguments["projectContents"] = .string(String(decoding: data, as: UTF8.self))
                     if allowRemote { arguments["allowRemote"] = .bool(true) }
                     if allowHeaders { arguments["allowHeaders"] = .bool(true) }
+                    if allowBody { arguments["allowBody"] = .bool(true) }
                 case .failure(let error):
                     return fail(error, json: json, environment)
                 }
@@ -432,6 +474,15 @@ public enum PXSCLI {
             }
         case .request(let given):
             request = given
+        case .requestWithBodyFile(let given, let file):
+            switch bodyText(file, environment) {
+            case .success(let text):
+                var arguments = given.arguments
+                arguments["forcedBody"] = .string(text)
+                request = ControlRequest(command: given.command, arguments: arguments)
+            case .failure(let error):
+                return fail(error, json: json, environment)
+            }
         }
 
         if case .failure(let error) = await ensureOwner(environment) { return fail(error, json: json, environment) }
@@ -452,6 +503,24 @@ public enum PXSCLI {
             if request.command == "import", result["conflicts"]?.array?.isEmpty == false { return CLIExitCode.ruleConflict.rawValue }
             return CLIExitCode.ok.rawValue
         }
+    }
+
+    /// The file's text for `--response-body-file`. Refused before the app is
+    /// asked when it is over Core's limit or not UTF-8; the rest of Core's
+    /// checks run where the rule is saved.
+    static func bodyText(_ file: String, _ environment: CLIEnvironment) -> Result<String, ControlError> {
+        let data: Data
+        switch environment.readFile(file) {
+        case .success(let read): data = read
+        case .failure(let error): return .failure(error)
+        }
+        guard data.count <= RuleBook.forcedBodyLimit else {
+            return .failure(ControlError(.usage, "--response-body-file is over \(RuleBook.forcedBodyLimit) bytes", detail: .string("\(file): \(data.count) bytes")))
+        }
+        guard let text = String(validating: data, as: UTF8.self) else {
+            return .failure(ControlError(.usage, "--response-body-file is not UTF-8 text", detail: .string(file)))
+        }
+        return .success(text)
     }
 
     /// Never opens the app. With an owner on the socket its status names the
@@ -529,7 +598,7 @@ public enum PXSCLI {
                 if let reason = detail["error"]?.string { text += "\n  " + reason }
                 text += "\n  run pxs restore again; if it keeps failing, check System Settings > Network > Proxies"
             } else if error.kind == .projectNeedsApproval, let detail = error.detail {
-                for (key, label) in [("otherRemote", "sends to another server"), ("headers", "sets headers")] {
+                for (key, label) in [("otherRemote", "sends to another server"), ("headers", "sets headers"), ("body", "answers with a set body")] {
                     for scope in detail[key]?.array ?? [] { text += "\n  \(label): " + RuleScopeText.line(scope) }
                 }
             } else if let detail = error.detail {
@@ -724,6 +793,7 @@ public enum PXSCLI {
         if rule["keepResponseAddresses"]?.bool == true { response.append("keeps response addresses") }
         if let delay = rule["delayMilliseconds"]?.int { response.append("waits \(delay)ms") }
         if let status = rule["forcedStatus"]?.int { response.append("answers \(status) without the target") }
+        if let body = rule["forcedBody"]?.string { response.append("with a set body of \(body.utf8.count) bytes") }
         let headers = (rule["responseHeaders"]?.array ?? []).compactMap { $0["name"]?.string }
         if !headers.isEmpty { response.append("response headers " + headers.joined(separator: ", ")) }
         let options = response.map { " · " + $0 }.joined()

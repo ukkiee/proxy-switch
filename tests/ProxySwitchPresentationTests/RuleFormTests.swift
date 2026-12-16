@@ -194,6 +194,8 @@ import Testing
                 case .keepResponseAddresses: rule.keepResponseAddresses = true
                 case .delay: rule.delayMilliseconds = 500
                 case .forcedStatus: rule.forcedStatus = 503
+                // A body goes only with a status (Core refuses it alone).
+                case .forcedBody: (rule.forcedStatus, rule.forcedBody) = (503, "down")
                 }
             }
             #expect((changed.map { $0 != plain } ?? false) == TargetMode(target).uses(option), "\(option) on \(target)")

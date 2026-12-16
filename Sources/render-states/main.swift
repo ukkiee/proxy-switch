@@ -428,6 +428,14 @@ func allCases() -> [RenderCase] { [
             store.form.showsAdvanced = true
         }
     },
+    // A forced status with a set body: the Advanced line names the body and its size.
+    RenderCase(name: "09c-edit-forced-body", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.standInRules)) { store in
+            store.openEdit("s-2")
+            store.form.forcedBody = #"{"error":"session_expired","message":"Please sign in again."}"#
+            store.form.showsAdvanced = true
+        }
+    },
     RenderCase(name: "10-settings") {
         panel(Fake.status(.on)) { store in
             store.openSettings()
@@ -489,6 +497,21 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on, rules: Fake.logRules)) { store in
             store.navigation.push(.log)
             store.logFeed = RequestFeed(rows: Fake.logRows())
+            store.logQuery.filter = .followedRule
+            store.logExpanded = store.logRows.first?.id
+        }
+    },
+    // An answer with the rule's set body reads apart from a bare forced one.
+    RenderCase(name: "13n-log-forced-body", height: .atCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            var records = Fake.log.array ?? []
+            if case .object(var forced)? = records.last {
+                forced["kind"] = .string(RequestLog.forcedBodyKind)
+                forced["url"] = .string("https://auth.example.com/session/refresh")
+                records.append(.object(forced))
+            }
+            store.navigation.push(.log)
+            store.logFeed = RequestFeed(rows: Fake.logRows(.array(records)))
             store.logQuery.filter = .followedRule
             store.logExpanded = store.logRows.first?.id
         }

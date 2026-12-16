@@ -39,6 +39,9 @@ public struct RuleScope: Equatable, Sendable {
     public let delayMilliseconds: Int?
     /// The status the engine answers with instead of the target, if any.
     public let forcedStatus: Int?
+    /// The forced body's size in UTF-8 bytes, if the rule has one. The text
+    /// itself stays out: it can be long, and the size says it is there.
+    public let forcedBodyBytes: Int?
     /// The path taken off the front before forwarding, if any.
     public let stripPath: String?
     public let enabled: Bool
@@ -68,6 +71,7 @@ public struct RuleScope: Equatable, Sendable {
         responseHeaderNames = rule.responseHeaders.map(\.name)
         delayMilliseconds = rule.delayMilliseconds
         forcedStatus = rule.forcedStatus
+        forcedBodyBytes = rule.forcedBody?.utf8.count
         switch rule.match {
         case .pattern(let text, let strip):
             match = text

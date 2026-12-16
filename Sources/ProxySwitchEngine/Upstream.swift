@@ -246,6 +246,8 @@ struct UpstreamPlan {
     struct ForcedAnswer {
         let status: HTTPResponseStatus
         let headers: [HTTPHeaderField]
+        /// `Rule.forcedBody`; its length is already in `headers`.
+        let body: String?
     }
 
     enum Routing {
@@ -289,7 +291,8 @@ struct UpstreamPlan {
             delay = forwarding.delayMilliseconds.map { .milliseconds(Int64($0)) }
             forced = forwarding.forcedStatus.map { status in
                 ForcedAnswer(status: HTTPResponseStatus(statusCode: status),
-                             headers: forwarding.response.forcedAnswer(status: status, requestHeaders: asSent))
+                             headers: forwarding.response.forcedAnswer(status: status, body: forwarding.forcedBody, requestHeaders: asSent),
+                             body: forwarding.forcedBody)
             }
         case .passthrough(let ref, let plan):
             fields = plan.apply(to: fields)

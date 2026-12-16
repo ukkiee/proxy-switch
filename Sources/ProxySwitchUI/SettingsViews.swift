@@ -652,11 +652,11 @@ struct LogRowView: View {
         case .remote: "server.rack"
         case .realServer: "arrow.right"
         case .unrouted: nil
-        case .forced: "bolt.fill"
+        case .forced, .forcedBody: "bolt.fill"
         case .preflight: "checkmark.shield"
         case .refused: "nosign"
         }
-        let marked = row.destination == .forced || row.destination == .refused
+        let marked = row.destination == .forced || row.destination == .forcedBody || row.destination == .refused
         return HStack(spacing: 3) {
             if let symbol {
                 Image(systemName: symbol)

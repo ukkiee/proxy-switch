@@ -42,6 +42,10 @@ public struct Rule: Equatable, Sendable {
     /// asked. nil lets the target answer. Forward targets only, and only a
     /// status `RuleBook.forcedStatusProblem` lets through.
     public var forcedStatus: Int?
+    /// The body of the forced answer, as UTF-8 text; nil answers with none.
+    /// Only beside `forcedStatus`, and only what `RuleBook.forcedBodyProblem`
+    /// lets through. Held in memory and sent as it is: the target is never asked.
+    public var forcedBody: String?
     /// The group the rule belongs to, if any: a label `RuleGroups` switches
     /// rules by, all at once. Nothing matches or routes by it, and on/off stays
     /// with `enabled` alone.
@@ -64,6 +68,7 @@ public struct Rule: Equatable, Sendable {
         keepResponseAddresses: Bool = false,
         delayMilliseconds: Int? = nil,
         forcedStatus: Int? = nil,
+        forcedBody: String? = nil,
         group: String? = nil
     ) {
         self.id = id
@@ -82,6 +87,7 @@ public struct Rule: Equatable, Sendable {
         self.keepResponseAddresses = keepResponseAddresses
         self.delayMilliseconds = delayMilliseconds
         self.forcedStatus = forcedStatus
+        self.forcedBody = forcedBody
         self.group = group
     }
 }

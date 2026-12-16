@@ -35,6 +35,7 @@ public struct ControlService: Sendable {
             let contents = try arguments.string("projectContents")
             let allowRemote = try arguments.bool("allowRemote") ?? false
             let allowHeaders = try arguments.bool("allowHeaders") ?? false
+            let allowBody = try arguments.bool("allowBody") ?? false
             let autoOff = try arguments.string("autoOff").map(Self.autoOff)
             try arguments.finish()
             var project: ProjectRules?
@@ -42,7 +43,7 @@ public struct ControlService: Sendable {
             case (nil, nil): break
             case (let path?, let contents?):
                 let rules = try ProjectRules.projectRules(path: path, contents: contents)
-                try ProjectRules.checkConsent(rules, allowRemote: allowRemote, allowHeaders: allowHeaders)
+                try ProjectRules.checkConsent(rules, allowRemote: allowRemote, allowHeaders: allowHeaders, allowBody: allowBody)
                 project = rules
             default: throw ControlError(.usage, "projectPath and projectContents go together")
             }
@@ -80,6 +81,7 @@ public struct ControlService: Sendable {
             map.keepResponseAddresses = try arguments.bool("keepResponseAddresses") ?? false
             map.delayMilliseconds = try arguments.int("delayMilliseconds")
             map.forcedStatus = try arguments.int("forcedStatus")
+            map.forcedBody = try arguments.string("forcedBody")
             map.group = try arguments.string("group")
             try arguments.finish()
             let (rule, outcome, status) = try await controller.map(map).get()
@@ -137,6 +139,11 @@ public struct ControlService: Sendable {
             if try arguments.bool("clearForcedStatus") == true {
                 guard change.forcedStatus == nil else { throw ControlError(.usage, "forcedStatus and clearForcedStatus together") }
                 change.forcedStatus = .some(nil)
+            }
+            if let body = try arguments.string("forcedBody") { change.forcedBody = .some(body) }
+            if try arguments.bool("clearForcedBody") == true {
+                guard change.forcedBody == nil else { throw ControlError(.usage, "forcedBody and clearForcedBody together") }
+                change.forcedBody = .some(nil)
             }
             if let group = try arguments.string("group") { change.group = .some(group) }
             if try arguments.bool("clearGroup") == true {

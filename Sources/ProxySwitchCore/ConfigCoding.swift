@@ -103,7 +103,7 @@ extension ConfigFile: Codable {
 extension Rule: Codable {
     enum Keys: String, CodingKey {
         case id, name, note, enabled, source, match, target, keepHost, rewriteOrigin, headers
-        case cors, cacheOff, responseHeaders, keepResponseAddresses, delayMilliseconds, forcedStatus, group
+        case cors, cacheOff, responseHeaders, keepResponseAddresses, delayMilliseconds, forcedStatus, forcedBody, group
     }
 
     public init(from decoder: any Decoder) throws {
@@ -124,6 +124,7 @@ extension Rule: Codable {
         keepResponseAddresses = try container.decodeIfPresent(Bool.self, forKey: .keepResponseAddresses) ?? false
         delayMilliseconds = try container.decodeIfPresent(Int.self, forKey: .delayMilliseconds)
         forcedStatus = try container.decodeIfPresent(Int.self, forKey: .forcedStatus)
+        forcedBody = try container.decodeIfPresent(String.self, forKey: .forcedBody)
         group = try container.decodeIfPresent(String.self, forKey: .group)
     }
 
@@ -147,6 +148,7 @@ extension Rule: Codable {
         if keepResponseAddresses { try container.encode(keepResponseAddresses, forKey: .keepResponseAddresses) }
         try container.encodeIfPresent(delayMilliseconds, forKey: .delayMilliseconds)
         try container.encodeIfPresent(forcedStatus, forKey: .forcedStatus)
+        try container.encodeIfPresent(forcedBody, forKey: .forcedBody)
         try container.encodeIfPresent(group, forKey: .group)
     }
 }

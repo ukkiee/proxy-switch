@@ -69,6 +69,7 @@ public struct ImportPreview: Equatable, Sendable {
         if scope.keepResponseAddresses { options.append(Copy.importKeepsResponseAddresses) }
         if let delay = scope.delayMilliseconds { options.append(Copy.importDelays(delay)) }
         if let status = scope.forcedStatus { options.append(Copy.importForcesStatus(status)) }
+        if let bytes = scope.forcedBodyBytes { options.append(Copy.importSetsBody(bytes)) }
         if let group = scope.group { options.append(Copy.importGroup(group)) }
         return Line(id: rule.id + "-" + UUID().uuidString, pattern: scope.match, isRegex: scope.isRegex, hosts: scope.hosts,
                     target: RuleRows.targetText(scope.target), targetIsOtherRemote: scope.sendsToOtherRemote, headerNames: scope.headerNames,

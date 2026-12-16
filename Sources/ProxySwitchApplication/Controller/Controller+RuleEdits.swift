@@ -68,7 +68,12 @@ extension Controller {
             if let responseHeaders = change.responseHeaders { rule.responseHeaders = responseHeaders }
             if let keep = change.keepResponseAddresses { rule.keepResponseAddresses = keep }
             if let delay = change.delayMilliseconds { rule.delayMilliseconds = delay }
-            if let status = change.forcedStatus { rule.forcedStatus = status }
+            if let status = change.forcedStatus {
+                rule.forcedStatus = status
+                // A body set in the same change stays, so Core refuses it as a body without a status.
+                if status == nil, change.forcedBody == nil { rule.forcedBody = nil }
+            }
+            if let body = change.forcedBody { rule.forcedBody = body }
             if let group = change.group { rule.group = group.map(RuleGroups.normalizedName) }
         }
     }

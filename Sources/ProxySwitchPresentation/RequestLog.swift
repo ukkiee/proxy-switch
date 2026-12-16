@@ -38,6 +38,8 @@ public enum RequestDestination: Equatable, Sendable {
     case unrouted
     /// A rule's forced status: the engine answered and nothing was sent.
     case forced
+    /// As `forced`, with the rule's set body.
+    case forcedBody
     /// A CORS preflight the engine answered for a rule.
     case preflight
     /// The engine refused it; it was never relayed.
@@ -52,6 +54,7 @@ public enum RequestDestination: Equatable, Sendable {
         case "refused", "undecidable": self = .refused
         case "preflight": self = .preflight
         case RequestLog.forcedKind: self = .forced
+        case RequestLog.forcedBodyKind: self = .forcedBody
         default:
             guard let target, let parts = URLComponents(string: target), let host = parts.host.map(RequestLog.unbracketed), !host.isEmpty else {
                 self = kind == "forward" ? .remote(target ?? "-") : .unrouted
@@ -66,7 +69,7 @@ public enum RequestDestination: Equatable, Sendable {
     public var followedRule: Bool {
         switch self {
         case .unrouted, .refused: false
-        case .local, .remote, .realServer, .forced, .preflight: true
+        case .local, .remote, .realServer, .forced, .forcedBody, .preflight: true
         }
     }
 }
@@ -171,6 +174,8 @@ public enum RequestFilter: CaseIterable, Equatable, Sendable {
 public enum RequestLog {
     /// `RequestRecord.Kind.forced` as the engine writes it; a test holds the two together.
     public static let forcedKind = "forced"
+    /// `RequestRecord.Kind.forcedBody` as the engine writes it; a test holds the two together.
+    public static let forcedBodyKind = "forcedBody"
     /// A request this much slower than its rule's delay is marked slow.
     public static let slowMilliseconds = 1000
     static let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "::1"]
