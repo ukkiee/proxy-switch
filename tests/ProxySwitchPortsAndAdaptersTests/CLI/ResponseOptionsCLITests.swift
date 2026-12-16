@@ -61,7 +61,7 @@ extension CLIRunTests {
 
         let listed = Output()
         #expect(await PXSCLI.run(["rules", "list"], environment: environment(rig, output: listed)) == 0)
-        #expect(listed.out.get.joined() == "1. api.example.com → localhost:8080 (on) [api] · cors · cache off · response headers X-Served-By")
+        #expect(listed.out.get.joined() == "1. api.example.com → localhost:8080 (on) [api] · cors · cache off · response headers X-Served-By · no hits yet")
 
         let json = Output()
         #expect(await PXSCLI.run(["status", "--json"], environment: environment(rig, output: json)) == 0)

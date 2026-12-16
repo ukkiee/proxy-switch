@@ -113,12 +113,18 @@ public final class Engine: @unchecked Sendable {
         proxy.log.records()
     }
 
+    /// Requests per rule id since this engine started; the log's ring does not limit it.
+    public func ruleHits() -> [String: RuleHit] {
+        proxy.log.ruleHits.snapshot()
+    }
+
     /// The one line the engine prints on stdout once it listens.
     public var readyLine: String {
         let ready = ReadyLine(event: "ready", pid: Int(getpid()), port: port, pacURL: pacURL, engineID: identity.engineID,
                               verifyPath: identity.verifyPath, requestsURL: "http://127.0.0.1:\(port)" + identity.requestsPath,
                               reloadURL: "http://127.0.0.1:\(port)" + identity.reloadPath,
-                              phoneURL: "http://127.0.0.1:\(port)" + identity.phonePath)
+                              phoneURL: "http://127.0.0.1:\(port)" + identity.phonePath,
+                              ruleHitsURL: "http://127.0.0.1:\(port)" + identity.ruleHitsPath)
         return AdminJSON.line(ready)
     }
 
@@ -182,6 +188,7 @@ struct ReadyLine: Encodable {
     let requestsURL: String
     let reloadURL: String
     let phoneURL: String
+    let ruleHitsURL: String
 }
 
 /// JSON bodies of the engine's own answers.

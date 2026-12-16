@@ -60,7 +60,7 @@ extension CLIRunTests {
         #expect(try savedRule(rig).forcedBody == Self.body)
         let listed = Output()
         #expect(await PXSCLI.run(["rules", "list"], environment: environment(rig, output: listed)) == 0)
-        #expect(listed.out.get.joined().hasSuffix("answers 503 without the target · with a set body of \(Self.body.utf8.count) bytes"))
+        #expect(listed.out.get.joined().hasSuffix("answers 503 without the target · with a set body of \(Self.body.utf8.count) bytes · no hits yet"))
         let json = Output()
         #expect(await PXSCLI.run(["rules", "list", "--json"], environment: environment(rig, output: json)) == 0)
         let rules = try #require(try JSONDecoder().decode(JSONValue.self, from: Data(json.out.get.joined().utf8))["rules"]?.array)

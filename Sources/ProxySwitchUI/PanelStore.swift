@@ -34,6 +34,9 @@ public protocol PanelActions: AnyObject {
     func confirmImport()
     func export(omitHeaderValues: Bool)
     func removeCertificate()
+    /// A new CA in place of one that still works, in the onboarding window,
+    /// which stays open through the password prompts.
+    func renewCertificate()
     func openOnboarding()
     func installCLI()
     func uninstallCLI()
@@ -81,6 +84,8 @@ public final class PanelStore {
     public var situation: AppSituation
     public var navigation = PanelNavigation()
     public var reachAnswers: [String: Bool] = [:]
+    /// The last read of the requests per rule; nil while routing is not on.
+    public var ruleHits: RuleHitsSeen?
     public var form = RuleForm()
     /// Listening ports offered under the add form's target field.
     public var portChips: [PortChip] = []
@@ -117,6 +122,7 @@ public final class PanelStore {
     public var logFailure: String?
     public var confirmingExport = false
     public var confirmingCertificateRemoval = false
+    public var confirmingCertificateRenewal = false
     /// When the running auto-off timer ends, on the wall clock.
     public var autoOffEndsAt: Date?
     /// When the timer turned routing off, until the panel has shown it and
@@ -131,7 +137,10 @@ public final class PanelStore {
     }
 
     public var header: HeaderModel { HeaderModel(situation) }
-    public var rows: [RuleRow] { RuleRows.rows(situation.status.rules, saving: savingRule, removing: removingRule, answers: reachAnswers) }
+    public var rows: [RuleRow] {
+        RuleRows.rows(situation.status.rules, saving: savingRule, removing: removingRule, answers: reachAnswers,
+                      hits: situation.status.power == .on ? ruleHits : nil)
+    }
     public var groupItems: [GroupMenuItem] { GroupMenu.items(situation.status.rules) }
 
     public func chooseGroup(_ item: GroupMenuItem) {
@@ -180,6 +189,13 @@ public final class PanelStore {
         settings.exportMessage = nil
         settings.cliMessage = nil
         navigation.push(.settings)
+    }
+
+    /// Settings with the renewal's confirmation open, from the main screen's expiry notice.
+    public func openCertificateRenewal() {
+        openSettings()
+        confirmingCertificateRemoval = false
+        confirmingCertificateRenewal = true
     }
 
     /// A failed phone action, shown on the phone screen.
@@ -250,6 +266,7 @@ public final class PanelStore {
     public func back() {
         confirmingExport = false
         confirmingCertificateRemoval = false
+        confirmingCertificateRenewal = false
         navigation.pop()
     }
 

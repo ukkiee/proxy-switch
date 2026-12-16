@@ -18,6 +18,8 @@ public struct EngineIdentity: Equatable, Sendable {
     public var pacPath: String { "/" + pacToken + ".pac" }
     public var requestsPath: String { "/" + adminToken + "/requests" }
     public var reloadPath: String { "/" + adminToken + "/reload" }
+    /// GET the requests per rule since this engine started (`RuleHits`).
+    public var ruleHitsPath: String { "/" + adminToken + "/rule-hits" }
     /// GET the phone listener's state, PUT to open it, DELETE to close it.
     public var phonePath: String { "/" + adminToken + "/phone" }
     public var phonePairingPath: String { phonePath + "/" + PhoneLink.adminPairingComponent }
@@ -151,6 +153,7 @@ final class ProxyContext: @unchecked Sendable {
         if case .success(let fresh) = loaded {
             options.followLanguage(fresh.config.language)
             book.replace(with: fresh)
+            log.ruleHits.keep(only: Set(fresh.config.rules.map(\.id)))
         }
         return loaded
     }

@@ -99,12 +99,37 @@ struct SettingsScreen: View {
                 HStack {
                     certificateLine
                     Spacer()
-                    if store.situation.certificate != .ready {
+                    if store.situation.certificate?.isUsable != true {
                         Button(Copy.certificateSetUp) { store.actions?.openOnboarding() }
                     }
-                    if store.situation.certificate == .ready || store.settings.certificateRemovable {
-                        Button(Copy.certificateRemove, role: .destructive) { store.confirmingCertificateRemoval = true }
+                    if store.situation.certificateExpiringDays != nil {
+                        Button(Copy.certificateRenew) {
+                            store.confirmingCertificateRemoval = false
+                            store.confirmingCertificateRenewal = true
+                        }
                     }
+                    if store.situation.certificate?.isUsable == true || store.settings.certificateRemovable {
+                        Button(Copy.certificateRemove, role: .destructive) {
+                            store.confirmingCertificateRenewal = false
+                            store.confirmingCertificateRemoval = true
+                        }
+                    }
+                }
+                if store.confirmingCertificateRenewal {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(Copy.certificateRenewConfirm)
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Button(Copy.cancel) { store.confirmingCertificateRenewal = false }
+                            Button(Copy.certificateRenew) { store.actions?.renewCertificate() }
+                                .buttonStyle(PanelButtonStyle(prominent: true))
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 if store.confirmingCertificateRemoval {
                     VStack(alignment: .leading, spacing: 6) {
@@ -153,6 +178,8 @@ struct SettingsScreen: View {
         switch store.situation.certificate {
         case .ready:
             Label(Copy.certificateReady, systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+        case .expiringSoon(let days):
+            Label(Copy.certificateExpiringStatus(days), systemImage: "calendar.badge.clock").foregroundStyle(.secondary)
         case .incomplete:
             Label(Copy.certificateIncomplete, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         case .unreadable(let reason):

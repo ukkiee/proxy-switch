@@ -143,6 +143,8 @@ final class AppModel: PanelActions {
             return rule
         }
         let current = AppSituation(status: status, certificate: certificate, localServersDown: localWatch.down(rules: rules))
+        // Counts end with the on period; a later one must not show them.
+        if status.power != .on { store.ruleHits = nil }
         noteAutoOff(status, previous: previous.status)
         followLanguage(status.language)
         for alert in AlertPicker.alerts(from: previous, to: current, removingCertificate: removingCertificate) {
@@ -224,10 +226,19 @@ final class AppModel: PanelActions {
         store.confirmingCertificateRemoval = false
     }
 
+    /// Runs when the panel opens and then on the probe's own turns; the rule
+    /// counts ride along, so they add no timer of their own.
     private func probeTargets() async {
+        async let hits = controller.ruleHits()
         let answers = await answers(of: TargetProbe.targets(store.situation.status.rules.filter(\.enabled)))
+        let reading = await hits
         guard !Task.isCancelled else { return }
         store.reachAnswers = answers
+        switch reading {
+        case .success(.counting(let counted)): store.ruleHits = RuleHitsSeen(hits: counted, readAt: Date())
+        // A count that did not read is not shown as "no requests yet".
+        case .success(.off), .failure: store.ruleHits = nil
+        }
         localWatch.record(answers: answers)
         apply(status: store.situation.status, certificate: store.situation.certificate)
     }
@@ -651,6 +662,15 @@ final class AppModel: PanelActions {
         }
     }
 
+    func renewCertificate() {
+        store.confirmingCertificateRenewal = false
+        // The old CA's trust goes before the new one's arrives: no news.
+        removingCertificate = true
+        panel?.close()
+        showOnboarding(at: .certificate)
+        onboarding?.renewCertificate { [weak self] in self?.removingCertificate = false }
+    }
+
     func openOnboarding() {
         panel?.close()
         let finished = defaults.bool(forKey: Self.onboardingFinishedKey)
@@ -688,7 +708,7 @@ final class AppModel: PanelActions {
                                               certificateChanged: { [weak self] in self?.refreshCertificate() },
                                               copy: { [weak self] text in self?.copy(text) })
         }
-        onboarding?.show(at: step, certificateReady: inspector.status() == .ready)
+        onboarding?.show(at: step, certificateReady: inspector.status().isUsable)
     }
 }
 

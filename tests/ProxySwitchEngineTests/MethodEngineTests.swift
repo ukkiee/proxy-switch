@@ -33,6 +33,10 @@ extension ForcedBodyEngineTests {
             #expect(records.map(\.kind) == [.forward, .preflight, .forcedBody, .noMatch])
             #expect(records.map(\.rule?.id) == ["reads", "writes", "writes", nil])
             #expect(target.requests.map(\.requestLine) == ["GET /v1 HTTP/1.1"])
+            // A rule the method passed over took nothing: the GET counts only for
+            // reads, the DELETE for neither; the preflight counts for the rule its
+            // asked method chose.
+            #expect(harness.engine.ruleHits().mapValues(\.count) == ["reads": 1, "writes": 2])
             await client.close()
         }
         await target.stop()

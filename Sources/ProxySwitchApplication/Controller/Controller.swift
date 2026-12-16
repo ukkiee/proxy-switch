@@ -64,6 +64,10 @@ public actor Controller {
     /// drops it on any other state, as it does the timer.
     var phone: PhoneSession?
     var phoneEnded: PhoneEnd?
+    /// Requests per rule taken by the engines of this on period that have
+    /// stopped; the running engine counts its own. Only while on: `setPower`
+    /// drops them on any other state, as it does the timer.
+    var ruleHitsCarried: [String: RuleHit] = [:]
 
     struct EngineRun {
         let process: any RunningProcess
@@ -187,6 +191,7 @@ public actor Controller {
         if state == .off || state == .problem {
             armAutoOff(.never)
             phone = nil
+            ruleHitsCarried = [:]
         }
         publish()
     }

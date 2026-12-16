@@ -52,7 +52,7 @@ extension CLIRunTests {
 
         let listed = Output()
         #expect(await PXSCLI.run(["rules", "list"], environment: environment(rig, output: listed)) == 0)
-        #expect(listed.out.get.joined() == "1. app.example.com → localhost:3000 (on) [app] · waits 1500ms · answers 503 without the target")
+        #expect(listed.out.get.joined() == "1. app.example.com → localhost:3000 (on) [app] · waits 1500ms · answers 503 without the target · no hits yet")
 
         #expect(await PXSCLI.run(["rules", "set", "app", "--no-delay", "--no-status"], environment: environment(rig, output: Output())) == 0)
         #expect(try savedRule(rig).delayMilliseconds == nil)

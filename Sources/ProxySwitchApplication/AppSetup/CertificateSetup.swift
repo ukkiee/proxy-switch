@@ -61,7 +61,7 @@ public struct CertificateSetup: Sendable {
 
     public func run() async -> CertificateSetupOutcome {
         switch inspector.status() {
-        case .ready:
+        case .ready, .expiringSoon:
             return .ready
         case .unreadable(let reason):
             return .unreadable(reason)
@@ -94,7 +94,7 @@ public struct CertificateSetup: Sendable {
         case .failed(let detail): return .trustFailed(detail)
         }
         switch inspector.status() {
-        case .ready: return .ready
+        case .ready, .expiringSoon: return .ready
         case .incomplete(let gaps): return .stillIncomplete(gaps)
         case .unreadable(let reason): return .unreadable(reason)
         }
@@ -116,6 +116,17 @@ public struct CertificateSetup: Sendable {
         }
         removeFiles()
         return somethingToRemove() ? .incomplete("CA files remain") : .removed
+    }
+
+    /// A new CA in place of the current one, also one still in date: the
+    /// removal above, then the making and trusting `run()` does for a
+    /// missing CA. The caller turns routing off first. A removal that did
+    /// not finish makes nothing, so the old CA stays to be tried again.
+    public func renew() async -> CertificateSetupOutcome {
+        switch await remove() {
+        case .removed: return await run()
+        case .incomplete(let reason): return .oldCertificateNotRemoved(reason)
+        }
     }
 
     /// The state read now, for leaving the certificate step.

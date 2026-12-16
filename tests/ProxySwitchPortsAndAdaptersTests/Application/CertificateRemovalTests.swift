@@ -59,6 +59,45 @@ import Testing
         #expect(!files.has(paths.caKey) && !files.has(paths.caCertificateDER))
     }
 
+    /// A day before the fixture's end (2126-11-20T10:44:59Z): in date, inside the notice.
+    static let dayBeforeEnd = ISO8601DateFormatter().date(from: "2126-11-19T10:44:59Z")!
+
+    func stillValidCA() throws -> (MemoryFiles, FakeKeychain, FakeCACreate, CertificateSetup) {
+        let (files, keychain, pxs, setup) = parts(now: Self.dayBeforeEnd)
+        files.put(paths.caKey, "old key")
+        files.put(paths.caCertificate, FakeCACreate.pem)
+        try files.write(FakeCACreate.der, to: paths.caCertificateDER)
+        keychain.trust(FakeCACreate.der)
+        return (files, keychain, pxs, setup)
+    }
+
+    @Test func renewingACAStillInDateRemovesItsTrustThenMakesAndTrustsANewOne() async throws {
+        let (files, keychain, pxs, setup) = try stillValidCA()
+        #expect(setup.currentStatus() == .expiringSoon(daysLeft: 1))
+        // Onboarding's own path leaves a usable CA as it is.
+        #expect(await setup.run() == .ready)
+        #expect(pxs.calls.isEmpty && keychain.removals == 0)
+
+        #expect(await setup.renew() == .ready)
+        #expect(keychain.removals == 1)
+        #expect(pxs.calls == [["/bundle/pxs", "ca", "create", "--ca-dir", paths.caDirectory]])
+        // Trusted at the end with one install after one removal: the removal came first.
+        #expect(keychain.installs == 1)
+        #expect(keychain.lookup(certificateDER: FakeCACreate.der) == .trustedForSSL)
+        #expect(String(decoding: try files.read(paths.caKey), as: UTF8.self) == "key")
+        #expect(!files.has(paths.caCertificateDER))
+    }
+
+    @Test func aRefusedRenewalKeepsTheOldCAAndMakesNothing() async throws {
+        let (files, keychain, pxs, setup) = try stillValidCA()
+        keychain.removeAnswer = .denied
+        #expect(await setup.renew() == .oldCertificateNotRemoved("denied"))
+        #expect(pxs.calls.isEmpty && keychain.installs == 0)
+        #expect(String(decoding: try files.read(paths.caKey), as: UTF8.self) == "old key")
+        #expect(files.has(paths.caCertificate) && files.has(paths.caCertificateDER))
+        #expect(setup.currentStatus() == .expiringSoon(daysLeft: 1))
+    }
+
     @Test func removalStaysOfferedWhileAnyCAFileIsLeft() async throws {
         let (files, _, _, setup) = parts()
         #expect(!setup.somethingToRemove())

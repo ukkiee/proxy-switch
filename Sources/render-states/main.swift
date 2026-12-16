@@ -94,6 +94,33 @@ enum Fake {
              match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
     ] }
 
+    /// Many methods, a long remote target and a delay: more than one row holds.
+    static var longMethodRule: Rule {
+        Rule(id: "h-4", match: .pattern("api.example.com/orders", stripPath: false), target: .remote("https://orders-staging.acme.test"),
+             delayMilliseconds: 1500, methods: [.GET, .HEAD, .POST])
+    }
+
+    static var methodHits: RuleHitsSeen {
+        RuleHitsSeen(hits: [
+            "h-1": RuleHit(count: 12, lastAt: hitsReadAt.addingTimeInterval(-3 * 60)),
+            "h-2": RuleHit(count: 3, lastAt: hitsReadAt.addingTimeInterval(-20)),
+            "h-3": RuleHit(count: 1_284, lastAt: hitsReadAt.addingTimeInterval(-5 * 3600)),
+            "h-4": RuleHit(count: 37, lastAt: hitsReadAt.addingTimeInterval(-26 * 3600)),
+        ], readAt: hitsReadAt)
+    }
+
+    static let hitsReadAt = Date(timeIntervalSince1970: 1_800_000_000)
+    /// Each wording of the age: just now, minutes, hours, days.
+    static var hits: RuleHitsSeen {
+        RuleHitsSeen(hits: [
+            "r-1": RuleHit(count: 12, lastAt: hitsReadAt.addingTimeInterval(-3 * 60)),
+            "r-2": RuleHit(count: 1, lastAt: hitsReadAt.addingTimeInterval(-20)),
+            "r-3": RuleHit(count: 4, lastAt: hitsReadAt.addingTimeInterval(-2 * 3600)),
+            "m-4": RuleHit(count: 1_284, lastAt: hitsReadAt.addingTimeInterval(-5 * 3600)),
+            "m-5": RuleHit(count: 37, lastAt: hitsReadAt.addingTimeInterval(-26 * 3600)),
+        ], readAt: hitsReadAt)
+    }
+
     static let answers = ["http://localhost:3000/": true, "https://staging.example.com/": true, "http://localhost:5173/": false]
 
     static func status(_ power: PowerState, rules: [Rule] = rules, problem: Problem? = nil) -> ControllerStatus {
@@ -237,6 +264,15 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "04-on") { panel(Fake.status(.on)) },
     RenderCase(name: "04a-on-nothing-routed") { panel(Fake.status(.on, rules: [Fake.rules[2]])) },
     RenderCase(name: "04b-on-many-rules", height: .underCap) { panel(Fake.status(.on, rules: Fake.manyRules)) },
+    // Counts beside each enabled rule: one long cut pattern still shows its
+    // count, the rule switched off shows none, the one with no request says so.
+    RenderCase(name: "04n-on-rule-hits", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Array(Fake.manyRules.suffix(3)))) { store in store.ruleHits = Fake.hits }
+    },
+    // Just turned on: every enabled rule is still waiting for its first request.
+    RenderCase(name: "04o-on-rule-hits-none", height: .underCap) {
+        panel(Fake.status(.on)) { store in store.ruleHits = RuleHitsSeen(hits: [:], readAt: Fake.hitsReadAt) }
+    },
     RenderCase(name: "04c-on-seven-rules", height: .underCap) { panel(Fake.status(.on, rules: Array(Fake.manyRules.prefix(7)))) },
     RenderCase(name: "04d-on-auto-off") {
         panel(Fake.status(.on)) { store in store.autoOffEndsAt = Date().addingTimeInterval(72 * 60) }
@@ -254,8 +290,13 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.standInRules))
     },
     // Three rules on one path, apart only by method: each row leads with its methods.
-    RenderCase(name: "04n-on-methods") {
+    RenderCase(name: "04p-on-methods") {
         panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.methodRules))
+    },
+    // Methods ahead, a delay after the target and the counts at the end of one
+    // row: the target gives up width first, the methods and the counts stay whole.
+    RenderCase(name: "04q-on-methods-hits-delay") {
+        panel(Fake.status(.on, rules: Fake.methodRules + [Fake.longMethodRule])) { store in store.ruleHits = Fake.methodHits }
     },
     // Rules in groups: each row names its group, and the foot of the screen
     // has the group menu with the group that is on beside its icon.
@@ -304,6 +345,9 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "06-problem-trust-lost") {
         panel(Fake.status(.off), certificate: .incomplete([.sslTrustMissing]))
     },
+    // A CA in its last days: a calm line with the way to renew; the icon stays as it is.
+    RenderCase(name: "06a-certificate-expiring") { panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) },
+    RenderCase(name: "06b-certificate-expiring-within-a-day") { panel(Fake.status(.off), certificate: .expiringSoon(daysLeft: 0)) },
     RenderCase(name: "07-add") {
         panel(Fake.status(.off)) { store in
             store.openAdd()
@@ -479,6 +523,13 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on)) { store in
             store.openSettings()
             store.settings.language = Language.current == .korean ? .korean : .english
+            store.settings.cliFolder = "~/.local/bin"
+        }
+    },
+    // The expiry notice's renew button opens settings with the confirmation.
+    RenderCase(name: "10c-settings-certificate-renew", height: .underCap) {
+        panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) { store in
+            store.openCertificateRenewal()
             store.settings.cliFolder = "~/.local/bin"
         }
     },

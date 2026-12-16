@@ -17,13 +17,29 @@ public enum OnboardingGap: String, Codable, CaseIterable, Sendable {
 
 public enum CertificateStatus: Equatable, Sendable {
     case ready
+    /// Ready, with `CertificateInspector.expiryNoticeDays` or fewer whole
+    /// days (24 hours each, counted down) before its notValidAfter. It works
+    /// as `.ready` does: only the notice differs.
+    case expiringSoon(daysLeft: Int)
     case incomplete([OnboardingGap])
     /// Something could not be read, so the state is unknown.
     case unreadable(String)
+
+    /// The CA is there, in date and trusted: turning on and onboarding let it through.
+    public var isUsable: Bool {
+        switch self {
+        case .ready, .expiringSoon: true
+        case .incomplete, .unreadable: false
+        }
+    }
 }
 
 /// Reads the CA files and the keychain. Writes nothing.
 public struct CertificateInspector: Sendable {
+    /// From this many whole days before its end, a usable CA reads as `.expiringSoon`.
+    public static let expiryNoticeDays = 30
+    static let secondsPerDay: TimeInterval = 24 * 3600
+
     let fileSystem: any FileSystem
     let trust: any TrustReader
     let paths: ControlPaths
@@ -55,14 +71,17 @@ public struct CertificateInspector: Sendable {
         guard let parsed = SecCertificateCreateWithData(nil, der as CFData),
               let notAfter = SecCertificateCopyNotValidAfterDate(parsed) as Date?
         else { return .unreadable("\(paths.caCertificate): not a certificate with an expiry date") }
-        if notAfter <= now() { gaps.append(.caExpired) }
+        let secondsLeft = notAfter.timeIntervalSince(now())
+        if secondsLeft <= 0 { gaps.append(.caExpired) }
         switch trust.lookup(certificateDER: der) {
         case .trustedForSSL: break
         case .inKeychainWithoutSSLTrust: gaps.append(.sslTrustMissing)
         case .notInKeychain: gaps += [.certificateNotInKeychain, .sslTrustMissing]
         case .lookupFailed(let reason): return .unreadable("keychain: \(reason)")
         }
-        return gaps.isEmpty ? .ready : .incomplete(gaps)
+        guard gaps.isEmpty else { return .incomplete(gaps) }
+        let daysLeft = Int(secondsLeft / Self.secondsPerDay)
+        return daysLeft <= Self.expiryNoticeDays ? .expiringSoon(daysLeft: daysLeft) : .ready
     }
 
     private func read(_ path: String) -> Result<Data, FileReadFailure> {

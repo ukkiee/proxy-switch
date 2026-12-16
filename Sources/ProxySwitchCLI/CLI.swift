@@ -655,6 +655,8 @@ public enum PXSCLI {
             }
         case "status", "off":
             environment.out(statusLine(result["status"] ?? result))
+        case "doctor":
+            environment.out(result.pretty() + (certificateExpiryLine(result["certificates"] ?? .null).map { "\n" + $0 } ?? ""))
         case "on":
             environment.out(statusLine(result))
             for scope in result["projectScopes"]?.array ?? [] { environment.out("project: " + RuleScopeText.line(scope)) }
@@ -664,7 +666,11 @@ public enum PXSCLI {
             environment.out("removed \(ruleLine(result["removed"])) · " + statusLine(result["status"] ?? .null))
         case "rules.list":
             let rules = result["rules"]?.array ?? []
-            environment.out(rules.isEmpty ? "no rules" : rules.enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" }.joined(separator: "\n"))
+            var lines = rules.enumerated().map { "\($0.offset + 1). \(ruleLine($0.element))" + hitsText($0.element, result) }
+            if lines.isEmpty { lines = ["no rules"] }
+            // Off adds nothing: no counts on the rules already reads apart from "no hits yet".
+            if result["hitsState"]?.string == "unreadable" { lines.append("hits: the engine's counts could not be read") }
+            environment.out(lines.joined(separator: "\n"))
         case "rules.enable", "rules.disable", "rules.set":
             environment.out(ruleLine(result["rule"]))
         case "rules.copy":
@@ -719,6 +725,14 @@ public enum PXSCLI {
         for scope in list("removed") { lines.append("\(verb.2) (--replace): " + RuleScopeText.line(scope)) }
         lines.append("\(applied ? "" : "preview: ")added \(list("added").count), skipped \(list("duplicates").count) duplicates, \(list("conflicts").count) conflicts")
         return lines.joined(separator: "\n")
+    }
+
+    /// The doctor's certificate reading worded, when the CA is close to its end.
+    static func certificateExpiryLine(_ certificates: JSONValue) -> String? {
+        guard certificates["expiringSoon"]?.bool == true, let days = certificates["daysLeft"]?.int else { return nil }
+        let when = days == 0 ? "within 24 hours" : days == 1 ? "in 1 day" : "in \(days) days"
+        return "certificate expires \(when); make a new one with Renew in the Proxy Switch panel."
+            + " Phones that trust it need the new one installed again"
     }
 
     static func statusLine(_ status: JSONValue) -> String {
@@ -802,6 +816,15 @@ public enum PXSCLI {
         case .off: "off"
         case nil: state
         }
+    }
+
+    /// " · 12 hits, last 2026-12-16T03:00:00Z", or " · no hits yet" for an
+    /// enabled rule, while counting; nothing while routing is off or the
+    /// counts did not read.
+    static func hitsText(_ rule: JSONValue, _ result: JSONValue) -> String {
+        guard let id = rule["id"]?.string, let hit = result["hits"]?[id] else { return "" }
+        guard let count = hit["count"]?.int, count > 0 else { return rule["enabled"]?.bool == true ? " · no hits yet" : "" }
+        return " · \(count) \(count == 1 ? "hit" : "hits")" + (hit["lastAt"]?.string.map { ", last " + $0 } ?? "")
     }
 
     static func ruleLine(_ rule: JSONValue?) -> String {

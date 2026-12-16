@@ -85,16 +85,28 @@ final class OnboardingController: NSObject, OnboardingActions, NSWindowDelegate 
     }
 
     func makeCertificate() {
+        change { await $0.run() }
+    }
+
+    /// A new CA in place of one still in date; `finished` runs once it is
+    /// over, however it ended.
+    func renewCertificate(finished: @escaping () -> Void) {
+        change(finished: finished) { await $0.renew() }
+    }
+
+    private func change(finished: @escaping () -> Void = {}, _ work: @escaping (CertificateSetup) async -> CertificateSetupOutcome) {
+        guard store.certificate != .working else { return finished() }
         store.certificate = .working
         NSApp.activate()
         Task {
+            defer { finished() }
             // Routing goes off first and stays off, so no engine runs on a CA
             // that is being replaced.
             if case .failure(let error) = await controller.beginCertificateChange() {
                 store.certificate = .failed(Copy.failure(error))
                 return
             }
-            let outcome = await setup.run()
+            let outcome = await work(setup)
             await controller.endCertificateChange()
             certificateChanged()
             store.certificate = outcome == .ready ? .done : .failed(outcome.message ?? "")

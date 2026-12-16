@@ -60,9 +60,11 @@ public struct EngineReady: Codable, Equatable, Sendable {
     public let reloadURL: String
     /// The phone listener's admin path; `PhoneLink` names what sits under it.
     public let phoneURL: String
+    /// GET the requests per rule since that engine started (`RuleHits`).
+    public let ruleHitsURL: String
 
     public init(pid: Int32, port: Int, pacURL: String, engineID: String, verifyPath: String, requestsURL: String, reloadURL: String,
-                phoneURL: String) {
+                phoneURL: String, ruleHitsURL: String) {
         self.event = "ready"
         self.pid = pid
         self.port = port
@@ -72,6 +74,7 @@ public struct EngineReady: Codable, Equatable, Sendable {
         self.requestsURL = requestsURL
         self.reloadURL = reloadURL
         self.phoneURL = phoneURL
+        self.ruleHitsURL = ruleHitsURL
     }
 
     static func parse(_ line: String) -> EngineReady? {

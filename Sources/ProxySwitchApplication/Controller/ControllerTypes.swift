@@ -286,3 +286,11 @@ public struct RuleUpdate: Equatable, Sendable {
 
     public init() {}
 }
+
+/// What `Controller.ruleHits()` found. Off is its own answer, apart from a
+/// count of zero: nothing is counted while routing is off.
+public enum RuleHitsReading: Equatable, Sendable {
+    case off
+    /// By rule id; a rule with no request this on period has no entry.
+    case counting([String: RuleHit])
+}
