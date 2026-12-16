@@ -98,13 +98,9 @@ public enum RuleGroups {
     /// The first enabled rule on a match takes its requests, so with one of
     /// these on, `rule` would never be reached by its own pattern.
     public static func onInOtherGroups(sameMatchAs rule: Rule, in rules: [Rule]) -> [Rule] {
-        guard let key = matchKey(rule) else { return [] }
+        guard let key = RuleBook.matchKey(rule) else { return [] }
         return rules.filter { other in
-            other.id != rule.id && other.enabled && other.group != rule.group && matchKey(other) == key
+            other.id != rule.id && other.enabled && other.group != rule.group && RuleBook.matchKey(other) == key
         }
-    }
-
-    private static func matchKey(_ rule: Rule) -> String? {
-        RuleBook.compile(rule, at: 0, allowingMissingHeaderValues: true).0?.matchKey
     }
 }

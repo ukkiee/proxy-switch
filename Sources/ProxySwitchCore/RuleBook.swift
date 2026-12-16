@@ -196,6 +196,17 @@ public struct RuleBook: Sendable {
         compileAll(config.rules, allowingMissingHeaderValues: false).1
     }
 
+    /// Whether the two rules' patterns or regexes read the same, as import,
+    /// `pxs map` and groups compare them. False when either fails its checks.
+    public static func sameMatch(_ one: Rule, _ other: Rule) -> Bool {
+        guard let key = matchKey(one) else { return false }
+        return matchKey(other) == key
+    }
+
+    static func matchKey(_ rule: Rule) -> String? {
+        compile(rule, at: 0, allowingMissingHeaderValues: true).0?.matchKey
+    }
+
     static func compileAll(_ rules: [Rule], allowingMissingHeaderValues: Bool) -> ([CompiledRule], [RuleProblem]) {
         var compiled: [CompiledRule] = []
         var problems: [RuleProblem] = []

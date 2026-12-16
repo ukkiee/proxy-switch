@@ -163,6 +163,17 @@ public final class PanelStore {
         navigation.push(.edit(ruleID: id))
     }
 
+    /// The add screen, filled with every setting of the rule being edited as
+    /// saved, in the edit screen's place: cancelling goes back to where the
+    /// edit screen was opened from, and nothing is made until it is saved.
+    public func openDuplicate() {
+        guard let rule = editingRule else { return }
+        form = RuleForm(duplicating: rule)
+        clearFormMessages()
+        portChips = []
+        navigation.replaceTop(with: .add)
+    }
+
     public func openSettings() {
         // What an earlier visit's action said is no longer news.
         settings.certificateMessage = nil

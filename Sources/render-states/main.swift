@@ -428,6 +428,15 @@ func allCases() -> [RenderCase] { [
             store.form.showsAdvanced = true
         }
     },
+    // "복제" from the edit screen: the add screen with every setting filled
+    // in, saved on the original's pattern, so the pattern field says to change it.
+    RenderCase(name: "09c-duplicate-same-pattern", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.openEdit("r-2")
+            store.openDuplicate()
+            store.formErrors.add(.pattern, Copy.duplicateSamePattern)
+        }
+    },
     RenderCase(name: "10-settings") {
         panel(Fake.status(.on)) { store in
             store.openSettings()
