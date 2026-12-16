@@ -52,6 +52,10 @@ public protocol PanelActions: AnyObject {
     func setUpdateChecks(_ on: Bool)
     /// The notice's release page in the default browser.
     func openReleasePage()
+    /// Downloads, checks and installs the noticed version, then relaunches;
+    /// asks first while routing or the phone connection is on.
+    func installUpdate()
+    func cancelUpdate()
     /// The noticed version is not told again; a later one still is.
     func skipNewVersion()
 }
@@ -146,6 +150,13 @@ public final class PanelStore {
     public var confirmingCertificateRenewal = false
     /// A release newer than this app, not skipped, while checking is on.
     public var newVersion: LatestRelease?
+    /// The install's step while one runs; the notice takes no presses then.
+    public var updateStage: UpdateStage?
+    public var confirmingUpdate = false
+    /// Why the last install did not happen, until the release page is opened.
+    public var updateProblem: UpdateProblem?
+    /// Installing relaunches the app, which ends routing and the phone connection.
+    public var updateNeedsConfirm: Bool { header.isOn || situation.status.phone != nil }
     /// When the running auto-off timer ends, on the wall clock.
     public var autoOffEndsAt: Date?
     /// When the timer turned routing off, until the panel has shown it and

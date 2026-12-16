@@ -110,6 +110,16 @@ enum Fake {
     }
 
     static var newVersion: LatestRelease? {
+        guard let version = ReleaseVersion(tag: "v3.2.0") else { return nil }
+        let base = "https://github.com/\(ReleaseSource.owner)/\(ReleaseSource.repository)/releases/download/v3.2.0/"
+        let assets = [UpdatePackage.diskImageName(version), UpdatePackage.signatureName(version)].map {
+            ReleaseAsset(name: $0, size: 1000, digest: "sha256:" + String(repeating: "0", count: 64), url: base + $0)
+        }
+        return LatestRelease(version: version, page: ReleaseSource.releasesPage, package: try? UpdatePackage.select(assets, version: version).get())
+    }
+
+    /// A release without the files Install and Relaunch needs.
+    static var newVersionPageOnly: LatestRelease? {
         ReleaseVersion(tag: "v3.2.0").map { LatestRelease(version: $0, page: ReleaseSource.releasesPage) }
     }
 
@@ -353,8 +363,35 @@ func allCases() -> [RenderCase] { [
     // A CA in its last days: a calm line with the way to renew; the icon stays as it is.
     RenderCase(name: "06a-certificate-expiring") { panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) },
     RenderCase(name: "06b-certificate-expiring-within-a-day") { panel(Fake.status(.off), certificate: .expiringSoon(daysLeft: 0)) },
-    // A newer release: a calm line with Skip and Download, under every other notice.
+    // A newer release: a calm line with Skip and Install and Relaunch, under every other notice.
     RenderCase(name: "06c-new-version", height: .underCap) { panel(Fake.status(.on)) { store in store.newVersion = Fake.newVersion } },
+    // Without a signed disk image in the release: Download opens its page.
+    RenderCase(name: "06e-new-version-page-only", height: .underCap) {
+        panel(Fake.status(.off)) { store in store.newVersion = Fake.newVersionPageOnly }
+    },
+    // Routing on: the relaunch turns it off, so it asks first.
+    RenderCase(name: "06f-update-confirm", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.newVersion = Fake.newVersion
+            store.confirmingUpdate = true
+        }
+    },
+    RenderCase(name: "06g-update-downloading", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.newVersion = Fake.newVersion
+            store.updateStage = .downloading
+        }
+    },
+    RenderCase(name: "06h-update-signature-failed", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.newVersion = Fake.newVersion
+            store.updateProblem = .stopped(.verify(.signatureInvalid))
+        }
+    },
+    // The next launch is still the old version, with checking turned off: the line brings its own Download.
+    RenderCase(name: "06i-update-not-installed", height: .underCap) {
+        panel(Fake.status(.off)) { store in store.updateProblem = ReleaseVersion(tag: "v3.2.0").map(UpdateProblem.notInstalled) }
+    },
     RenderCase(name: "06d-new-version-under-certificate", height: .underCap) {
         panel(Fake.status(.off), certificate: .expiringSoon(daysLeft: 12)) { store in store.newVersion = Fake.newVersion }
     },

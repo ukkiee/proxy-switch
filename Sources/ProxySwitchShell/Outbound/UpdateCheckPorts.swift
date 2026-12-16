@@ -64,6 +64,8 @@ struct UpdateCheckDefaults {
         static let notBefore = "updateCheckNotBefore"
         static let latestVersion = "updateCheckLatestVersion"
         static let latestPage = "updateCheckLatestPage"
+        /// The chosen two assets as JSON, read back through `UpdatePackage.select`.
+        static let latestAssets = "updateCheckLatestAssets"
         static let skipped = "updateCheckSkippedVersion"
     }
 
@@ -78,8 +80,13 @@ struct UpdateCheckDefaults {
                                  lastFailed: lastFailed,
                                  failures: failures,
                                  notBefore: lastFailed == nil ? nil : defaults.object(forKey: Key.notBefore) as? Date,
-                                 latest: version.flatMap { version in page.map { LatestRelease(version: version, page: $0) } },
+                                 latest: version.flatMap { version in page.map { LatestRelease(version: version, page: $0, package: package(for: version)) } },
                                  skipped: defaults.string(forKey: Key.skipped).flatMap(ReleaseVersion.init(bundleVersion:)))
+    }
+
+    private func package(for version: ReleaseVersion) -> UpdatePackage? {
+        guard let data = defaults.data(forKey: Key.latestAssets), let assets = try? JSONDecoder().decode([ReleaseAsset].self, from: data) else { return nil }
+        return try? UpdatePackage.select(assets, version: version).get()
     }
 
     func save(_ record: UpdateCheckRecord) {
@@ -90,6 +97,7 @@ struct UpdateCheckDefaults {
         set(record.notBefore, Key.notBefore)
         set(record.latest.map { $0.version.description }, Key.latestVersion)
         set(record.latest.map { $0.page.absoluteString }, Key.latestPage)
+        set(record.latest?.package.flatMap { try? JSONEncoder().encode($0.assets) }, Key.latestAssets)
         set(record.skipped.map { $0.description }, Key.skipped)
     }
 

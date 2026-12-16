@@ -89,10 +89,14 @@ public struct ReleaseVersion: Comparable, Sendable, CustomStringConvertible {
 public struct LatestRelease: Equatable, Sendable {
     public let version: ReleaseVersion
     public let page: URL
+    /// What "Install and Relaunch" fetches; nil when the release does not
+    /// offer it as `UpdatePackage.select` requires, and the page is the way.
+    public let package: UpdatePackage?
 
-    public init(version: ReleaseVersion, page: URL) {
+    public init(version: ReleaseVersion, page: URL, package: UpdatePackage? = nil) {
         self.version = version
         self.page = page
+        self.package = package
     }
 }
 
@@ -179,7 +183,8 @@ public enum UpdateCheck {
         guard reply.body.count <= ReleaseSource.byteLimit else { return .failed(.tooLarge) }
         guard let body = try? JSONDecoder().decode(ReleaseBody.self, from: reply.body) else { return .failed(.malformed) }
         guard let version = ReleaseVersion(tag: body.tagName) else { return .unknownVersion(tag: body.tagName) }
-        let release = LatestRelease(version: version, page: releasePage(body.htmlURL) ?? ReleaseSource.releasesPage)
+        let release = LatestRelease(version: version, page: releasePage(body.htmlURL) ?? ReleaseSource.releasesPage,
+                                    package: try? UpdatePackage.select(body.assets, version: version).get())
         return version > current ? .newer(release) : .current(release)
     }
 
@@ -214,14 +219,24 @@ public enum UpdateCheck {
         return format.date(from: text.trimmingCharacters(in: .whitespaces))
     }
 
-    /// The two fields read; the rest of the reply is ignored.
+    /// The fields read; the rest of the reply is ignored.
     private struct ReleaseBody: Decodable {
         let tagName: String
         let htmlURL: String
+        let assets: [ReleaseAsset]
 
         enum CodingKeys: String, CodingKey {
             case tagName = "tag_name"
             case htmlURL = "html_url"
+            case assets
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            tagName = try container.decode(String.self, forKey: .tagName)
+            htmlURL = try container.decode(String.self, forKey: .htmlURL)
+            // Assets that do not read cost the install button, never the notice.
+            assets = (try? container.decodeIfPresent([ReleaseAsset].self, forKey: .assets)) ?? []
         }
     }
 }
