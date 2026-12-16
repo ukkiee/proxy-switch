@@ -365,6 +365,8 @@ public enum Copy {
     public static var headersLabel: String { t("요청 헤더", "Request headers") }
     public static var headerNamePlaceholder: String { t("이름", "Name") }
     public static var headerValuePlaceholder: String { t("값", "Value") }
+    public static var headerNameLabel: String { t("헤더 이름", "Header name") }
+    public static var headerValueLabel: String { t("헤더 값", "Header value") }
     public static var addHeader: String { t("헤더 추가", "Add header") }
     public static var save: String { t("저장", "Save") }
     public static var cancel: String { t("취소", "Cancel") }

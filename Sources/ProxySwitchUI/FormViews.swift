@@ -88,7 +88,7 @@ struct RuleFormScreen: View {
                     ModeSwitch(label: Copy.patternModeLabel, off: Copy.patternModeAddress, on: Copy.patternModeRegex, isOn: $store.form.useRegex)
                 }
                 TextField(store.form.useRegex ? Copy.regexPlaceholder : Copy.patternPlaceholder, text: $store.form.pattern)
-                    .panelField()
+                    .panelField(label: Copy.patternLabel)
                     .font(.system(.body, design: store.form.useRegex ? .monospaced : .default))
                 ForEach(store.formErrors.of(.pattern), id: \.self) { ErrorLine($0) }
             }
@@ -96,7 +96,7 @@ struct RuleFormScreen: View {
             if store.form.useRegex {
                 FieldBlock(label: Copy.regexHostsLabel, errors: store.formErrors.of(.regexHosts), hint: Copy.regexHostsHint) {
                     TextField(Copy.regexHostsPlaceholder, text: $store.form.regexHosts)
-                        .panelField()
+                        .panelField(label: Copy.regexHostsLabel, hint: Copy.regexHostsHint)
                 }
                 .id(FormSpot.field(.regexHosts))
             }
@@ -111,13 +111,14 @@ struct RuleFormScreen: View {
                 }
                 switch store.form.targetMode {
                 case .server:
+                    // The ports stand in for the hint while the field is empty: they
+                    // show the form by example, and the form keeps its height.
+                    let offersPorts = store.form.suggestsTargetPorts && !store.portChips.isEmpty
+                    let hint = offersPorts ? nil : Copy.targetHint
                     VStack(alignment: .leading, spacing: 4) {
                         TextField(Copy.targetPlaceholder, text: $store.form.target)
-                            .panelField()
-                        // The ports stand in for the hint while the field is empty: they
-                        // show the form by example, and the form keeps its height.
-                        let offersPorts = store.form.suggestsTargetPorts && !store.portChips.isEmpty
-                        FieldNotes(errors: store.formErrors.of(.target), hint: offersPorts ? nil : Copy.targetHint)
+                            .panelField(label: Copy.targetLabel, hint: hint)
+                        FieldNotes(errors: store.formErrors.of(.target), hint: hint)
                         if offersPorts {
                             PortChipRow(chips: store.portChips) { store.form.target = $0.target }
                         }
@@ -132,7 +133,7 @@ struct RuleFormScreen: View {
             .id(FormSpot.field(.target))
             FieldBlock(label: Copy.noteLabel, errors: store.formErrors.of(.note)) {
                 TextField(Copy.notePlaceholder, text: $store.form.note)
-                    .panelField()
+                    .panelField(label: Copy.noteLabel)
             }
             .id(FormSpot.field(.note))
             Button {
@@ -331,11 +332,11 @@ struct AdvancedFields: View {
             ForEach($store.form.headers) { $header in
                 HStack(spacing: 6) {
                     TextField(Copy.headerNamePlaceholder, text: $header.name)
-                        .panelField()
+                        .panelField(label: Copy.headerNameLabel)
                         .frame(width: 120)
                         .focused($focusedHeader, equals: header.id)
                     TextField(Copy.headerValuePlaceholder, text: $header.value)
-                        .panelField()
+                        .panelField(label: Copy.headerValueLabel)
                     Button {
                         store.removeHeaderRow(header.id)
                     } label: {
@@ -440,13 +441,20 @@ struct SegmentedSwitch<Value: Hashable>: View {
 }
 
 /// The panel's text field: a quiet box whose outline takes the accent colour
-/// while it has the keys.
+/// while it has the keys. VoiceOver names it by the label shown above it, not
+/// by its placeholder, and reads the help line under it as its hint.
 private struct PanelField: ViewModifier {
+    let label: String
+    var hint: String?
     var vertical: CGFloat = 6
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
         content
+            .accessibilityLabel(label)
+            // An empty hint rather than none: a branch here would rebuild the
+            // field, and drop its focus, when the hint comes and goes as you type.
+            .accessibilityHint(hint ?? "")
             .textFieldStyle(.plain)
             .focused($focused)
             .padding(.horizontal, 8)
@@ -460,9 +468,10 @@ private struct PanelField: ViewModifier {
 }
 
 extension View {
-    func panelField() -> some View { modifier(PanelField()) }
+    /// `hint` is the help line under the field, which `FieldNotes` keeps from VoiceOver.
+    func panelField(label: String, hint: String? = nil) -> some View { modifier(PanelField(label: label, hint: hint)) }
     /// As tall as a segmented switch, to sit in one row with it.
-    func compactPanelField() -> some View { modifier(PanelField(vertical: 3)) }
+    func compactPanelField(label: String) -> some View { modifier(PanelField(label: label, vertical: 3)) }
 }
 
 struct FieldBlock<Field: View>: View {
@@ -483,6 +492,8 @@ struct FieldBlock<Field: View>: View {
 }
 
 /// What sits under a field: its errors, or its hint while there are none.
+/// The field reads the hint itself (`panelField(label:hint:)`), so VoiceOver
+/// skips the line here instead of reading it twice.
 struct FieldNotes: View {
     let errors: [String]
     var hint: String?
@@ -493,6 +504,7 @@ struct FieldNotes: View {
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
         }
         ForEach(errors, id: \.self) { ErrorLine($0) }
     }

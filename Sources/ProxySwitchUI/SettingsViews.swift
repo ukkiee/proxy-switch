@@ -446,7 +446,7 @@ private struct LogSearchField: View {
         TextField(Copy.logSearchPlaceholder, text: $text)
             .padding(.leading, 18)
             .padding(.trailing, text.isEmpty ? 0 : 18)
-            .compactPanelField()
+            .compactPanelField(label: Copy.logSearchPlaceholder)
             .overlay(alignment: .leading) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 10))
@@ -469,7 +469,6 @@ private struct LogSearchField: View {
             }
             .font(.system(size: 11))
             .frame(minWidth: 110)
-            .accessibilityLabel(Copy.logSearchPlaceholder)
     }
 }
 
