@@ -325,43 +325,205 @@ struct ImportPreviewScreen: View {
 
 struct LogScreen: View {
     @Bindable var store: PanelStore
+    /// Bumped to bring the list back to its top.
+    @State private var topRequest = 0
 
     var body: some View {
         let rows = store.logRows
-        let shown = store.logFilter.rows(rows)
+        let shown = store.shownLogRows
         ScreenFrame {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
                 SubscreenHeader(title: Copy.logTitle, back: { store.back() }) {
-                    IconButton(symbol: "arrow.clockwise", help: Copy.logRefresh) { store.actions?.refreshLog() }
+                    // Fetching runs on its own while the screen shows; a manual
+                    // fetch means something only while that is paused.
+                    if store.logPaused {
+                        IconButton(symbol: "arrow.clockwise", help: Copy.logRefresh) { store.actions?.refreshLog() }
+                    }
+                    IconButton(symbol: store.logPaused ? "play.fill" : "pause.fill", help: store.logPaused ? Copy.logResume : Copy.logPause) {
+                        store.logPaused.toggle()
+                    }
+                    LogMoreMenu(store: store)
                 }
                 if !rows.isEmpty {
-                    SegmentedSwitch(label: Copy.logFilterLabel,
-                                    options: RequestFilter.allCases.map { ($0, Copy.logFilter($0, count: $0.rows(rows).count)) },
-                                    selection: $store.logFilter)
+                    HStack(spacing: 8) {
+                        LogSearchField(text: $store.logQuery.search)
+                        SegmentedSwitch(label: Copy.logFilterLabel,
+                                        options: RequestFilter.allCases.map { ($0, Copy.logFilter($0)) },
+                                        selection: $store.logQuery.filter)
+                    }
+                    HStack(spacing: 8) {
+                        Text(Copy.logSummary(RequestSummary(shown), order: store.logQuery.order, paused: store.logPaused))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            // The counts stay whole; a long rule name in the chip is cut instead.
+                            .layoutPriority(1)
+                        Spacer(minLength: 0)
+                        if let rule = store.logQuery.rule {
+                            LogRuleChip(title: Copy.logRuleFilter(rule.title)) { store.logQuery.rule = nil }
+                        }
+                        let waiting = store.logFeed.newCount
+                        if waiting > 0 {
+                            Button {
+                                store.showNewLogRows()
+                                topRequest += 1
+                            } label: {
+                                Label(Copy.logNewRows(waiting), systemImage: "arrow.up")
+                                    .font(.caption.weight(.semibold))
+                                    .fixedSize()
+                            }
+                            .buttonStyle(HoverButtonStyle(inset: 4, color: BrandColor.color))
+                            .help(Copy.logNewRowsHint)
+                        }
+                    }
+                }
+                if let failure = store.logFailure {
+                    ErrorLine(failure)
                 }
             }
         } middle: {
             if rows.isEmpty {
-                Note(store.situation.status.power == .off ? Copy.logEmptyOff : Copy.logEmpty)
+                Note(store.logCleared ? Copy.logCleared : store.situation.status.power == .off ? Copy.logEmptyOff : Copy.logEmpty)
                     .padding(.vertical, 12)
             } else if shown.isEmpty {
-                Note(Copy.logFilterEmpty(store.logFilter))
+                Note(store.logQuery.narrowsBeyondFilter ? Copy.logQueryEmpty : Copy.logFilterEmpty(store.logQuery.filter))
                     .padding(.vertical, 12)
             } else {
-                // Not lazy: a lazy stack guesses the height of rows it has not
-                // drawn, and the surface fits this height. The engine keeps a
-                // bounded log (`RequestLog.capacity`).
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(shown) { row in
-                        LogRowView(row: row, expanded: store.logExpanded == row.id,
-                                   toggle: { store.logExpanded = store.logExpanded == row.id ? nil : row.id },
-                                   copy: { store.actions?.copy($0) })
+                ScrollViewReader { reader in
+                    // Not lazy: a lazy stack guesses the height of rows it has not
+                    // drawn, and the surface fits this height. The engine keeps a
+                    // bounded log (`RequestLog.capacity`).
+                    VStack(alignment: .leading, spacing: 2) {
+                        Color.clear.frame(height: 0).id(LogLook.topAnchor)
+                        ForEach(shown) { row in
+                            LogRowView(row: row, expanded: store.logExpanded == row.id,
+                                       actions: rowActions(row),
+                                       toggle: { store.logExpanded = store.logExpanded == row.id ? nil : row.id },
+                                       copy: { store.actions?.copy($0) })
+                        }
                     }
+                    // Rows reach to the screen's edges less the hover plate's own inset.
+                    .padding(.horizontal, -LogLook.inset)
+                    // Scrolled down, the person is reading: new rows wait (`PanelStore.logHolds`).
+                    .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).minY < -1 }) { store.logScrolledDown = $0 }
+                    .onChange(of: topRequest) { withAnimation(PanelLook.screenAnimation) { reader.scrollTo(LogLook.topAnchor, anchor: .top) } }
                 }
-                // Rows reach to the screen's edges less the hover plate's own inset.
-                .padding(.horizontal, -LogLook.inset)
             }
         }
+        // Only while this screen shows: it ends when the screen goes, the
+        // panel closes (`AppModel.panelClosed`) or fetching is paused.
+        .task(id: store.logPaused) {
+            guard !store.logPaused else { return }
+            await store.actions?.followLog()
+        }
+    }
+
+    private func rowActions(_ row: RequestRow) -> LogRowActions {
+        LogRowActions(
+            showRule: row.ruleID == nil ? nil : { store.filterLog(byRuleOf: row) },
+            editRule: store.logRuleEditable(row) ? { row.ruleID.map(store.openEdit) } : nil,
+            addRule: row.newRulePattern == nil ? nil : { store.addRule(from: row) },
+            projectRule: store.logRuleIsProject(row))
+    }
+}
+
+/// What an opened row offers besides copying its address.
+struct LogRowActions {
+    var showRule: (() -> Void)?
+    var editRule: (() -> Void)?
+    var addRule: (() -> Void)?
+    /// A project rule: listed, but edited in its file.
+    var projectRule = false
+}
+
+/// The log's search: the panel's text field with a magnifier and a clear button.
+private struct LogSearchField: View {
+    @Binding var text: String
+
+    var body: some View {
+        TextField(Copy.logSearchPlaceholder, text: $text)
+            .padding(.leading, 18)
+            .padding(.trailing, text.isEmpty ? 0 : 18)
+            .compactPanelField()
+            .overlay(alignment: .leading) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 9)
+                    .accessibilityHidden(true)
+            }
+            .overlay(alignment: .trailing) {
+                if !text.isEmpty {
+                    Button { text = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(HoverButtonStyle(inset: 2))
+                    .padding(.trailing, 7)
+                    .help(Copy.logSearchClear)
+                    .accessibilityLabel(Copy.logSearchClear)
+                }
+            }
+            .font(.system(size: 11))
+            .frame(minWidth: 110)
+            .accessibilityLabel(Copy.logSearchPlaceholder)
+    }
+}
+
+/// Shows that one rule's requests are shown, and lets them all back in one press.
+private struct LogRuleChip: View {
+    let title: String
+    let clear: () -> Void
+
+    var body: some View {
+        Button(action: clear) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+            }
+            .font(.system(size: 11, weight: .medium))
+            .padding(.horizontal, 7)
+            .frame(height: SegmentLook.height)
+            .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: SegmentLook.cornerRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HoverButtonStyle(inset: 0, color: .primary))
+        .help(Copy.logRuleFilterClear)
+        .accessibilityLabel(title)
+        .accessibilityHint(Copy.logRuleFilterClear)
+    }
+}
+
+/// The less used: the order and clearing the log. Clearing sits in here,
+/// two presses away, so a stray click cannot empty the log.
+private struct LogMoreMenu: View {
+    @Bindable var store: PanelStore
+
+    var body: some View {
+        Menu {
+            Picker(Copy.logOrderLabel, selection: $store.logQuery.order) {
+                ForEach(RequestOrder.allCases, id: \.self) { Text(Copy.logOrder($0)).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button(Copy.logClear, role: .destructive) { store.actions?.clearLog() }
+                .disabled(store.logRows.isEmpty)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 13))
+                .frame(width: 26, height: 22)
+        }
+        .menuStyle(.button)
+        .buttonStyle(HoverButtonStyle(inset: 1))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(Copy.logMore)
+        .accessibilityLabel(Copy.logMore)
     }
 }
 
@@ -372,6 +534,7 @@ enum LogLook {
     /// A longer host is cut in its middle, so the path keeps room for its end.
     static let hostMaxWidth: CGFloat = 170
     static let inset: CGFloat = 6
+    static let topAnchor = "log-top"
 }
 
 /// The mark beside a status: a different shape for each outcome, so the
@@ -397,6 +560,7 @@ private struct OutcomeMark: View {
 struct LogRowView: View {
     let row: RequestRow
     let expanded: Bool
+    var actions = LogRowActions()
     let toggle: () -> Void
     let copy: (String) -> Void
 
@@ -560,8 +724,40 @@ struct LogRowView: View {
             }
             GridRow {
                 label(Copy.logDetailRule)
-                Text(Copy.logRule(row.rule))
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let showRule = actions.showRule {
+                        // The name itself narrows the list to this rule's requests.
+                        Button(action: showRule) {
+                            Label(Copy.logRule(row.rule), systemImage: "line.3.horizontal.decrease.circle")
+                                .font(.system(size: 11))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .buttonStyle(HoverButtonStyle(inset: 3))
+                        .help(Copy.logShowRule)
+                        .accessibilityHint(Copy.logShowRule)
+                    } else {
+                        Text(Copy.logRule(row.rule))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let editRule = actions.editRule {
+                        Button(action: editRule) {
+                            Label(Copy.logEditRule, systemImage: "pencil")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(HoverButtonStyle(inset: 3))
+                    } else if actions.projectRule {
+                        Text(Copy.logProjectRule)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let addRule = actions.addRule {
+                        Button(action: addRule) {
+                            Label(Copy.logAddRule, systemImage: "plus")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(HoverButtonStyle(inset: 3))
+                    }
+                }
             }
             GridRow {
                 label(Copy.logDetailDuration)

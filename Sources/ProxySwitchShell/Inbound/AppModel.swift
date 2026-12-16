@@ -31,6 +31,7 @@ final class AppModel: PanelActions {
     private var probing: Task<Void, Never>?
     private var localWatch = LocalTargetWatch()
     private var certificateTimer: Timer?
+    private let logFollower = RequestLogFollower()
     private var wakeObserver: NSObjectProtocol?
     /// The Controller-clock deadline `store.autoOffEndsAt` was worked out from.
     private var autoOffDeadline: Duration?
@@ -205,6 +206,7 @@ final class AppModel: PanelActions {
     }
 
     private func panelClosed() {
+        logFollower.stop()
         probing?.cancel()
         // The icon follows a server that was down until it answers; with none down this ends at its first turn.
         probing = Task { [weak self] in
@@ -395,6 +397,7 @@ final class AppModel: PanelActions {
             let screen = store.navigation.screen
             store.savingRule = rule
             store.back()
+            let below = store.navigation.screen
             Task {
                 let result = if let editing { await controller.replace(id: editing.id, with: rule) } else { await controller.add(rule) }
                 await showAnswer()
@@ -403,8 +406,9 @@ final class AppModel: PanelActions {
                     store.actionFailure = nil
                     return
                 }
-                // Back to the form as it was left, unless the user has moved on.
-                if store.navigation.screen == .main {
+                // Back to the form as it was left, unless the user has moved on
+                // from the screen the form returned to (the main one or the log).
+                if store.navigation.screen == below {
                     store.form = form
                     store.navigation.push(screen)
                     store.formFailure = Copy.failure(error)
@@ -433,10 +437,40 @@ final class AppModel: PanelActions {
     func refreshLog() {
         Task {
             switch await controller.recentRequests() {
-            case .success(let records):
-                let status = store.situation.status
-                store.logRows = RequestLog.rows(records, rules: status.rules + (status.projectRules?.rules ?? []), timeZone: .current)
-            case .failure: store.logRows = []
+            case .success(let records): receiveLog(records)
+            case .failure: store.receiveLogRows([])
+            }
+        }
+    }
+
+    func followLog() async {
+        let controller = controller
+        await logFollower.follow(
+            showing: { [weak self] in
+                guard let self else { return false }
+                return self.panel?.isOpen == true && self.store.navigation.screen == .log && !self.store.logPaused
+            },
+            fetch: {
+                if case .success(let records) = await controller.recentRequests() { return records }
+                return nil
+            },
+            deliver: { [weak self] records in self?.receiveLog(records) })
+    }
+
+    private func receiveLog(_ records: JSONValue) {
+        let status = store.situation.status
+        store.receiveLogRows(RequestLog.rows(records, rules: status.rules + (status.projectRules?.rules ?? []), timeZone: .current))
+    }
+
+    func clearLog() {
+        Task {
+            switch await controller.clearRecentRequests() {
+            case .success:
+                store.logFeed = RequestFeed()
+                store.logCleared = true
+                store.logFailure = nil
+            case .failure(let error):
+                store.logFailure = Copy.failure(error)
             }
         }
     }

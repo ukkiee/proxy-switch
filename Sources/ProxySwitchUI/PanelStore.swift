@@ -18,7 +18,14 @@ public protocol PanelActions: AnyObject {
     /// Reads the listening ports once for the add form; the answer lands in `portChips`.
     func suggestPorts()
     func deleteRule(_ id: String)
+    /// Fetches the request log once (the refresh while paused); the rows
+    /// land through `PanelStore.receiveLogRows`.
     func refreshLog()
+    /// Keeps the request log fresh while its screen shows; returns when it
+    /// stops showing, the panel closes, or the calling task is cancelled.
+    func followLog() async
+    /// Empties the engine's request log.
+    func clearLog()
     func setLaunchAtLogin(_ on: Bool)
     func setShowRuleCount(_ on: Bool)
     func setAutoOff(_ setting: AutoOffSetting)
@@ -92,13 +99,22 @@ public final class PanelStore {
     public var settings = SettingsState()
     public var importPreview: ImportPreview?
     public var importFailure: String?
-    public var logRows: [RequestRow] = [] {
-        // Row ids are places in the engine's log, which a refresh can shift.
-        didSet { if logRows != oldValue { logExpanded = nil } }
+    public var logFeed = RequestFeed() {
+        didSet {
+            if let open = logExpanded, !logFeed.rows.contains(where: { $0.id == open }) { logExpanded = nil }
+        }
     }
-    public var logFilter: RequestFilter = .all
+    public var logRows: [RequestRow] { logFeed.rows }
+    public var logQuery = RequestQuery()
     /// The log row opened in place to show its details.
     public var logExpanded: RequestRow.ID?
+    /// Stops the log screen's fetching; only the refresh button fetches then.
+    public var logPaused = false
+    /// The log list is scrolled away from its top, as the screen reports it.
+    public var logScrolledDown = false
+    /// The log was just cleared from this screen; until a request arrives.
+    public var logCleared = false
+    public var logFailure: String?
     public var confirmingExport = false
     public var confirmingCertificateRemoval = false
     /// When the running auto-off timer ends, on the wall clock.
@@ -130,8 +146,9 @@ public final class PanelStore {
         return situation.status.rules.first { $0.id == id }
     }
 
-    public func openAdd() {
+    public func openAdd(pattern: String = "") {
         form = RuleForm()
+        form.pattern = pattern
         clearFormMessages()
         portChips = []
         navigation.push(.add)
@@ -165,11 +182,58 @@ public final class PanelStore {
         if situation.status.phone?.state == .open, situation.status.phone?.pairURL == nil { actions?.newPhonePairing() }
     }
 
+    /// The screen fetches while it shows (`PanelActions.followLog`), so
+    /// opening it asks for nothing.
     public func openLog() {
-        logFilter = .all
+        logQuery = RequestQuery()
         logExpanded = nil
+        logPaused = false
+        logScrolledDown = false
+        logCleared = false
+        logFailure = nil
         navigation.push(.log)
-        actions?.refreshLog()
+    }
+
+    /// The rows as the query shows them.
+    public var shownLogRows: [RequestRow] { logQuery.rows(logFeed.rows) }
+
+    /// New rows wait while the person reads: a row open, the list scrolled
+    /// down, or the slowest order, where a new row would land mid-list.
+    public var logHolds: Bool { logExpanded != nil || logScrolledDown || logQuery.order == .slowest }
+
+    /// A fetch's rows. Leaves the store untouched when nothing changed.
+    public func receiveLogRows(_ rows: [RequestRow]) {
+        var feed = logFeed
+        guard feed.receive(rows, hold: logHolds) else { return }
+        logFeed = feed
+        if !feed.rows.isEmpty || feed.incoming?.isEmpty == false { logCleared = false }
+    }
+
+    public func showNewLogRows() {
+        logFeed.showIncoming()
+    }
+
+    public func filterLog(byRuleOf row: RequestRow) {
+        guard let id = row.ruleID else { return }
+        logQuery.rule = RequestRuleFilter(id: id, title: Copy.logRule(row.rule))
+    }
+
+    /// The rule in the panel's own list; a project rule or a deleted one is not.
+    public func logRuleEditable(_ row: RequestRow) -> Bool {
+        guard let id = row.ruleID else { return false }
+        return situation.status.rules.contains { $0.id == id }
+    }
+
+    public func logRuleIsProject(_ row: RequestRow) -> Bool {
+        guard let id = row.ruleID else { return false }
+        return situation.status.projectRules?.rules.contains { $0.id == id } ?? false
+    }
+
+    /// The add form with the request's host in the pattern; saving or
+    /// cancelling comes back to the log.
+    public func addRule(from row: RequestRow) {
+        guard let pattern = row.newRulePattern else { return }
+        openAdd(pattern: pattern)
     }
 
     public func back() {

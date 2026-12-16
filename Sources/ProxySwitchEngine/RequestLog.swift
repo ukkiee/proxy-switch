@@ -46,6 +46,10 @@ public struct RequestRecord: Codable, Equatable, Sendable {
     public let durationMilliseconds: Int
     /// A short reason when the exchange failed: a `RequestFailure` raw value.
     public let failure: String?
+    /// Counts up from 1 over every record this engine wrote, cleared ones
+    /// included, so a reader tells a new record from one it already holds.
+    /// Set by `RequestLog.append`.
+    public internal(set) var sequence: Int?
 }
 
 /// Every `RequestRecord.failure` the engine writes. The app's request log
@@ -74,18 +78,29 @@ public enum RequestFailure: String, CaseIterable, Sendable {
 /// The newest `capacity` records, oldest dropped first.
 public final class RequestLog: Sendable {
     public static let capacity = 100
-    private let state = Mutex<(records: [RequestRecord], next: Int)>(([], 0))
+    private let state = Mutex<(records: [RequestRecord], next: Int, written: Int)>(([], 0, 0))
 
     public init() {}
 
     public func append(_ record: RequestRecord) {
+        var record = record
         state.withLock { state in
+            state.written += 1
+            record.sequence = state.written
             if state.records.count < Self.capacity {
                 state.records.append(record)
             } else {
                 state.records[state.next] = record
             }
             state.next = (state.next + 1) % Self.capacity
+        }
+    }
+
+    /// Empties the log; the next record still takes the next sequence number.
+    public func clear() {
+        state.withLock { state in
+            state.records = []
+            state.next = 0
         }
     }
 

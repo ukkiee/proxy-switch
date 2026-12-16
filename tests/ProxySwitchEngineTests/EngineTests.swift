@@ -356,6 +356,29 @@ import Testing
         await target.stop()
     }
 
+    @Test func deleteOnTheRequestPathClearsTheList() async throws {
+        let target = try await FakeServer.start(reply: .text("local"))
+        try await Harness.with([rule("l", "log.test", .local(port: target.port))]) { harness in
+            let client = try await harness.client()
+            try await client.send("GET http://log.test/one HTTP/1.1\r\nHost: log.test\r\n\r\n")
+            try await client.waitFor("hello from local")
+            #expect(try await harness.requests(count: 1).map(\.sequence) == [1])
+            let admin = try await harness.client()
+            try await admin.send("DELETE \(harness.engine.identity.requestsPath) HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n")
+            #expect(try await admin.waitFor("]}").hasPrefix("HTTP/1.1 200"))
+            #expect(harness.engine.recentRequests().isEmpty)
+            await client.close()
+            let again = try await harness.client()
+            try await again.send("GET http://log.test/two HTTP/1.1\r\nHost: log.test\r\n\r\n")
+            try await again.waitFor("hello from local")
+            let after = try await harness.requests(count: 1)
+            #expect(after.map(\.url) == ["http://log.test/two"])
+            #expect(after.map(\.sequence) == [2])
+            for client in [again, admin] { await client.close() }
+        }
+        await target.stop()
+    }
+
     // (m)
     @Test func aBadSettingsFileOnReloadKeepsTheRunningRules() async throws {
         try await Harness.with([rule("m", "keep.test", .local(port: 1))]) { harness in

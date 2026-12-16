@@ -26,6 +26,25 @@ extension Controller {
         }
     }
 
+    /// Empties the engine's request log. Nothing to clear while it is not
+    /// running: the log lives in the engine and goes with it.
+    public func clearRecentRequests() async -> Result<Void, ControlError> {
+        guard started else { return await serial { await clearRequestsNow() } }
+        return await clearRequestsNow()
+    }
+
+    private func clearRequestsNow() async -> Result<Void, ControlError> {
+        guard let run = running, let url = URL(string: run.ready.requestsURL) else { return .success(()) }
+        switch await env.http.send(HTTPRequest(method: "DELETE", url: url, route: .direct, timeout: .seconds(3))) {
+        case .success(let reply) where reply.status == 200:
+            return .success(())
+        case .success(let reply):
+            return .failure(ControlError(.engineFailed, "the engine answered HTTP \(reply.status) to clearing its request log"))
+        case .failure(let failure):
+            return .failure(ControlError(.engineFailed, "the engine's request log could not be cleared", detail: .string(failure.detail)))
+        }
+    }
+
     /// Certificates, the settings file, and whether each rule's target answers.
     public func doctor() async -> JSONValue {
         await serial {

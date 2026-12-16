@@ -580,12 +580,48 @@ public enum Copy {
     public static var logForcedTarget: String { t("강제 응답", "Forced response") }
 
     public static var logFilterLabel: String { t("보기", "Show") }
-    public static func logFilter(_ filter: RequestFilter, count: Int) -> String {
+    /// No counts here: the summary line counts what the list shows.
+    public static func logFilter(_ filter: RequestFilter) -> String {
         switch filter {
-        case .all: t("전체 \(count)", "All \(count)")
-        case .problems: t("문제만 \(count)", "Problems \(count)")
-        case .followedRule: t("규칙 탄 요청 \(count)", "Matched a rule \(count)")
+        case .all: t("전체", "All")
+        case .problems: t("문제만", "Problems")
+        case .followedRule: t("규칙 탄 요청", "Matched a rule")
         }
+    }
+    /// A search or a rule narrows the list to nothing.
+    public static var logQueryEmpty: String { t("조건에 맞는 요청이 없어요.", "No requests match.") }
+
+    public static var logPause: String { t("일시 정지", "Pause") }
+    public static var logResume: String { t("이어 보기", "Resume") }
+    public static var logMore: String { t("더 보기", "More") }
+    public static var logOrderLabel: String { t("정렬", "Sort") }
+    public static func logOrder(_ order: RequestOrder) -> String {
+        switch order {
+        case .newest: t("최신순", "Newest first")
+        case .slowest: t("느린 순", "Slowest first")
+        }
+    }
+    public static var logClear: String { t("기록 지우기", "Clear log") }
+    public static var logCleared: String { t("기록을 지웠어요. 새 요청이 오면 여기에 보여요.", "Log cleared. New requests show up here.") }
+    public static var logSearchPlaceholder: String { t("주소로 찾기", "Find by address") }
+    public static var logSearchClear: String { t("찾는 말 지우기", "Clear search") }
+    public static func logRuleFilter(_ title: String) -> String { t("규칙: \(title)", "Rule: \(title)") }
+    public static var logRuleFilterClear: String { t("규칙 거르기 풀기", "Show every rule") }
+    public static var logShowRule: String { t("이 규칙만 보기", "Only this rule") }
+    public static var logEditRule: String { t("이 규칙 편집", "Edit this rule") }
+    public static var logAddRule: String { t("이 주소로 규칙 추가", "Add a rule for this address") }
+    /// A project rule from `pxs on --config`: the panel lists it only in its header line.
+    public static var logProjectRule: String { t("프로젝트 규칙은 그 파일에서 고쳐요", "Project rules are edited in their file") }
+    public static func logNewRows(_ count: Int) -> String { t("새 요청 \(count)", "\(count) new") }
+    public static var logNewRowsHint: String { t("누르면 맨 위에 보여요", "Shows them at the top") }
+    /// The rows the list shows, under every filter.
+    public static func logSummary(_ summary: RequestSummary, order: RequestOrder, paused: Bool) -> String {
+        var parts = [t("요청 \(summary.count)", summary.count == 1 ? "1 request" : "\(summary.count) requests"),
+                     t("문제 \(summary.problems)", summary.problems == 1 ? "1 problem" : "\(summary.problems) problems")]
+        if let slowest = summary.slowest { parts.append(t("가장 느림 \(slowest)", "slowest \(slowest)")) }
+        if order == .slowest { parts.append(logOrder(.slowest)) }
+        if paused { parts.append(t("일시 정지됨", "Paused")) }
+        return parts.joined(separator: " · ")
     }
     public static func logFilterEmpty(_ filter: RequestFilter) -> String {
         switch filter {

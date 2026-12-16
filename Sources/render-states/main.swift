@@ -464,22 +464,22 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "13-log", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.logRules)) { store in
             store.navigation.push(.log)
-            store.logRows = Fake.logRows()
+            store.logFeed = RequestFeed(rows: Fake.logRows())
         }
     },
     RenderCase(name: "13a-log-problems", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.logRules)) { store in
             store.navigation.push(.log)
-            store.logRows = Fake.logRows()
-            store.logFilter = .problems
+            store.logFeed = RequestFeed(rows: Fake.logRows())
+            store.logQuery.filter = .problems
         }
     },
     // A failed row opened in place: the whole address, its copy button and the reason.
     RenderCase(name: "13b-log-expanded", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.logRules)) { store in
             store.navigation.push(.log)
-            store.logRows = Fake.logRows()
-            store.logFilter = .problems
+            store.logFeed = RequestFeed(rows: Fake.logRows())
+            store.logQuery.filter = .problems
             store.logExpanded = store.logRows.first { $0.outcome == .failed }?.id
         }
     },
@@ -488,8 +488,8 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "13c-log-expanded-forced", height: .atCap) {
         panel(Fake.status(.on, rules: Fake.logRules)) { store in
             store.navigation.push(.log)
-            store.logRows = Fake.logRows()
-            store.logFilter = .followedRule
+            store.logFeed = RequestFeed(rows: Fake.logRows())
+            store.logQuery.filter = .followedRule
             store.logExpanded = store.logRows.first?.id
         }
     },
@@ -503,15 +503,65 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "13f-log-filter-empty", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.logRules)) { store in
             store.navigation.push(.log)
-            store.logRows = Fake.logRows().filter { $0.rule == .none }
-            store.logFilter = .followedRule
+            store.logFeed = RequestFeed(rows: Fake.logRows().filter { $0.rule == .none })
+            store.logQuery.filter = .followedRule
         }
     },
     // As many records as the engine keeps: the list scrolls under the filter.
     RenderCase(name: "13g-log-full", height: .atCap) {
         panel(Fake.status(.on, rules: Fake.logRules)) { store in
             store.navigation.push(.log)
-            store.logRows = Fake.logRows(Fake.fullLog)
+            store.logFeed = RequestFeed(rows: Fake.logRows(Fake.fullLog))
+        }
+    },
+    // A part of an address typed in the search: the summary counts what is left.
+    RenderCase(name: "13h-log-search", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logFeed = RequestFeed(rows: Fake.logRows())
+            store.logQuery.search = "API.example"
+        }
+    },
+    // One rule's requests, from its name in an opened row; the chip lets them all back.
+    RenderCase(name: "13i-log-rule-filter", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logFeed = RequestFeed(rows: Fake.logRows())
+            if let row = store.logRows.first(where: { $0.ruleID == "r-2" }) { store.filterLog(byRuleOf: row) }
+        }
+    },
+    RenderCase(name: "13j-log-slowest", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logFeed = RequestFeed(rows: Fake.logRows())
+            store.logQuery.order = .slowest
+        }
+    },
+    // Paused while a row was open: the three newer requests wait above the list.
+    RenderCase(name: "13k-log-paused-new", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            let rows = Fake.logRows()
+            store.logFeed = RequestFeed(rows: Array(rows.dropFirst(3)))
+            store.logExpanded = store.logRows.first?.id
+            store.receiveLogRows(rows)
+            store.logExpanded = nil
+            store.logPaused = true
+        }
+    },
+    // A request no rule took, opened: the button that starts a rule for its host.
+    RenderCase(name: "13l-log-add-rule", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logFeed = RequestFeed(rows: Fake.logRows())
+            store.logQuery.filter = .problems
+            store.logExpanded = store.logRows.first { $0.destination == .refused }?.id
+        }
+    },
+    RenderCase(name: "13m-log-cleared", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logCleared = true
         }
     },
     RenderCase(name: "04j-on-phone") {

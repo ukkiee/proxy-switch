@@ -129,11 +129,13 @@ import Testing
 
             #expect(try await Self.exchange(port: port, "GET http://elsewhere.test/ HTTP/1.1\r\nHost: elsewhere.test\r\n\r\n").hasPrefix("HTTP/1.1 403"))
             #expect(try await Self.exchange(port: port, "CONNECT elsewhere.test:443 HTTP/1.1\r\nHost: elsewhere.test:443\r\n\r\n").hasPrefix("HTTP/1.1 403"))
-            for (method, path) in [("GET", identity.requestsPath), ("POST", identity.reloadPath), ("GET", identity.phonePath),
+            for (method, path) in [("GET", identity.requestsPath), ("DELETE", identity.requestsPath), ("POST", identity.reloadPath), ("GET", identity.phonePath),
                                    ("DELETE", identity.phonePath), ("GET", identity.pacPath)] {
                 let answer = try await Self.exchange(port: port, "\(method) \(path) HTTP/1.1\r\n\(Self.own(port))Content-Length: 0\r\nConnection: close\r\n\r\n")
                 #expect(answer.hasPrefix("HTTP/1.1 404"), "\(method) \(path)")
             }
+            // The DELETE above did not clear the log: the phone's request is still in it.
+            #expect(harness.engine.recentRequests().contains { $0.url == "http://plain.test/hi" })
             #expect(try await Self.state(harness).open)
         }
         await target.stop()

@@ -445,7 +445,9 @@ final class FakeHTTP: HTTPClient, Sendable {
                 return .success(phoneAnswer(request))
             }
             if request.method == "POST" { return .success(HTTPReply(status: reloadStatus.get, body: Data(#"{"reloaded":true}"#.utf8))) }
-            if request.url.path.hasSuffix("/requests") { return .success(HTTPReply(status: 200, body: Data(#"{"requests":[]}"#.utf8))) }
+            if request.url.path.hasSuffix("/requests"), request.method == "GET" || request.method == "DELETE" {
+                return .success(HTTPReply(status: 200, body: Data(#"{"requests":[]}"#.utf8)))
+            }
             return .failure(HTTPFailure(detail: "connection refused"))
         case .systemProxy:
             guard reachable.get else { return .failure(HTTPFailure(detail: "timed out")) }

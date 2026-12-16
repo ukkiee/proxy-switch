@@ -77,7 +77,7 @@ public enum CLIParser {
                    [--regex --host H ... [--strip-prefix /p]] [--group G]
            pxs unmap <pattern|name|id>
            pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers]]
-           pxs off | pxs status | pxs log | pxs doctor | pxs restore
+           pxs off | pxs status | pxs log [clear] | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
@@ -115,7 +115,14 @@ public enum CLIParser {
         case "help", "--help", "-h":
             _ = try Flags(tail, positional: 0)
             return .help
-        case "status", "off", "log", "doctor":
+        case "log":
+            guard tail.first == "clear" else {
+                _ = try Flags(tail, positional: 0)
+                return .request(ControlRequest(command: "log"))
+            }
+            _ = try Flags(Array(tail.dropFirst()), positional: 0)
+            return .request(ControlRequest(command: "log.clear"))
+        case "status", "off", "doctor":
             _ = try Flags(tail, positional: 0)
             return .request(ControlRequest(command: name))
         case "restore":
@@ -576,6 +583,8 @@ public enum PXSCLI {
             environment.out(requests.isEmpty ? "no requests" : requests.map { entry in
                 "\(entry["method"]?.string ?? "") \(entry["url"]?.string ?? "") → \(entry["status"]?.int.map(String.init) ?? "-") (\(entry["kind"]?.string ?? ""))"
             }.joined(separator: "\n"))
+        case "log.clear":
+            environment.out("cleared the request log")
         case "import":
             environment.out(importText(result))
         case "restore":

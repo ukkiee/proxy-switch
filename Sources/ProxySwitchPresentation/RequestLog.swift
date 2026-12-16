@@ -103,6 +103,8 @@ public enum RequestRuleLabel: Equatable, Sendable {
 
 /// One line of the request log screen.
 public struct RequestRow: Identifiable, Equatable, Sendable {
+    /// The engine's sequence number, which stays with the record across
+    /// fetches; a record without one falls back to its place in the fetch.
     public let id: Int
     public let time: String
     public let method: String
@@ -121,16 +123,31 @@ public struct RequestRow: Identifiable, Equatable, Sendable {
     /// The origin it was sent to, as recorded; nil when nothing was sent.
     public let target: String?
     public let rule: RequestRuleLabel
+    /// The id the engine recorded, also for a rule deleted since.
+    public let ruleID: String?
     /// The matched rule's delay, as a phrase, when it has one.
     public let delay: String?
     public let duration: String
+    /// The time beyond the rule's own delay: what `slow` and the slowest
+    /// order go by. nil when the engine recorded no time.
+    public let excessMilliseconds: Int?
     /// Slower than `RequestLog.slowMilliseconds` beyond the rule's own delay.
     public let slow: Bool
 
     public var accessibilityLabel: String { Copy.logRowAccessibility(self) }
+
+    /// The add form's pattern for a request no rule took: its host, with the
+    /// port when there was one. No path and no scheme: a rule usually means
+    /// the whole site, and one request's first path segment rarely marks
+    /// the part a person wants routed; the form narrows it in one edit.
+    /// nil when a rule took the request.
+    public var newRulePattern: String? {
+        guard ruleID == nil, !destination.followedRule, !host.isEmpty, !path.isEmpty else { return nil }
+        return host
+    }
 }
 
-/// The log screen's filter. Kept only while the screen is open.
+/// The log screen's outcome filter, one part of `RequestQuery`.
 public enum RequestFilter: CaseIterable, Equatable, Sendable {
     case all
     /// Failed, 4xx and 5xx.
@@ -182,9 +199,10 @@ public enum RequestLog {
             let matched = ruleID.flatMap { id in rules.first { $0.id == id } }
             let delay = matched?.delayMilliseconds
             let milliseconds = record["durationMilliseconds"]?.int
+            let excess = milliseconds.map { $0 - (delay ?? 0) }
             let (host, path) = split(url)
             rows.append(RequestRow(
-                id: index, time: date.map { clock.string(from: $0) } ?? "-", method: record["method"]?.string ?? "",
+                id: record["sequence"]?.int ?? index, time: date.map { clock.string(from: $0) } ?? "-", method: record["method"]?.string ?? "",
                 url: url, host: host, path: path,
                 outcome: RequestOutcome(status: status, failure: failure),
                 status: failure == nil ? status.map(String.init) ?? "-" : Copy.logFailed,
@@ -192,9 +210,11 @@ public enum RequestLog {
                 destination: RequestDestination(kind: record["kind"]?.string, target: record["target"]?.string),
                 target: record["target"]?.string,
                 rule: RequestRuleLabel(id: ruleID, recordedName: record["rule"]?["name"]?.string, rules: rules),
+                ruleID: ruleID,
                 delay: delay.map(Copy.delayPhrase),
                 duration: milliseconds.map(Copy.logDuration) ?? "-",
-                slow: milliseconds.map { $0 - (delay ?? 0) >= slowMilliseconds } ?? false))
+                excessMilliseconds: excess,
+                slow: excess.map { $0 >= slowMilliseconds } ?? false))
         }
         return rows.reversed()
     }

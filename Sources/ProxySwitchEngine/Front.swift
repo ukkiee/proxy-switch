@@ -786,6 +786,9 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
                                 keepAlive: keepAlive)
             case (.GET, identity.requestsPath):
                 self.sendJSON(.ok, AdminJSON.requests(self.proxy.log.records()), keepAlive: keepAlive)
+            case (.DELETE, identity.requestsPath):
+                self.proxy.log.clear()
+                self.sendJSON(.ok, AdminJSON.requests([]), keepAlive: keepAlive)
             case (.POST, identity.reloadPath):
                 // Reading the file and compiling regexes would stall every
                 // connection on this event loop; the answer comes back to it.

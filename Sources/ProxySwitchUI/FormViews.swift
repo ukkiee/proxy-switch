@@ -379,7 +379,7 @@ struct ModeSwitch: View {
     }
 }
 
-private enum SegmentLook {
+enum SegmentLook {
     static let height: CGFloat = 20
     /// The same on both sides of every title, so a long title is never
     /// tighter in its segment than a short one.
@@ -440,6 +440,7 @@ struct SegmentedSwitch<Value: Hashable>: View {
 /// The panel's text field: a quiet box whose outline takes the accent colour
 /// while it has the keys.
 private struct PanelField: ViewModifier {
+    var vertical: CGFloat = 6
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
@@ -447,7 +448,7 @@ private struct PanelField: ViewModifier {
             .textFieldStyle(.plain)
             .focused($focused)
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, vertical)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -458,6 +459,8 @@ private struct PanelField: ViewModifier {
 
 extension View {
     func panelField() -> some View { modifier(PanelField()) }
+    /// As tall as a segmented switch, to sit in one row with it.
+    func compactPanelField() -> some View { modifier(PanelField(vertical: 3)) }
 }
 
 struct FieldBlock<Field: View>: View {

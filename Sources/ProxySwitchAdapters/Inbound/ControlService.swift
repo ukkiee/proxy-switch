@@ -13,7 +13,7 @@ public struct ControlService: Sendable {
 
     public static let commands: [String] = [
         "status", "on", "off", "restore", "map", "unmap", "rules.list", "rules.enable", "rules.disable", "rules.move", "rules.set",
-        "log", "doctor", "export", "import", "groups.list", "groups.use", "groups.off", "phone.on", "phone.off", "phone.status",
+        "log", "log.clear", "doctor", "export", "import", "groups.list", "groups.use", "groups.off", "phone.on", "phone.off", "phone.status",
     ]
 
     public func handle(_ request: ControlRequest) async -> ControlResponse {
@@ -176,6 +176,10 @@ public struct ControlService: Sendable {
         case "log":
             try arguments.finish()
             return .object(["requests": try await controller.recentRequests().get()])
+        case "log.clear":
+            try arguments.finish()
+            try await controller.clearRecentRequests().get()
+            return .object(["cleared": .bool(true)])
         case "doctor":
             try arguments.finish()
             return await controller.doctor()

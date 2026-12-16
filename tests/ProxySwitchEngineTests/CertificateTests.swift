@@ -139,6 +139,19 @@ import X509
         #expect(records.last?.url == "http://a.test/149")
     }
 
+    /// Numbers run on across a clear, so a reader holding old rows never
+    /// takes a new record for one it has.
+    @Test func clearEmptiesTheLogAndNumbersRunOn() {
+        let log = RequestLog()
+        for index in 0..<3 { log.append(record(index)) }
+        #expect(log.records().map(\.sequence) == [1, 2, 3])
+        log.clear()
+        #expect(log.records().isEmpty)
+        log.append(record(3))
+        #expect(log.records().map(\.sequence) == [4])
+        #expect(log.records().map(\.url) == ["http://a.test/3"])
+    }
+
     @Test func belowCapacityKeepsAllInOrder() {
         let log = RequestLog()
         for index in 0..<3 { log.append(record(index)) }
