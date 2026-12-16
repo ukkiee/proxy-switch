@@ -22,10 +22,13 @@ public struct AppAssembly {
     public var listeningPorts: any ListeningPorts
     /// The once-a-day look for a newer release.
     public var releaseFeed: any ReleaseFeed
+    /// Install and Relaunch: the download, and the files it works in.
+    public var updateDownloader: any UpdateDownloader
+    public var updateFiles: any UpdateFiles
 
     public init(paths: ControlPaths, environment: ControllerEnvironment, pxs: String, bundleBin: String, trustReader: any TrustReader,
                 trustStore: any TrustStore, commands: any CommandRunner, links: any LinkFileSystem, pathVariable: String, defaults: UserDefaults,
-                listeningPorts: any ListeningPorts, releaseFeed: any ReleaseFeed) {
+                listeningPorts: any ListeningPorts, releaseFeed: any ReleaseFeed, updateDownloader: any UpdateDownloader, updateFiles: any UpdateFiles) {
         self.paths = paths
         self.environment = environment
         self.pxs = pxs
@@ -38,6 +41,8 @@ public struct AppAssembly {
         self.defaults = defaults
         self.listeningPorts = listeningPorts
         self.releaseFeed = releaseFeed
+        self.updateDownloader = updateDownloader
+        self.updateFiles = updateFiles
     }
 
     /// The settings folder in Application Support, real networksetup, the
@@ -49,7 +54,8 @@ public struct AppAssembly {
                            pxs: AppLocations.pxs, bundleBin: AppLocations.bundleBin, trustReader: KeychainTrustReader(),
                            trustStore: KeychainTrustStore(), commands: ProcessCommandRunner(), links: LocalLinkFileSystem(),
                            pathVariable: ProcessInfo.processInfo.environment["PATH"] ?? "", defaults: .standard,
-                           listeningPorts: LibprocListeningPorts(), releaseFeed: GitHubReleaseFeed())
+                           listeningPorts: LibprocListeningPorts(), releaseFeed: GitHubReleaseFeed(),
+                           updateDownloader: GitHubUpdateDownloader(), updateFiles: LocalUpdateFiles())
     }
 }
 

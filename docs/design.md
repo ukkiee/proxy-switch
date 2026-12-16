@@ -296,16 +296,32 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 
 ### 새 버전 알림
 
-- **앱이 스스로 밖으로 보내는 요청은 이것 하나다.** 공개 저장소의 최신 릴리즈를 `GET https://api.github.com/repos/ukkiee/proxy-switch/releases/latest` 로 읽는다(인증 없음). 저장소는 README 의 Releases 링크와 같고 `ReleaseSource` 한 곳에 두며, 시험이 README 두 개의 링크와 대조한다. GitHub 문서에서 latest 는 초안·시험판이 아닌 가장 최근 정식 릴리즈다(커밋의 created_at 순)
+- **앱이 스스로 밖으로 보내는 요청은 이것 하나다**(아래 「설치하고 다시 열기」의 내려받기는 사용자가 누를 때만 나간다). 공개 저장소의 최신 릴리즈를 `GET https://api.github.com/repos/ukkiee/proxy-switch/releases/latest` 로 읽는다(인증 없음). 저장소는 README 의 Releases 링크와 같고 `ReleaseSource` 한 곳에 두며, 시험이 README 두 개의 링크와 대조한다. GitHub 문서에서 latest 는 초안·시험판이 아닌 가장 최근 정식 릴리즈다(커밋의 created_at 순)
 - **보내는 것:** 헤더는 `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2026-03-10`, `User-Agent: ProxySwitch/<앱 버전>`(GitHub 은 User-Agent 없는 요청을 거절함), 빈 `Accept-Language`(비우지 않으면 URLSession 이 Mac 의 선호 언어를 채움)이다. URLSession 이 붙이는 `Accept-Encoding`·`Connection` 은 그대로 간다. 쿼리·본문·쿠키·자격 증명·캐시가 없다(ephemeral 세션). 프록시는 시스템 설정을 따른다. 리다이렉트는 https 의 api.github.com 으로만 따르고, 다른 곳이면 따르지 않아 실패로 끝난다. 본문은 `ReleaseSource.byteLimit`(256KiB), 시간은 `ReleaseSource.timeout`(15초)까지다
-- **읽는 것:** JSON 파서로 `tag_name` 과 `html_url` 둘만 읽는다. html_url 은 https 이고 github.com 의 `/ukkiee/proxy-switch/releases/…` 경로일 때만 쓴다. 아니면 버리고 저장소의 릴리즈 목록 주소를 연다(응답이 고른 다른 주소는 열지 않음)
+- **읽는 것:** JSON 파서로 `tag_name`, `html_url`, `assets` 만 읽는다(assets 는 아래 「설치하고 다시 열기」가 쓰고, 읽지 못해도 알림은 그대로이고 설치 버튼만 빠진다). html_url 은 https 이고 github.com 의 `/ukkiee/proxy-switch/releases/…` 경로일 때만 쓴다. 아니면 버리고 저장소의 릴리즈 목록 주소를 연다(응답이 고른 다른 주소는 열지 않음)
 - **비교:** 태그(`v3.1.3`, `v3.1`, `v3`. 앞의 v 는 없어도 됨)와 번들의 `CFBundleShortVersionString` 을 숫자 마디로 비교한다(3.10 > 3.9, 3.1 == 3.1.0). 마디는 셋까지이고 ASCII 숫자만이다. 그 밖의 태그(`-beta` 같은 꼬리)는 "알 수 없음"이라 알리지 않는다. 번들 버전을 읽지 못하면(`swift build` 실행 파일) 요청하지 않는다
 - **때:** 새 타이머·폴링 없이 앱 시작과 패널 열기 때만 본다. 마지막 답에서 `UpdateSchedule.interval`(24시간)이 지났을 때 한 번이다. 실패(오프라인, 403·429 한도, 따르지 않은 3xx, 410, 5xx, 형식 오류, 너무 큼)는 조용히 넘기고, 연속 실패 수에 따라 물러난다(`UpdateSchedule.retryDelay`): 첫 실패 뒤에는 `UpdateSchedule.retryAfterFailure`(1시간), 두 번째부터는 `UpdateSchedule.interval`(24시간) 뒤부터 다시 허용한다. 닫힌 API 판(410)이나 옮겨진 저장소처럼 매번 실패하는 원인이 하루 한 번으로 줄어든다. 미인증 요청의 한도가 IP 당 시간당 60이라 그 안에 든다. 실패 응답에 GitHub 의 한도 안내가 있으면 그 시각 전에는 보내지 않는다(GitHub 문서 순서대로 `retry-after` 가 있으면 그 초나 HTTP 날짜, 없고 `x-ratelimit-remaining` 이 0 이면 `x-ratelimit-reset` 의 epoch 초). 값은 ASCII 숫자와 IMF-fixdate 만 읽고 그 밖은 없는 것으로 친다. 이미 지난 시각은 버리고, `UpdateSchedule.interval` 보다 먼 시각은 그만큼으로 자른다(`UpdateSchedule.notBefore`). 안내가 물러나는 간격보다 짧으면 간격을 따른다. 답(200·404)을 받으면 연속 실패는 0 으로 돌아간다. 404(릴리즈 없음)와 읽지 못한 태그는 답으로 쳐서 24시간을 기다린다. 시계가 뒤로 가 저장한 시각이 미래면 바로 본다. 시작과 패널 열기가 겹쳐도 요청은 하나만 나간다
-- **저장:** 앱 설정(UserDefaults)에 켜짐 여부, 마지막 답 시각, 그 뒤의 마지막 실패 시각과 연속 실패 수, GitHub 이 안내한 대기 시각(자른 뒤), 마지막으로 본 최신 버전과 그 페이지, 건너뛴 버전을 둔다. 실패 시각만 있고 수가 없거나 읽지 못하면 한 번 실패로 읽는다. 규칙 파일과 내보내기에는 없다. 앱이 쓰지 않았을 값(읽지 못하는 버전, 위 검사를 통과하지 못한 페이지)은 없는 것으로 읽는다
-- **표시:** 패널 알림 자리 맨 아래(문제·인증서·실패 알림 뒤)에 회색 한 줄 "3.2.0 버전이 나왔어요"와 "건너뛰기"·"내려받기"가 보인다. 내려받기는 그 릴리즈 페이지를 기본 브라우저로 연다. 건너뛴 버전과 그보다 낮은 버전은 다시 알리지 않고, 더 새 버전은 알린다. 이 앱이 그 버전 이상이 되면 사라진다. 메뉴바 아이콘과 알림 센터는 건드리지 않는다(render-states `06c-new-version`, `06d-new-version-under-certificate`)
-- **설정:** "새 버전 확인"(기본 켬) 아래에 "하루에 한 번 GitHub 에서 최신 버전 번호만 읽어요"가 붙는다. 끄면 요청을 보내지 않고(진행 중이던 요청은 취소) 떠 있던 알림도 사라진다(render-states `10d-settings-update-check-off`)
+- **저장:** 앱 설정(UserDefaults)에 켜짐 여부, 마지막 답 시각, 그 뒤의 마지막 실패 시각과 연속 실패 수, GitHub 이 안내한 대기 시각(자른 뒤), 마지막으로 본 최신 버전과 그 페이지, 그 버전의 설치 파일 두 개(자산 JSON, 읽을 때 같은 규칙 `UpdatePackage.select` 로 다시 거른다), 건너뛴 버전을 둔다. 실패 시각만 있고 수가 없거나 읽지 못하면 한 번 실패로 읽는다. 규칙 파일과 내보내기에는 없다. 앱이 쓰지 않았을 값(읽지 못하는 버전, 위 검사를 통과하지 못한 페이지)은 없는 것으로 읽는다
+- **표시:** 패널 알림 자리 맨 아래(문제·인증서·실패 알림 뒤)에 회색 한 줄 "3.2.0 버전이 나왔어요"와 "건너뛰기"·"설치하고 다시 열기"가 보인다. 릴리즈에 설치 파일이 없으면 둘째 버튼은 "내려받기"이고 그 릴리즈 페이지를 기본 브라우저로 연다(render-states `06e-new-version-page-only`). 건너뛴 버전과 그보다 낮은 버전은 다시 알리지 않고, 더 새 버전은 알린다. 이 앱이 그 버전 이상이 되면 사라진다. 메뉴바 아이콘과 알림 센터는 건드리지 않는다(render-states `06c-new-version`, `06d-new-version-under-certificate`)
+- **설정:** "새 버전 확인"(기본 켬) 아래에 "하루에 한 번 GitHub 에서 최신 버전 정보만 읽어요. 설치는 누를 때만 해요"가 붙는다. 끄면 요청을 보내지 않고(진행 중이던 요청은 취소) 떠 있던 알림도 사라진다(render-states `10d-settings-update-check-off`)
 - **층:** 판정(언제 볼지, 비교, 주소 검사, 응답 읽기)은 Application 의 `UpdateCheck`, 포트는 `ReleaseFeed`(응답은 상태·본문·소문자 헤더 이름의 `ReleaseReply`), URLSession 구현은 Shell 의 `GitHubReleaseFeed` 다. Shell 은 앱만 링크하므로 `pxs` 는 밖으로 요청을 보내지 않는다
+- **층(설치):** 자산 고르기·주소 허용·검증 순서·번들 확인·설치 전 조건·대기자 스크립트와 인자·다음 실행 판정은 Application 의 `SelfUpdate.swift`, 단계 진행은 같은 파일의 `SelfUpdatePreparer`(포트 `UpdateDownloader`·`UpdateFiles`·`CommandRunner`)다. URLSession 내려받기·파일·대기자 띄우기는 Shell 의 `SelfUpdatePorts.swift`, 버튼과 확인은 `AppModel` 이다
 - **위험:** GitHub 이 API 판 `2026-03-10` 을 닫으면 410 이 와서 확인이 실패하고, 두 번째부터는 하루에 한 번만 다시 시도한다. 릴리즈 노트가 길어 응답이 256KiB 를 넘어도 같다. 둘 다 알림만 끊기고 앱의 다른 동작에는 영향이 없다
+
+### 설치하고 다시 열기
+
+- **사용자가 누를 때만 설치한다.** 조용한 자동 설치는 없다. 새 버전 줄의 "설치하고 다시 열기"를 누르면 내려받고 확인한 뒤 앱이 정상 종료 경로(`NSApp.terminate`, 프록시를 끄고 시스템 설정을 되돌림)로 끝나고, 따로 띄운 대기자가 번들을 바꾼 뒤 다시 연다
+- **설치 파일:** 릴리즈 자산 중 이름이 정확히 `ProxySwitch-<태그의 버전>.dmg` 인 것 하나와 그 서명 `….dmg.sig` 하나다(`UpdatePackage.select`). 둘 다 `size`(0 보다 크고 `UpdateFileRole.byteLimit` 이하)와 `digest`(`sha256:` 와 16진 64자)가 있어야 하고, `browser_download_url` 은 https 의 github.com `/ukkiee/proxy-switch/releases/download/<태그>/<그 이름>` 이어야 한다(쿼리·포트·사용자 정보 없음). 하나라도 어긋나면 "자동 설치 불가"이고 버튼은 릴리즈 페이지를 여는 "내려받기"다. 서명 파일은 Ed25519 서명 64바이트의 base64 한 줄이다
+- **확인:** 프록시가 켜져 있거나(켜는 중 포함) 휴대폰 연결이 켜져 있으면 누른 뒤 한 번 묻는다. 다시 열리면 프록시가 꺼지고 휴대폰은 다시 짝지어야 한다는 문장과 "취소"·"설치하고 다시 열기"다(render-states `06f-update-confirm`). 확인 중에는 줄의 버튼이 숨는다
+- **설치 전 조건(누른 그때 확인):** 실행 중인 번들 경로가 `.app` 이고, `/AppTranslocation/` 경로(격리된 앱을 macOS 가 임시 사본으로 띄운 것)가 아니고, 번들의 부모 폴더와 번들을 이 사용자가 쓸 수 있어야 한다(`UpdatePlace`, access(2) W_OK). 아니면 설치하지 않고 이유별 문구와 "내려받기"를 보인다
+- **내려받기:** ephemeral URLSession(쿠키·자격 증명·캐시 없음), 임시 폴더 안 mkdtemp 고유 폴더에 쓴다. 리다이렉트는 https 이고 GitHub 의 릴리즈 호스트(`UpdatePackage.downloadHosts`: github.com, release-assets.githubusercontent.com, objects.githubusercontent.com. 2026-12 실측으로 github.com 이 release-assets.githubusercontent.com 으로 302 를 준다)일 때만 따른다. 크기는 `UpdateFileRole.byteLimit`(디스크 이미지 64MiB, 서명 1KiB), 시간은 `UpdateFileRole.timeout`(10분, 30초)까지이고 연결이 30초 조용하면 끊는다
+- **검증 순서(`UpdateVerify`):** 두 파일 각각 크기 = 응답의 size, SHA-256 = digest, 그다음 서명이 디스크 이미지 바이트에 대해 앱에 든 공개키로 유효한지. 실패는 종류별로 다르다(크기, digest, 서명 파일 읽기, 서명 불일치)
+- **신뢰 근거:** 앱은 ad-hoc 서명이라 코드 서명으로 만든 사람을 증명할 수 없다. 위조를 막는 것은 **Ed25519 서명 하나다**. 공개키는 `UpdateTrust.publicKeyBase64` 한 줄이 원천이고(`scripts/release-sign.swift` 도 그 줄을 읽음), 개인키는 저장소 밖에 있다. digest 는 같은 응답이 주는 값이라 전송 중 손상만 잡고 위조는 못 잡는다. 안의 앱에 돌리는 `codesign --verify --deep --strict` 도 번들이 봉인된 그대로인지(무결성)만 보고, 누가 만들었는지는 말하지 않는다
+- **번들 확인:** 디스크 이미지를 `hdiutil attach -nobrowse -readonly -noautoopen -mountpoint <고유 폴더 안>` 으로 붙이고, 안의 `Proxy Switch.app`(`UpdateBundle.name`, `scripts/bundle.sh` 의 이름과 시험이 대조)의 Info.plist 를 PropertyListSerialization 으로 읽어 `CFBundleIdentifier` = `ControlConstants.appBundleID`, `CFBundleShortVersionString` = 태그의 버전이고 지금 버전보다 높은지 본다. 그다음 codesign 확인, 설치 위치의 부모 폴더 안 숨은 준비 폴더(`.proxy-switch-update.XXXXXX`, 같은 볼륨이라 바꾸기가 rename 이 됨)로 `ditto` 복사, 마지막에 `hdiutil detach`(실패하면 `-force` 로 한 번 더). detach 는 앞 단계가 실패해도 반드시 시도하고, 내려받은 폴더는 어느 경우든 지운다
+- **대기자(`UpdateSwap`):** 앱이 끝나기 직전에 `/bin/sh -c <고정 스크립트>` 를 posix_spawn 으로 띄운다. 새 세션(`POSIX_SPAWN_SETSID`)이라 앱 종료에 딸려 죽지 않고, `POSIX_SPAWN_CLOEXEC_DEFAULT` 로 0·1·2(/dev/null) 말고는 아무 파일도 물려받지 않는다. owner.lock 을 물려받으면 앱이 끝난 뒤에도 flock 이 남아 새 앱이 3초(`ownerLockWait`) 기다리다 포기하기 때문이다(시험이 확인). 경로는 스크립트 글에 넣지 않고 위치 인자로 넘긴다. 스크립트는 옛 앱 pid 가 끝나길 `UpdateSwap.exitWait`(`quitWait` + 15초)까지 0.1초마다 보고, 그 안에 안 끝나면 아무것도 바꾸지 않고(준비 폴더만 지우고) 끝낸다. 끝나면 옛 번들을 준비 폴더의 `previous.app` 으로 mv, 새 번들을 제자리로 mv, 실패하면 옛 번들을 되돌린다. 바꿨으면 제자리의 번들을 **경로로** `open` 하고(번들 ID 로 열면 다른 사본이 뜰 수 있음) 백업과 준비 폴더를 지운다. 종료 코드는 `UpdateSwap.Exit` 이다
+- **다음 실행:** 대기자를 띄우기 전에 "버전 X 로 설치 중"을 UserDefaults(`updateInstallingVersion`)에 적는다. 다음 실행 때 지금 버전이 X 면 지우고, 아니면 "X 버전을 설치하지 못했어요" 줄과 "내려받기"를 보이고 지운다(`UpdateAftermath`, render-states `06i-update-not-installed`). 대기자를 띄우지 못하면 기록과 준비 폴더를 지우고 실패 줄을 보인다
+- **진행과 실패:** 진행 중에는 줄의 글이 단계("내려받는 중", "확인하는 중", "설치를 준비하는 중", "다시 여는 중")로 바뀌고 버튼 대신 작은 진행 표시(접근성에서는 숨김)가 나온다(render-states `06g-update-downloading`). 어느 단계든 실패하면 임시 폴더·마운트·준비 폴더를 정리하고, 새 버전 줄 아래 주황 줄에 종류별 문구가 나오며 새 버전 줄의 둘째 버튼이 "내려받기"가 된다(render-states `06h-update-signature-failed`). 앱은 그대로 돈다. 릴리즈 페이지를 열면 실패 줄이 사라지고 설치 버튼이 돌아온다. 새 버전 줄이 없을 때(확인을 끈 경우)는 실패 줄이 자기 "내려받기"를 단다. 같은 화면에 같은 이름의 버튼이 둘 나오지 않는다
+- **릴리즈 도구:** `swift scripts/release-sign.swift sign <개인키 파일> <dmg>` 가 `<dmg>.sig` 를 쓰고, `verify <dmg>` 가 앱과 같은 공개키로 확인한다. 개인키 파일은 인자로만 받고(raw 32바이트, 그 base64, PKCS#8 PEM), 앱의 공개키와 짝이 아니면 쓰지 않고 1 로 끝난다
 
 ## 9. 기술 기반
 
@@ -315,7 +331,7 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
   | 타깃 | 하는 일 | 의존 |
   |---|---|---|
   | Core | 도메인: 규칙 판정, 설정 파일, PAC, 가져오기·내보내기 | 없음 |
-  | Application | 유스케이스와 포트(프로세스·명령·파일·HTTP·시간·키체인·PATH 폴더·네트워크 변화·듣는 포트·LAN 주소·릴리즈 확인은 프로토콜로). 앱만 쓰는 인증서 설정과 CLI 링크 설치도 여기 | Core |
+  | Application | 유스케이스와 포트(프로세스·명령·파일·HTTP·시간·키체인·PATH 폴더·네트워크 변화·듣는 포트·LAN 주소·릴리즈 확인·업데이트 내려받기는 프로토콜로). 앱만 쓰는 인증서 설정과 CLI 링크 설치도 여기 | Core |
   | Adapters | 제어 소켓, 실제 포트 구현, 실제 조립 | Application, Core |
   | CLI | `pxs` 명령줄과 `pxs host` | Adapters, Application, Core |
   | Engine | 별도 프로세스로 도는 엔진. SwiftNIO는 여기만, Swift 5 모드 | Core |
@@ -340,6 +356,7 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 - **v7:** 새 버전 알림(8장 「새 버전 알림」). 앱만, `pxs` 는 바꾸지 않음
 - **v8:** 강제 응답의 정해 둔 본문(4장 「응답 지연·상태 코드 강제」). 엔진, `pxs`(`--response-body`, `--response-body-file`, `--allow-body`), 패널 알림 줄, 요청 기록, 가져오기 미리 보기
 - **v9:** 메서드 조건(4장 「메서드 조건」)과 강제 응답 본문의 합계 한도. 엔진 판정, `pxs`(`--method`, `--no-method`), 규칙 줄·알림 줄 표시, 가져오기·내보내기·프로젝트 규칙
+- **v10:** 설치하고 다시 열기(8장 같은 이름 절). 앱만, `pxs` 는 바꾸지 않음
 - **2차:** 규칙 묶음 전환(4장 「규칙 묶음」), 휴대폰 연결(3장 「휴대폰 연결」). 휴대폰 연결은 엔진, `pxs phone`, 설정 안의 화면까지 들어갔고 실기기 확인은 아래 위험 8
 - **넣지 않음:** 대상의 응답을 파일로 바꾸기(대상에 묻지 않는 강제 응답의 본문만 v8), 스크립팅, 중단점, 브라우저 전용 실행 모드
 
@@ -354,6 +371,9 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 7. 서명 없는 개발 빌드에서 알림이 뜨는지, 개인키를 파일로 두는 근거(키체인 창)가 맞는지
 8. **휴대폰 연결의 실기기 동작:** iOS Safari 가 http 로 받은 `.cer` 로 프로필 설치 화면을 띄우는지와 그 메뉴 이름, iOS·Android 가 PAC 를 언제 다시 읽는지(규칙 호스트가 바뀐 뒤 휴대폰 Wi-Fi 를 껐다 켜야 하는지), PAC 에 닿지 못할 때(Mac 꺼짐) 휴대폰이 DIRECT 로 가는지, Android Chrome 의 사용자 CA 신뢰와 제조사별 PAC 메뉴, macOS 방화벽이 켜진 Mac에서 서명 없는 `pxs` 의 허용 창, 휴대폰 HMR(WebSocket)
 9. **소켓 요청이 답 없이 끊기는 겹침.** 소켓 주인(앱)이 `networksetup` 같은 자식 프로세스를 띄우는 순간, 같은 사용자의 libproc 스캐너(다른 프로그램, `pxs ports`, 앱 자신의 포트 제안·휴대폰 포트 확인도 해당)가 그 자식의 소켓 정보를 읽으면 macOS 에서 주인 쪽 소켓 read 가 EBADF 로 끝나 진행 중인 `pxs` 요청이 답 없이 끊길 수 있다("the owner closed the connection without an answer"). 다시 실행하면 된다. 시험 묶음에서는 재현했고(시험끼리의 겹침은 `ProcessTableGate` 가 막는다), 실제 앱에서의 빈도는 재지 않았다
+10. **ad-hoc 서명이라 업데이트로 번들을 바꾼 뒤 macOS 가 권한(알림, 로컬 네트워크, 방화벽, 로그인 항목)을 다시 묻거나 교체를 막을 수 있다: 미확인.** 실제 `/Applications` 교체, 앱 종료와 다시 열기, 실제 릴리즈 내려받기는 아직 실물로 재지 않았다
+11. **교체 도중 `pxs` 가 번들 ID 로 앱을 띄우면 다른 사본이 뜰 수 있다.** 대기자는 경로로 열지만, 옛 번들이 `previous.app` 으로 옮겨진 짧은 틈에 `pxs on` 같은 명령이 LaunchServices 에 번들 ID 로 물으면 그 백업이나 다른 곳의 사본이 뜰 수 있다
+12. **대기자의 pid 확인은 kill -0 이다.** 옛 앱이 끝난 뒤 같은 pid 가 다른 프로세스에 다시 쓰이면 `exitWait` 까지 기다리다 아무것도 바꾸지 않고 끝난다(다음 실행이 "설치하지 못했어요"를 보임)
 
 ## 아직 정하지 않은 것
 

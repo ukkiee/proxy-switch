@@ -40,6 +40,10 @@ final class AppModel: PanelActions {
     private let updateRecord: UpdateCheckDefaults
     /// The check in flight, so a start and a panel opening send one request between them.
     private var updateCheck: Task<Void, Never>?
+    /// Nil without a version to compare, as `updateChecker`.
+    private let updatePreparer: SelfUpdatePreparer?
+    private let updateInstall: UpdateInstallDefaults
+    private var installing: Task<Void, Never>?
 
     private static let showRuleCountKey = "showRuleCount"
     /// Minutes, absent for never.
@@ -64,6 +68,10 @@ final class AppModel: PanelActions {
         let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap(ReleaseVersion.init(bundleVersion:))
         updateChecker = version.map { UpdateChecker(feed: assembly.releaseFeed, current: $0) }
         updateRecord = UpdateCheckDefaults(defaults: assembly.defaults)
+        updatePreparer = version.map {
+            SelfUpdatePreparer(downloader: assembly.updateDownloader, files: assembly.updateFiles, commands: assembly.commands, current: $0)
+        }
+        updateInstall = UpdateInstallDefaults(defaults: assembly.defaults)
         store = PanelStore(situation: AppSituation(status: ControllerStatus(power: .off, rules: []), certificate: nil))
         store.actions = self
         store.settings.showRuleCount = defaults.bool(forKey: Self.showRuleCountKey)
@@ -71,6 +79,10 @@ final class AppModel: PanelActions {
         store.settings.autoOff = (defaults.object(forKey: Self.autoOffMinutesKey) as? Int).flatMap(AutoOffLength.init(minutes:)).map(AutoOffSetting.after) ?? .never
         store.settings.checksForUpdates = updateRecord.load().enabled
         showNewVersion()
+        if case .notInstalled(let pending) = UpdateAftermath.after(pending: updateInstall.load(), current: version) {
+            store.updateProblem = .notInstalled(pending)
+        }
+        updateInstall.save(nil)
     }
 
     func openPanel() {
@@ -135,6 +147,7 @@ final class AppModel: PanelActions {
     func stopForQuit() -> (Controller, ControlSocketServer) {
         probing?.cancel()
         updateCheck?.cancel()
+        installing?.cancel()
         certificateTimer?.invalidate()
         return (controller, server)
     }
@@ -561,6 +574,7 @@ final class AppModel: PanelActions {
 
     private func showNewVersion() {
         store.newVersion = updateChecker.flatMap { updateRecord.load().notice(current: $0.current) }
+        if store.newVersion == nil { store.confirmingUpdate = false }
     }
 
     func setUpdateChecks(_ on: Bool) {
@@ -577,8 +591,68 @@ final class AppModel: PanelActions {
     }
 
     func openReleasePage() {
-        guard let release = store.newVersion else { return }
-        NSWorkspace.shared.open(release.page)
+        store.updateProblem = nil
+        NSWorkspace.shared.open(store.newVersion?.page ?? ReleaseSource.releasesPage)
+    }
+
+    func installUpdate() {
+        guard installing == nil, let preparer = updatePreparer, let release = store.newVersion, let package = release.package else { return }
+        if store.updateNeedsConfirm, !store.confirmingUpdate {
+            store.confirmingUpdate = true
+            return
+        }
+        store.confirmingUpdate = false
+        store.updateProblem = nil
+        store.updateStage = .downloading
+        // Read now, not at launch: the bundle may have been moved since.
+        let bundlePath = Bundle.main.bundlePath
+        installing = Task { [weak self] in
+            let result = await preparer.prepare(version: release.version, package: package, bundlePath: bundlePath) { [weak self] stage in
+                await self?.showUpdateStage(stage)
+            }
+            guard let self else { return }
+            switch result {
+            case .failure(let failure):
+                self.stopInstall(.stopped(failure))
+            case .success(let prepared):
+                // Quitting meanwhile cancelled this: the app ends without the swap.
+                if Task.isCancelled {
+                    preparer.files.remove(prepared.stage)
+                    return
+                }
+                self.relaunch(into: prepared, files: preparer.files)
+            }
+        }
+    }
+
+    func cancelUpdate() {
+        store.confirmingUpdate = false
+    }
+
+    private func showUpdateStage(_ stage: UpdateStage) {
+        store.updateStage = stage
+    }
+
+    private func stopInstall(_ problem: UpdateProblem) {
+        installing = nil
+        store.updateStage = nil
+        store.updateProblem = problem
+    }
+
+    /// The waiter starts before the normal quit and swaps the bundles only
+    /// once this process has ended, so quitting puts the system settings back first.
+    private func relaunch(into prepared: PreparedUpdate, files: any UpdateFiles) {
+        store.updateStage = .restarting
+        updateInstall.save(prepared.version)
+        do {
+            _ = try DetachedLauncher.launch(UpdateSwap.shell, UpdateSwap.arguments(prepared, waitingFor: getpid()))
+        } catch {
+            updateInstall.save(nil)
+            files.remove(prepared.stage)
+            stopInstall(.stopped(.waiter(error.reason)))
+            return
+        }
+        NSApp.terminate(nil)
     }
 
     func skipNewVersion() {

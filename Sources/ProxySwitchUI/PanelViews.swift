@@ -377,7 +377,8 @@ struct NoticesView: View {
         let header = store.header
         let timerEndsAt = header.isOn ? store.autoOffEndsAt : nil
         if header.problem != nil || header.configIssue != nil || header.projectLine != nil || header.phoneLine != nil || store.actionFailure != nil
-            || timerEndsAt != nil || store.autoOffEndedAt != nil || header.certificateExpiryLine != nil || store.newVersion != nil {
+            || timerEndsAt != nil || store.autoOffEndedAt != nil || header.certificateExpiryLine != nil || store.newVersion != nil
+            || store.updateProblem != nil {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if let problem = header.problem {
@@ -439,18 +440,65 @@ struct NoticesView: View {
                     }
                     // Last: news about the app itself waits behind anything about routing.
                     if let release = store.newVersion {
+                        let version = release.version.description
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Label(Copy.newVersion(release.version.description), systemImage: "arrow.down.circle")
+                            Label(store.updateStage.map { Copy.updateStage($0, version: version) } ?? Copy.newVersion(version),
+                                  systemImage: "arrow.down.circle")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
-                            Button(Copy.newVersionSkip) { store.actions?.skipNewVersion() }
-                                .font(.caption)
+                            // One set of buttons at a time: the confirmation brings its own,
+                            // and a running install takes none.
+                            if store.updateStage != nil {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .accessibilityHidden(true)
+                            } else if !store.confirmingUpdate {
+                                Button(Copy.newVersionSkip) { store.actions?.skipNewVersion() }
+                                    .font(.caption)
+                                    .controlSize(.small)
+                                if release.package != nil, store.updateProblem == nil {
+                                    Button(Copy.updateInstall) { store.actions?.installUpdate() }
+                                        .font(.caption)
+                                        .controlSize(.small)
+                                } else {
+                                    Button(Copy.newVersionDownload) { store.actions?.openReleasePage() }
+                                        .font(.caption)
+                                        .controlSize(.small)
+                                }
+                            }
+                        }
+                        if store.confirmingUpdate {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(Copy.updateConfirm(proxyOn: header.isOn, phoneOn: store.situation.status.phone != nil))
+                                    .font(.caption)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                HStack {
+                                    Button(Copy.cancel) { store.actions?.cancelUpdate() }
+                                    Button(Copy.updateInstall) { store.actions?.installUpdate() }
+                                        .buttonStyle(PanelButtonStyle(prominent: true))
+                                }
                                 .controlSize(.small)
-                            Button(Copy.newVersionDownload) { store.actions?.openReleasePage() }
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                    if let problem = store.updateProblem {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Label(Copy.updateProblem(problem), systemImage: "exclamationmark.circle")
                                 .font(.caption)
-                                .controlSize(.small)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            // With a notice showing, its own Download button is the way on.
+                            if store.newVersion == nil {
+                                Button(Copy.newVersionDownload) { store.actions?.openReleasePage() }
+                                    .font(.caption)
+                                    .controlSize(.small)
+                            }
                         }
                     }
                 }

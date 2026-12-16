@@ -28,6 +28,32 @@ import Testing
         }
     }
 
+    // Install and Relaunch reads the files from the kept record after a relaunch;
+    // a stored list that would no longer pass the rule reads as none.
+    @Test func theInstallableFilesSurviveASaveAndLoadOnlyWhileTheyPass() throws {
+        try withDefaults { defaults in
+            let store = UpdateCheckDefaults(defaults: defaults)
+            let version = try #require(ReleaseVersion(tag: "v3.2.0"))
+            let base = "https://github.com/ukkiee/proxy-switch/releases/download/v3.2.0/"
+            let zero = "sha256:" + String(repeating: "0", count: 64)
+            let assets = [UpdatePackage.diskImageName(version), UpdatePackage.signatureName(version)].map {
+                ReleaseAsset(name: $0, size: 10, digest: zero, url: base + $0)
+            }
+            let package = try UpdatePackage.select(assets, version: version).get()
+            let record = UpdateCheckRecord(lastChecked: Date(timeIntervalSince1970: 1_800_000_000),
+                                           latest: LatestRelease(version: version, page: URL(string: "https://github.com/ukkiee/proxy-switch/releases/tag/v3.2.0")!,
+                                                                         package: package))
+            store.save(record)
+            #expect(store.load() == record)
+
+            var moved = assets
+            moved[0].url = "https://example.com/ProxySwitch-3.2.0.dmg"
+            defaults.set(try JSONEncoder().encode(moved), forKey: "updateCheckLatestAssets")
+            #expect(store.load().latest?.package == nil)
+            #expect(store.load().latest?.version == version)
+        }
+    }
+
     @Test func aFailureTimeWithoutACountIsOneFailure() {
         withDefaults { defaults in
             let failed = Date(timeIntervalSince1970: 1_800_000_000)

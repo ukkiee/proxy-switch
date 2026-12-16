@@ -639,10 +639,57 @@ public enum Copy {
     }
     public static var newVersionDownload: String { t("내려받기", "Download") }
     public static var newVersionSkip: String { t("건너뛰기", "Skip") }
+    public static var updateInstall: String { t("설치하고 다시 열기", "Install and Relaunch") }
+    /// The notice's text while an install runs, in place of `newVersion`.
+    public static func updateStage(_ stage: UpdateStage, version: String) -> String {
+        switch stage {
+        case .downloading: t("\(version) 버전을 내려받는 중…", "Downloading version \(version)…")
+        case .verifying: t("\(version) 버전을 확인하는 중…", "Checking version \(version)…")
+        case .preparing: t("\(version) 버전 설치를 준비하는 중…", "Preparing version \(version)…")
+        case .restarting: t("\(version) 버전으로 다시 여는 중…", "Relaunching with version \(version)…")
+        }
+    }
+    /// Asked first only while routing or the phone connection is on; the
+    /// relaunch ends both.
+    public static func updateConfirm(proxyOn: Bool, phoneOn: Bool) -> String {
+        switch (proxyOn, phoneOn) {
+        case (true, true):
+            t("업데이트하면 앱이 다시 열리면서 프록시가 꺼지고, 휴대폰은 다시 짝지어야 해요.",
+              "Updating relaunches the app. The proxy turns off, and your phone needs to be paired again.")
+        case (false, true):
+            t("업데이트하면 앱이 다시 열려서 휴대폰을 다시 짝지어야 해요.", "Updating relaunches the app, so your phone needs to be paired again.")
+        default:
+            t("업데이트하면 앱이 다시 열리면서 프록시가 꺼져요. 끝나면 다시 켜 주세요.",
+              "Updating relaunches the app and turns off the proxy. Turn it on again afterwards.")
+        }
+    }
+    /// Why an install did not happen; a Download button is the way on.
+    public static func updateProblem(_ problem: UpdateProblem) -> String {
+        switch problem {
+        case .stopped(let failure): updateFailed(failure)
+        case .notInstalled(let version): t("\(version) 버전을 설치하지 못했어요", "Couldn’t install version \(version)")
+        }
+    }
+
+    private static func updateFailed(_ failure: SelfUpdateFailure) -> String {
+        switch failure {
+        case .place(.notAnApp): t("앱 번들로 실행하고 있지 않아서 설치하지 않았어요", "Not running as an app bundle, so nothing was installed")
+        case .place(.translocated): t("앱을 응용 프로그램 폴더로 옮기고 다시 연 뒤 설치해 주세요", "Move the app to the Applications folder and open it again, then install")
+        case .place(.folderNotWritable), .place(.appNotWritable):
+            t("앱이 있는 폴더에 쓸 권한이 없어서 설치하지 않았어요", "No permission to change the app’s folder, so nothing was installed")
+        case .download: t("업데이트를 내려받지 못했어요. 연결을 확인하고 다시 시도해 주세요", "Couldn’t download the update. Check your connection and try again")
+        case .verify(.size), .verify(.digest), .codesign:
+            t("내려받은 파일이 손상돼서 설치하지 않았어요", "The download was damaged, so it wasn’t installed")
+        case .verify(.signatureUnreadable), .verify(.signatureInvalid):
+            t("내려받은 파일의 서명이 맞지 않아서 설치하지 않았어요", "The download’s signature didn’t match, so it wasn’t installed")
+        case .bundle: t("내려받은 앱이 이 버전이 아니라서 설치하지 않았어요", "The downloaded app isn’t this version, so it wasn’t installed")
+        case .mount, .copy, .files, .waiter: t("설치를 준비하지 못했어요", "Couldn’t prepare the update")
+        }
+    }
     public static var checkForUpdates: String { t("새 버전 확인", "Check for new versions") }
     /// What the check sends and reads, beside its switch.
     public static var checkForUpdatesNote: String {
-        t("하루에 한 번 GitHub 에서 최신 버전 번호만 읽어요", "Reads only the latest version number from GitHub, once a day")
+        t("하루에 한 번 GitHub 에서 최신 버전 정보만 읽어요. 설치는 누를 때만 해요", "Reads only the latest release’s details from GitHub, once a day. Installs only when you ask")
     }
     public static var certificateRenewConfirm: String {
         t("새 인증서를 만들고 지금 인증서는 지워요. 되돌릴 수 없어요. 이 인증서를 설치한 휴대폰에는 새 인증서를 다시 설치해야 해요. 바꾸는 동안 프록시가 꺼지니 끝나면 다시 켜 주세요.",
