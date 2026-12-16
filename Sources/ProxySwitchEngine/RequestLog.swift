@@ -23,6 +23,9 @@ public struct RequestRecord: Codable, Equatable, Sendable {
         /// A regex rule could not be run on a URL this long; the engine
         /// refused it rather than guess where it goes.
         case undecidable
+        /// A forward rule with a forced status: the engine answered with
+        /// that status and no body, and the target was never asked.
+        case forced
     }
 
     public struct RuleName: Codable, Equatable, Sendable {

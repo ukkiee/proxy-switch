@@ -18,6 +18,9 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     public let pattern: String
     public let isRegex: Bool
     public let target: String
+    /// What the rule changes about the answer itself (delay, forced status),
+    /// shown after the target: such a rule gives no real answer, easily forgotten.
+    public let response: String?
     public let enabled: Bool
     public let isCLI: Bool
     public let reach: ReachDot
@@ -46,7 +49,8 @@ public enum RuleRows {
             case .pattern(let text, _): (text, false)
             case .regex(let source, _, _): (source, true)
             }
-            return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target), enabled: rule.enabled,
+            return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target),
+                           response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus), enabled: rule.enabled,
                            isCLI: rule.source == .cli, reach: reach, saving: rule.id == saving?.id)
         }
     }

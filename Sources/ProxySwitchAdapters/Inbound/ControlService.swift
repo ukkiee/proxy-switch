@@ -78,6 +78,8 @@ public struct ControlService: Sendable {
             map.cacheOff = try arguments.bool("cacheOff") ?? false
             map.responseHeaders = try (arguments.strings("responseHeaders") ?? []).map(Self.responseHeader)
             map.keepResponseAddresses = try arguments.bool("keepResponseAddresses") ?? false
+            map.delayMilliseconds = try arguments.int("delayMilliseconds")
+            map.forcedStatus = try arguments.int("forcedStatus")
             try arguments.finish()
             let (rule, outcome, status) = try await controller.map(map).get()
             return .object(["outcome": .string(outcome.rawValue), "rule": JSONValue(encoding: rule), "status": status.json])
@@ -125,6 +127,16 @@ public struct ControlService: Sendable {
             change.cors = try arguments.bool("cors")
             change.cacheOff = try arguments.bool("cacheOff")
             change.keepResponseAddresses = try arguments.bool("keepResponseAddresses")
+            if let delay = try arguments.int("delayMilliseconds") { change.delayMilliseconds = .some(delay) }
+            if try arguments.bool("clearDelay") == true {
+                guard change.delayMilliseconds == nil else { throw ControlError(.usage, "delayMilliseconds and clearDelay together") }
+                change.delayMilliseconds = .some(nil)
+            }
+            if let status = try arguments.int("forcedStatus") { change.forcedStatus = .some(status) }
+            if try arguments.bool("clearForcedStatus") == true {
+                guard change.forcedStatus == nil else { throw ControlError(.usage, "forcedStatus and clearForcedStatus together") }
+                change.forcedStatus = .some(nil)
+            }
             if let headers = try arguments.strings("responseHeaders") { change.responseHeaders = try headers.map(Self.responseHeader) }
             if try arguments.bool("clearResponseHeaders") == true {
                 guard change.responseHeaders == nil else { throw ControlError(.usage, "responseHeaders and clearResponseHeaders together") }

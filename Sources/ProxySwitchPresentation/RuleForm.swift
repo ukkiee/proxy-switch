@@ -34,7 +34,8 @@ public enum TargetMode: Equatable, Sendable {
         case (.passthrough, .keepHost), (.passthrough, .rewriteOrigin), (.passthrough, .stripPath): false
         // The real server's answer reaches the browser untouched; Core refuses
         // these on a passthrough rule.
-        case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .responseHeaders), (.passthrough, .keepResponseAddresses): false
+        case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .responseHeaders), (.passthrough, .keepResponseAddresses),
+             (.passthrough, .delay), (.passthrough, .forcedStatus): false
         }
     }
 }
@@ -49,6 +50,10 @@ public enum RuleOption: CaseIterable, Sendable {
     case responseHeaders
     /// Set with pxs only: `Rule.keepResponseAddresses`.
     case keepResponseAddresses
+    /// Set with pxs only: `Rule.delayMilliseconds`.
+    case delay
+    /// Set with pxs only: `Rule.forcedStatus`.
+    case forcedStatus
 }
 
 /// The add and edit screens' fields as typed. Nothing is checked here; `check` does.
@@ -77,6 +82,10 @@ public struct RuleForm: Equatable, Sendable {
     /// Set with pxs, like `responseHeaders`: the panel only says it is on and
     /// keeps it while the target kind applies it.
     public var keepResponseAddresses = false
+    /// Set with pxs, like `responseHeaders`.
+    public var delayMilliseconds: Int?
+    /// Set with pxs, like `responseHeaders`.
+    public var forcedStatus: Int?
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
     public var enabled = true
@@ -107,6 +116,8 @@ public struct RuleForm: Equatable, Sendable {
         cacheOff = rule.cacheOff
         responseHeaders = rule.responseHeaders
         keepResponseAddresses = rule.keepResponseAddresses
+        delayMilliseconds = rule.delayMilliseconds
+        forcedStatus = rule.forcedStatus
         name = rule.name
         note = rule.note ?? ""
         enabled = rule.enabled
@@ -117,7 +128,9 @@ public struct RuleForm: Equatable, Sendable {
     /// kind applies, or nil when there is none.
     public var setWithPxsNote: String? {
         Copy.setWithPxs(responseHeaders: targetMode.uses(.responseHeaders) ? responseHeaders.count : 0,
-                        keepsAddresses: targetMode.uses(.keepResponseAddresses) && keepResponseAddresses)
+                        keepsAddresses: targetMode.uses(.keepResponseAddresses) && keepResponseAddresses,
+                        delayMilliseconds: targetMode.uses(.delay) ? delayMilliseconds : nil,
+                        forcedStatus: targetMode.uses(.forcedStatus) ? forcedStatus : nil)
     }
 
     /// Whether the panel's field for `option` holds something set. Path
@@ -129,7 +142,7 @@ public struct RuleForm: Equatable, Sendable {
         case .headers: !headers.isEmpty
         case .cors: cors
         case .cacheOff: cacheOff
-        case .stripPath, .responseHeaders, .keepResponseAddresses: false
+        case .stripPath, .responseHeaders, .keepResponseAddresses, .delay, .forcedStatus: false
         }
     }
 }
@@ -195,7 +208,9 @@ public enum RuleFormCheck {
                         keepHost: mode.uses(.keepHost) && form.keepHost, rewriteOrigin: mode.uses(.rewriteOrigin) && form.rewriteOrigin, headers: headers,
                         cors: mode.uses(.cors) && form.cors, cacheOff: mode.uses(.cacheOff) && form.cacheOff,
                         responseHeaders: mode.uses(.responseHeaders) ? form.responseHeaders : [],
-                        keepResponseAddresses: mode.uses(.keepResponseAddresses) && form.keepResponseAddresses)
+                        keepResponseAddresses: mode.uses(.keepResponseAddresses) && form.keepResponseAddresses,
+                        delayMilliseconds: mode.uses(.delay) ? form.delayMilliseconds : nil,
+                        forcedStatus: mode.uses(.forcedStatus) ? form.forcedStatus : nil)
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
             RuleBook.problems(in: ConfigFile(rules: others + [rule])).filter { $0.index == others.count }.map(\.reason)
@@ -235,7 +250,8 @@ public enum RuleFormCheck {
         case .headerValueInvalid(let name): (.headers, Copy.headerValueInvalid(name))
         case .headerValueMissing(let name): (.headers, Copy.headerValueMissing(name))
         // The panel has no fields for these; they come from pxs or a file.
-        case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough: (.general, Copy.ruleProblem(reason))
+        case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed,
+             .forcedStatusNeedsHeader: (.general, Copy.ruleProblem(reason))
         }
     }
 }

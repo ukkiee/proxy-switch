@@ -18,6 +18,9 @@ public struct RequestRow: Identifiable, Equatable, Sendable {
 }
 
 public enum RequestLog {
+    /// `RequestRecord.Kind.forced` as the engine writes it; a test holds the two together.
+    public static let forcedKind = "forced"
+
     /// The engine's records (oldest first), newest first for the screen.
     /// A record missing its url is left out rather than shown half empty.
     public static func rows(_ records: JSONValue, timeZone: TimeZone) -> [RequestRow] {
@@ -42,7 +45,8 @@ public enum RequestLog {
             if failure != nil { outcome = Copy.logFailed } else if let status { outcome = String(status) } else { outcome = "-" }
             let failed = failure != nil || (status ?? 0) >= 500
             rows.append(RequestRow(id: index, time: date.map { clock.string(from: $0) } ?? "-", method: record["method"]?.string ?? "",
-                                   url: url, rule: rule, target: record["target"]?.string ?? "-", outcome: outcome,
+                                   url: url, rule: rule,
+                                   target: record["kind"]?.string == forcedKind ? Copy.logForcedTarget : record["target"]?.string ?? "-", outcome: outcome,
                                    reason: failure.map(Copy.logFailure), failed: failed,
                                    duration: record["durationMilliseconds"]?.int.map(Copy.logDuration) ?? "-"))
         }

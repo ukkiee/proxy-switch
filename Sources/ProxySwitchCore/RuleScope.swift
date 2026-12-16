@@ -35,6 +35,10 @@ public struct RuleScope: Equatable, Sendable {
     public let keepResponseAddresses: Bool
     /// Names only, like `headerNames`, so one summary shape serves both.
     public let responseHeaderNames: [String]
+    /// Milliseconds each request waits first, if any.
+    public let delayMilliseconds: Int?
+    /// The status the engine answers with instead of the target, if any.
+    public let forcedStatus: Int?
     /// The path taken off the front before forwarding, if any.
     public let stripPath: String?
     public let enabled: Bool
@@ -58,6 +62,8 @@ public struct RuleScope: Equatable, Sendable {
         cacheOff = rule.cacheOff
         keepResponseAddresses = rule.keepResponseAddresses
         responseHeaderNames = rule.responseHeaders.map(\.name)
+        delayMilliseconds = rule.delayMilliseconds
+        forcedStatus = rule.forcedStatus
         switch rule.match {
         case .pattern(let text, let strip):
             match = text

@@ -134,6 +134,15 @@ struct UpstreamPlan {
     /// The browser's headers before the rule changed them, for CORS to
     /// judge the page that asked.
     let requestHeaders: [HTTPHeaderField]
+    /// How long to wait before connecting, or before the forced answer.
+    let delay: TimeAmount?
+    /// The engine's own answer in place of the target's.
+    let forced: ForcedAnswer?
+
+    struct ForcedAnswer {
+        let status: HTTPResponseStatus
+        let headers: [HTTPHeaderField]
+    }
 
     enum Routing {
         case upstream(UpstreamPlan)
@@ -155,6 +164,8 @@ struct UpstreamPlan {
         var kind = RequestRecord.Kind.noMatch
         var rule: RequestRecord.RuleName?
         var local = false
+        var delay: TimeAmount?
+        var forced: ForcedAnswer?
         switch rules.decide(url) {
         case .forward(let forwarding):
             let destination = forwarding.destination
@@ -166,6 +177,11 @@ struct UpstreamPlan {
             // Core names every local target "localhost"; a remote "localhost"
             // target is the same machine and gets the same two tries.
             local = destination.host == "localhost"
+            delay = forwarding.delayMilliseconds.map { .milliseconds(Int64($0)) }
+            forced = forwarding.forcedStatus.map { status in
+                ForcedAnswer(status: HTTPResponseStatus(statusCode: status),
+                             headers: forwarding.response.forcedAnswer(status: status, requestHeaders: asSent))
+            }
         case .passthrough(let ref, let plan):
             fields = plan.apply(to: fields)
             kind = .passthrough
@@ -201,7 +217,9 @@ struct UpstreamPlan {
             logURL: ProxySwitchEngine.logURL(url),
             response: response,
             rules: rules,
-            requestHeaders: asSent
+            requestHeaders: asSent,
+            delay: delay,
+            forced: forced
         ))
     }
 }
@@ -271,6 +289,8 @@ final class ProxyExchange: Exchange {
     private var keepClient: Bool
     private var handshakeTimer: Scheduled<Void>?
     private var responseTimer: Scheduled<Void>?
+    /// The rule's delay, running before the connect starts.
+    private var delayTimer: Scheduled<Void>?
     private var informationalCount = 0
 
     struct TLSTimeout: Error {}
@@ -298,8 +318,23 @@ final class ProxyExchange: Exchange {
         return !upstream.isWritable
     }
 
+    /// The head goes into `pending` at once, so body parts that arrive
+    /// during the rule's delay queue behind it; reads stay held until the
+    /// upstream is up, which also stops the body clock for the wait.
     func connect(on eventLoop: EventLoop) {
         pending.append(.head(plan.head))
+        guard let delay = plan.delay else {
+            startConnect(on: eventLoop)
+            return
+        }
+        delayTimer = eventLoop.scheduleTask(in: delay) { [weak self] in
+            guard let self, !self.done else { return }
+            self.delayTimer = nil
+            self.startConnect(on: eventLoop)
+        }
+    }
+
+    private func startConnect(on eventLoop: EventLoop) {
         let tls = plan.tls
         plan.endpoint.connect(on: eventLoop, timeout: plan.timeout) { [weak self] channel in
             let handler = UpstreamHandler(exchange: self)
@@ -365,6 +400,8 @@ final class ProxyExchange: Exchange {
     }
 
     private func stopTimers() {
+        delayTimer?.cancel()
+        delayTimer = nil
         handshakeTimer?.cancel()
         responseTimer?.cancel()
         handshakeTimer = nil

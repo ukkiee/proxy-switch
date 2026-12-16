@@ -15,6 +15,11 @@ import Testing
         #expect(Copy.logFailure("somethingNew") == "somethingNew")
     }
 
+    // The log screen names a forced answer by the engine's own kind.
+    @Test func theForcedKindIsTheEnginesOwn() {
+        #expect(ProxySwitchPresentation.RequestLog.forcedKind == RequestRecord.Kind.forced.rawValue)
+    }
+
     @Test func everyEngineFailureIsWordedInEnglishToo() {
         for failure in RequestFailure.allCases {
             let english = Language.$current.withValue(.english) { Copy.logFailure(failure.rawValue) }

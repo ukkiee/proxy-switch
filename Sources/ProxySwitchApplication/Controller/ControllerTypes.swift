@@ -250,6 +250,10 @@ public struct RuleUpdate: Equatable, Sendable {
     /// Replaces every response header.
     public var responseHeaders: [ResponseHeader]?
     public var keepResponseAddresses: Bool?
+    /// .some(nil) removes the delay.
+    public var delayMilliseconds: Int??
+    /// .some(nil) removes the forced status.
+    public var forcedStatus: Int??
 
     public init() {}
 }

@@ -649,7 +649,7 @@ struct RuleRowView<Handle: View>: View {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.turn.down.right")
                             .font(.system(size: 9))
-                        Text(row.target)
+                        Text(targetLine)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -691,7 +691,12 @@ struct RuleRowView<Handle: View>: View {
     private var patternAndTarget: AttributedString {
         var pattern = AttributedString(row.pattern)
         if row.isRegex { pattern.font = .system(size: 11, design: .monospaced) }
-        return pattern + AttributedString(" → " + row.target)
+        return pattern + AttributedString(" → " + targetLine)
+    }
+
+    /// The target, then what the rule makes of the answer (a delay, a forced status).
+    private var targetLine: String {
+        row.response.map { row.target + " · " + $0 } ?? row.target
     }
 }
 

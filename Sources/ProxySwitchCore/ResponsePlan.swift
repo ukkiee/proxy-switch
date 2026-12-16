@@ -69,6 +69,18 @@ public struct ResponsePlan: Equatable, Sendable {
         return out
     }
 
+    /// The head of the engine's own answer for `Forwarding.forcedStatus`: no
+    /// body, so Content-Length 0 except on a 204, which has no framing at all
+    /// (RFC 9110 8.6); no-store, so the made-up answer is gone from the cache
+    /// once the rule is off. Then the rule's response options, as on a
+    /// target's answer, so a CORS rule's page can read the status. A rule's
+    /// own Cache-Control replaces the no-store.
+    public func forcedAnswer(status: Int, requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField] {
+        var head = [HTTPHeaderField(name: "Cache-Control", value: "no-store")]
+        if status != 204 { head.insert(HTTPHeaderField(name: "Content-Length", value: "0"), at: 0) }
+        return apply(to: head, requestHeaders: requestHeaders)
+    }
+
     /// The response head without the address fixes; `RuleBook.responseHead`
     /// runs those first, then this. `requestHeaders` are the
     /// browser's own, before any Origin rewrite: CORS judges the page that

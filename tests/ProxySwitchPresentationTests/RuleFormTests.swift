@@ -192,6 +192,8 @@ import Testing
                 case .cacheOff: rule.cacheOff = true
                 case .responseHeaders: rule.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY")]
                 case .keepResponseAddresses: rule.keepResponseAddresses = true
+                case .delay: rule.delayMilliseconds = 500
+                case .forcedStatus: rule.forcedStatus = 503
                 }
             }
             #expect((changed.map { $0 != plain } ?? false) == TargetMode(target).uses(option), "\(option) on \(target)")

@@ -44,6 +44,12 @@ public struct Forwarding: Equatable, Sendable {
     /// Only a forward has one: a passthrough or no match reaches the browser
     /// as the real server sent it.
     public let response: ResponsePlan
+    /// Milliseconds to wait before asking the target or giving the forced
+    /// answer; nil for none (`Rule.delayMilliseconds`).
+    public let delayMilliseconds: Int?
+    /// The status the engine answers with itself, with no body, never asking
+    /// the target (`Rule.forcedStatus`).
+    public let forcedStatus: Int?
 }
 
 public struct Destination: Equatable, Sendable {
@@ -193,7 +199,8 @@ extension RuleBook {
                 addresses: rule.rule.keepResponseAddresses ? nil
                     : AddressFix(ruleID: ref.id, url: url, destination: destination, restoredPrefix: taken)
             )
-            return .forward(Forwarding(rule: ref, destination: destination, headers: plan, response: response))
+            return .forward(Forwarding(rule: ref, destination: destination, headers: plan, response: response,
+                                       delayMilliseconds: rule.rule.delayMilliseconds, forcedStatus: rule.rule.forcedStatus))
         }
         return .noMatch
     }

@@ -19,6 +19,8 @@ public enum RuleScopeText {
             "cacheOff": .bool(scope.cacheOff),
             "responseHeaderNames": .array(scope.responseHeaderNames.map(JSONValue.string)),
             "keepResponseAddresses": .bool(scope.keepResponseAddresses),
+            "delayMilliseconds": scope.delayMilliseconds.map(JSONValue.int) ?? .null,
+            "forcedStatus": scope.forcedStatus.map(JSONValue.int) ?? .null,
             "stripPath": scope.stripPath.map(JSONValue.string) ?? .null,
             "enabled": .bool(scope.enabled),
         ])
@@ -45,6 +47,8 @@ public enum RuleScopeText {
         if scope["cors"]?.bool == true { details.append("answers CORS for rule hosts and localhost") }
         if scope["cacheOff"]?.bool == true { details.append("cache off") }
         if scope["keepResponseAddresses"]?.bool == true { details.append("keeps response addresses") }
+        if let delay = scope["delayMilliseconds"]?.int { details.append("waits \(delay)ms") }
+        if let status = scope["forcedStatus"]?.int { details.append("answers \(status) without the target") }
         if let strip = scope["stripPath"]?.string { details.append("strips " + strip) }
         details.append(scope["enabled"]?.bool == true ? "on" : "off")
         return line + " · " + details.joined(separator: " · ")

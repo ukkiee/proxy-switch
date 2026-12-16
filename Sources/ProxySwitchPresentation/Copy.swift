@@ -164,6 +164,9 @@ public enum Copy {
         case .responseHeader(let name, let problem): responseHeaderProblem(name, problem)
         case .responseHeadersTooMany: responseHeadersTooMany
         case .responseOptionsOnPassthrough: responseOptionsOnPassthrough
+        case .delayOutOfRange: delayOutOfRange
+        case .forcedStatusNotAllowed: forcedStatusNotAllowed
+        case .forcedStatusNeedsHeader(let name): forcedStatusNeedsHeader(name)
         }
     }
 
@@ -267,16 +270,57 @@ public enum Copy {
     public static var responseAddressesKeptWithPxs: String {
         t("리다이렉트·쿠키 주소는 대상이 보낸 그대로 둬요 (pxs 로 설정)", "Redirect and cookie addresses stay as sent (set with pxs)")
     }
+    public static func delaySetWithPxs(_ milliseconds: Int) -> String {
+        t("대상에 보내기 전에 \(delayLength(milliseconds)) 기다려요 (pxs 로 설정)", "Waits \(delayLength(milliseconds)) before asking the target (set with pxs)")
+    }
+    public static func forcedStatusSetWithPxs(_ status: Int) -> String {
+        t("대상에 보내지 않고 \(status) 로 답해요 (pxs 로 설정)", "Answers \(status) without asking the target (set with pxs)")
+    }
     /// One line for everything only pxs sets: Advanced has no room for two.
-    public static func setWithPxs(responseHeaders count: Int, keepsAddresses: Bool) -> String? {
-        switch (count, keepsAddresses) {
-        case (0, false): nil
-        case (_, false): responseHeadersSetWithPxs(count)
-        case (0, true): responseAddressesKeptWithPxs
-        default:
-            t("응답 헤더 \(count)개와 리다이렉트·쿠키 주소 그대로 두기는 pxs 로 설정해요",
-              (count == 1 ? "1 response header" : "\(count) response headers") + " and kept addresses are set with pxs")
+    /// One setting gets its sentence; more are listed after one label.
+    public static func setWithPxs(responseHeaders count: Int, keepsAddresses: Bool, delayMilliseconds: Int? = nil, forcedStatus: Int? = nil) -> String? {
+        var sentences: [String] = []
+        var parts: [String] = []
+        if count > 0 {
+            sentences.append(responseHeadersSetWithPxs(count))
+            parts.append(t("응답 헤더 \(count)개", count == 1 ? "1 response header" : "\(count) response headers"))
         }
+        if keepsAddresses {
+            sentences.append(responseAddressesKeptWithPxs)
+            parts.append(t("리다이렉트·쿠키 주소 그대로", "addresses as sent"))
+        }
+        if let delayMilliseconds {
+            sentences.append(delaySetWithPxs(delayMilliseconds))
+            parts.append(delayPhrase(delayMilliseconds))
+        }
+        if let forcedStatus {
+            sentences.append(forcedStatusSetWithPxs(forcedStatus))
+            parts.append(forcedStatusPhrase(forcedStatus))
+        }
+        switch sentences.count {
+        case 0: return nil
+        case 1: return sentences[0]
+        default: return t("pxs 로 설정: ", "Set with pxs: ") + parts.joined(separator: ", ")
+        }
+    }
+    /// Under a second in milliseconds, else in seconds with only the
+    /// decimals it needs: 1500 is "1.5초", short enough for a rule row.
+    public static func delayLength(_ milliseconds: Int) -> String {
+        guard milliseconds >= 1000 else { return "\(milliseconds)ms" }
+        var seconds = String(milliseconds / 1000)
+        var fraction = String(String(milliseconds % 1000).reversed()).padding(toLength: 3, withPad: "0", startingAt: 0)
+        fraction = String(fraction.reversed())
+        while fraction.hasSuffix("0") { fraction.removeLast() }
+        if !fraction.isEmpty { seconds += "." + fraction }
+        return t("\(seconds)초", "\(seconds)s")
+    }
+    public static func delayPhrase(_ milliseconds: Int) -> String { t("\(delayLength(milliseconds)) 지연", "\(delayLength(milliseconds)) delay") }
+    public static func forcedStatusPhrase(_ status: Int) -> String { t("\(status) 응답 강제", "forced \(status)") }
+    /// What a rule row adds after its target when the answer is not the
+    /// target's own as it comes: nil when nothing is set.
+    public static func ruleRowResponse(delayMilliseconds: Int?, forcedStatus: Int?) -> String? {
+        let parts = [delayMilliseconds.map(delayPhrase), forcedStatus.map(forcedStatusPhrase)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
     public static var headersLabel: String { t("요청 헤더", "Request headers") }
     public static var headerNamePlaceholder: String { t("이름", "Name") }
@@ -342,8 +386,20 @@ public enum Copy {
         t("응답 헤더는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can set at most \(RuleBook.responseHeaderLimit) response headers")
     }
     public static var responseOptionsOnPassthrough: String {
-        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더·주소 그대로 두기를 쓸 수 없어요",
-          "A keep-real-server rule can’t use CORS, cache off, response headers or kept addresses")
+        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더·주소 그대로 두기·지연·상태 코드 강제를 쓸 수 없어요",
+          "A keep-real-server rule can’t use CORS, cache off, response headers, kept addresses, a delay or a forced status")
+    }
+    public static var delayOutOfRange: String {
+        t("지연은 1부터 \(RuleBook.delayLimitMilliseconds)ms 까지예요", "The delay must be between 1 and \(RuleBook.delayLimitMilliseconds) ms")
+    }
+    public static var forcedStatusNotAllowed: String {
+        let ranges = RuleBook.forcedStatusRanges.map { "\($0.lowerBound)~\($0.upperBound)" }.joined(separator: ", ")
+        let excluded = RuleBook.forcedStatusExcluded.sorted().map(String.init).joined(separator: ", ")
+        return t("본문 없이 답할 수 있는 상태 코드만 강제할 수 있어요: \(ranges) (\(excluded) 제외)",
+                 "Only a status that works without a body can be forced: \(ranges.replacingOccurrences(of: "~", with: "–")) (not \(excluded))")
+    }
+    public static func forcedStatusNeedsHeader(_ name: String) -> String {
+        t("이 상태 코드로 답하려면 \(name) 응답 헤더가 필요해요", "Answering with this status needs a \(name) response header")
     }
 
     // MARK: Auto-off
@@ -451,6 +507,8 @@ public enum Copy {
     public static var importAllowsCors: String { t("CORS 허용", "Allows CORS") }
     public static var importDisablesCache: String { t("캐시 끄기", "Disables caching") }
     public static var importKeepsResponseAddresses: String { t("리다이렉트·쿠키 주소 그대로", "Keeps redirect and cookie addresses") }
+    public static func importDelays(_ milliseconds: Int) -> String { t("\(delayLength(milliseconds)) 지연", "Delays \(delayLength(milliseconds))") }
+    public static func importForcesStatus(_ status: Int) -> String { t("\(status) 응답 강제", "Forces \(status)") }
     public static func importResponseHeaders(_ names: [String]) -> String {
         t("응답 헤더 바꿈: ", "Sets response headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
     }
@@ -464,6 +522,8 @@ public enum Copy {
     public static var logNoRule: String { t("규칙 없음", "No rule") }
     public static func logDuration(_ milliseconds: Int) -> String { "\(milliseconds)ms" }
     public static var logFailed: String { t("실패", "Failed") }
+    /// In the target's place for a rule's forced answer: nothing was sent.
+    public static var logForcedTarget: String { t("강제 응답", "Forced response") }
     /// The engine's failure codes (`RequestFailure`) in words; a code with no
     /// entry is shown as it is.
     public static func logFailure(_ code: String) -> String {

@@ -67,6 +67,8 @@ public struct ImportPreview: Equatable, Sendable {
         if scope.cors { options.append(Copy.importAllowsCors) }
         if scope.cacheOff { options.append(Copy.importDisablesCache) }
         if scope.keepResponseAddresses { options.append(Copy.importKeepsResponseAddresses) }
+        if let delay = scope.delayMilliseconds { options.append(Copy.importDelays(delay)) }
+        if let status = scope.forcedStatus { options.append(Copy.importForcesStatus(status)) }
         return Line(id: rule.id + "-" + UUID().uuidString, pattern: scope.match, isRegex: scope.isRegex, hosts: scope.hosts,
                     target: RuleRows.targetText(scope.target), targetIsOtherRemote: scope.sendsToOtherRemote, headerNames: scope.headerNames,
                     responseHeaderNames: scope.responseHeaderNames, options: options, enabled: scope.enabled, note: note, currentTarget: current)

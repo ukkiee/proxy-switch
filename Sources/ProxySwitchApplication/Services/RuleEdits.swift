@@ -22,6 +22,8 @@ public struct MapRequest: Equatable, Sendable {
     public var cacheOff: Bool = false
     public var responseHeaders: [ResponseHeader] = []
     public var keepResponseAddresses: Bool = false
+    public var delayMilliseconds: Int?
+    public var forcedStatus: Int?
 
     public init(pattern: String, target: String) {
         self.pattern = pattern
@@ -67,7 +69,8 @@ public enum RuleEdits {
                         match: match, target: try target(request.target),
                         keepHost: request.keepHost, rewriteOrigin: request.rewriteOrigin, headers: request.headers,
                         cors: request.cors, cacheOff: request.cacheOff, responseHeaders: request.responseHeaders,
-                        keepResponseAddresses: request.keepResponseAddresses)
+                        keepResponseAddresses: request.keepResponseAddresses,
+                        delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus)
         let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
         guard problems.isEmpty else {
             throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))

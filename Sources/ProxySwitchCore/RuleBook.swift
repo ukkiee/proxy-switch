@@ -44,9 +44,17 @@ public struct RuleProblem: Equatable, Sendable {
         case responseHeader(String, ResponseHeaderProblem)
         /// More than `RuleBook.responseHeaderLimit` response headers.
         case responseHeadersTooMany
-        /// CORS, cache off, response headers or kept response addresses on a
-        /// passthrough rule: the real server's answers reach the browser unchanged.
+        /// CORS, cache off, response headers, kept response addresses, a delay
+        /// or a forced status on a passthrough rule: the real server's answers
+        /// reach the browser unchanged.
         case responseOptionsOnPassthrough
+        /// A delay outside 1...`RuleBook.delayLimitMilliseconds`.
+        case delayOutOfRange
+        /// A status an answer with no body cannot carry (`RuleBook.forcedStatusProblem`).
+        case forcedStatusNotAllowed
+        /// A forced status that RFC 9110 requires this response header with,
+        /// and the rule does not set it.
+        case forcedStatusNeedsHeader(String)
     }
 }
 
@@ -128,6 +136,43 @@ public struct RuleBook: Sendable {
     }
 
     static let corsHeaderPrefix = "access-control-"
+
+    /// The longest delay a rule may hold a request for. The engine runs no
+    /// timer of its own while a delay waits (the body clock stops while reads
+    /// are held, and the response clock starts once the target has the
+    /// request), so this is our own limit: a waiting request holds one of the
+    /// engine's client connections, and a minute reaches URLSession's default
+    /// wait for more data (timeoutIntervalForRequest, 60 s), the client
+    /// timeout a delay is most often used to test.
+    public static let delayLimitMilliseconds = 60_000
+
+    /// Statuses RFC 9110 requires a header with, which the rule must set as a
+    /// response header for the engine's bodiless answer to be a whole one.
+    public static let forcedStatusRequiredHeaders: [Int: String] = [401: "WWW-Authenticate", 405: "Allow"]
+    /// The classes a forced status may come from, and the codes in them it may not be.
+    public static let forcedStatusRanges: [ClosedRange<Int>] = [200...299, 400...599]
+    public static let forcedStatusExcluded: Set<Int> = [206, 407, 426]
+
+    /// Why `status` cannot be a forced status on a rule with these response
+    /// headers, or nil when it can. A forced answer has no body and no header
+    /// the engine makes up, so only a final status that is whole that way is
+    /// allowed (RFC 9110 15):
+    /// - 1xx is interim, never the last answer.
+    /// - 3xx needs a Location (or, for 304, a cached response to complete),
+    ///   and Location is not a header a rule may set.
+    /// - 206 needs Content-Range describing a body; 407 needs
+    ///   Proxy-Authenticate and 426 needs Upgrade, which a rule may not set.
+    /// - 401 and 405 need the header in `forcedStatusRequiredHeaders`.
+    public static func forcedStatusProblem(_ status: Int, responseHeaders: [ResponseHeader]) -> RuleProblem.Reason? {
+        guard forcedStatusRanges.contains(where: { $0.contains(status) }), !forcedStatusExcluded.contains(status) else {
+            return .forcedStatusNotAllowed
+        }
+        if let needed = forcedStatusRequiredHeaders[status],
+           !responseHeaders.contains(where: { $0.name.lowercased() == needed.lowercased() }) {
+            return .forcedStatusNeedsHeader(needed)
+        }
+        return nil
+    }
 
     /// What cache off takes out of a response, before it adds Cache-Control: no-store.
     public static let cacheOffResponseHeaders: Set<String> = ["cache-control", "etag", "last-modified", "expires"]
@@ -242,8 +287,13 @@ public struct RuleBook: Sendable {
 
     static func responseProblems(_ rule: Rule) -> [RuleProblem.Reason] {
         var reasons: [RuleProblem.Reason] = []
-        if rule.target == .passthrough, rule.cors || rule.cacheOff || !rule.responseHeaders.isEmpty || rule.keepResponseAddresses {
+        if rule.target == .passthrough, rule.cors || rule.cacheOff || !rule.responseHeaders.isEmpty || rule.keepResponseAddresses
+            || rule.delayMilliseconds != nil || rule.forcedStatus != nil {
             reasons.append(.responseOptionsOnPassthrough)
+        }
+        if let delay = rule.delayMilliseconds, !(1...delayLimitMilliseconds).contains(delay) { reasons.append(.delayOutOfRange) }
+        if let status = rule.forcedStatus, let problem = forcedStatusProblem(status, responseHeaders: rule.responseHeaders) {
+            reasons.append(problem)
         }
         if rule.responseHeaders.count > responseHeaderLimit { reasons.append(.responseHeadersTooMany) }
         var seen = Set<String>()

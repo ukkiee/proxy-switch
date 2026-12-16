@@ -109,8 +109,46 @@ class Exchange {
 /// Answers from the engine itself, sent once the request has been read whole.
 final class LocalExchange: Exchange {
     private let reply: () -> Void
-    init(reply: @escaping () -> Void) { self.reply = reply }
-    override func clientEnded() { reply() }
+    private let delay: (amount: TimeAmount, loop: EventLoop)?
+    /// Run when the client goes before a delayed answer was given.
+    private let cancelled: (() -> Void)?
+    private var timer: Scheduled<Void>?
+    private var done = false
+
+    init(reply: @escaping () -> Void) {
+        self.reply = reply
+        delay = nil
+        cancelled = nil
+    }
+
+    /// Answers `delay` after the request was read, when there is one.
+    init(after delay: TimeAmount?, on loop: EventLoop, reply: @escaping () -> Void, cancelled: @escaping () -> Void) {
+        self.reply = reply
+        self.delay = delay.map { ($0, loop) }
+        self.cancelled = cancelled
+    }
+
+    override func clientEnded() {
+        guard let delay else {
+            done = true
+            reply()
+            return
+        }
+        timer = delay.loop.scheduleTask(in: delay.amount) { [weak self] in
+            guard let self, !self.done else { return }
+            self.done = true
+            self.timer = nil
+            self.reply()
+        }
+    }
+
+    override func cancel() {
+        guard !done else { return }
+        done = true
+        timer?.cancel()
+        timer = nil
+        cancelled?()
+    }
 }
 
 /// Reads requests from a client and runs each one. Requests on one connection
@@ -342,8 +380,9 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     /// A response with no body and these headers; ends the exchange. Only
-    /// for a status that never has a body (204): NIO's encoder then writes
-    /// no framing, as RFC 9110 8.6 wants.
+    /// for a status that never has a body (204), where NIO's encoder writes
+    /// no framing as RFC 9110 8.6 wants, or for headers that say
+    /// Content-Length: 0.
     func sendHead(status: HTTPResponseStatus, headers fields: [HTTPHeaderField], keepAlive: Bool) {
         var headers = HTTPHeaders(fields.map { ($0.name, $0.value) })
         if !keepAlive { headers.add(name: "Connection", value: "close") }
@@ -532,6 +571,20 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
                                                     target: plan.target, status: 501, durationMilliseconds: milliseconds(since: started),
                                                     failure: RequestFailure.unsupportedTransferCoding.rawValue))
             }
+            return
+        }
+        if let forced = plan.forced {
+            // A WebSocket request's decoder stopped at its end; the connection cannot carry another.
+            let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
+            let log = proxy.log
+            func record(status: Int?, failure: RequestFailure?) {
+                log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: plan.logURL, kind: .forced, rule: plan.rule,
+                                         target: nil, status: status, durationMilliseconds: milliseconds(since: started), failure: failure?.rawValue))
+            }
+            exchange = LocalExchange(after: plan.delay, on: context.eventLoop, reply: { [unowned self] in
+                self.sendHead(status: forced.status, headers: forced.headers, keepAlive: keepAlive)
+                record(status: Int(forced.status.code), failure: nil)
+            }, cancelled: { record(status: nil, failure: .clientClosed) })
             return
         }
         let proxied = ProxyExchange(front: self, plan: plan, clientHead: head, started: started)

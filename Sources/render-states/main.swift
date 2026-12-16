@@ -63,6 +63,15 @@ enum Fake {
         ListeningSocket(port: 8081, address: .other, pid: 506, process: "node", directory: "/Users/dev/projects/lan-only"),
     ] }
 
+    /// Rules whose answer is not the target's own: a delay, and a forced
+    /// status that needs its header, with a note so the row's second line shows both.
+    static var standInRules: [Rule] { [
+        Rule(id: "s-1", match: .pattern("api.example.com/v2", stripPath: false), target: .local(port: 3000), delayMilliseconds: 2000),
+        Rule(id: "s-2", note: Language.current.text("세션 만료 화면 확인", "Check the expired-session screen"),
+             match: .pattern("auth.example.com/session", stripPath: false), target: .remote("https://staging.example.com"),
+             responseHeaders: [ResponseHeader(name: "WWW-Authenticate", value: "Bearer")], delayMilliseconds: 1500, forcedStatus: 401),
+    ] }
+
     static let answers = ["http://localhost:3000/": true, "https://staging.example.com/": true, "http://localhost:5173/": false]
 
     static func status(_ power: PowerState, rules: [Rule] = rules, problem: Problem? = nil) -> ControllerStatus {
@@ -90,6 +99,10 @@ enum Fake {
             record(3, "GET", "https://app.example.com/favicon.ico", rule: nil, target: "https://app.example.com", status: 404, ms: 95),
             record(4, "GET", "https://preview-branch-feature-login.review.example.com/dashboard/settings/team", rule: "r-4",
                    target: "http://localhost:5173", status: nil, ms: 3, failure: "connectFailed"),
+            .object(["time": .string(formatter.string(from: base.addingTimeInterval(5))), "method": .string("GET"),
+                     "url": .string("https://auth.example.com/session"), "kind": .string(RequestLog.forcedKind),
+                     "rule": .object(["id": .string("s-2")]), "target": .null, "status": .int(401), "durationMilliseconds": .int(1502),
+                     "failure": .null]),
         ])
     }
 
@@ -99,7 +112,7 @@ enum Fake {
             Rule(id: "x-2", match: .pattern("admin.example.com", stripPath: false), target: .local(port: 4000),
                  cors: true, cacheOff: true,
                  responseHeaders: [ResponseHeader(name: "X-Served-By", value: "dev"), ResponseHeader(name: "Permissions-Policy", value: "camera=()")],
-                 keepResponseAddresses: true),
+                 keepResponseAddresses: true, delayMilliseconds: 800, forcedStatus: 503),
             Rule(id: "x-3", match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://qa.example.net")),
             Rule(id: "x-4", match: .pattern("docs.example.org", stripPath: false), target: .local(port: 8080),
                  headers: [HeaderSetting(name: "Authorization", value: nil)]),
@@ -173,6 +186,10 @@ func allCases() -> [RenderCase] { [
             store.actionFailure = Copy.failure(.reachCheckFailed)
         }
     },
+    // A delayed rule and a forced one: the row says so after the target.
+    RenderCase(name: "04g-on-delay-forced-status") {
+        panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.standInRules))
+    },
     RenderCase(name: "04f-off-turned-off-by-timer") {
         panel(Fake.status(.off, rules: Array(Fake.rules.prefix(3)))) { store in store.autoOffEndedAt = Date() }
     },
@@ -213,7 +230,9 @@ func allCases() -> [RenderCase] { [
     // Every advanced field open with the target still empty, so the port
     // line shows too: the tallest the add form gets with two header rows.
     // Two suggestions: a folder name too long to show whole, and a port a
-    // rule already sends to, quieter and after it.
+    // rule already sends to, quieter and after it. No line for what only pxs
+    // sets: the add form starts empty and has no field for those, and the
+    // edit form, which can carry them, has no port line.
     RenderCase(name: "08c-add-advanced-port-suggestions", height: .underCap) {
         panel(Fake.status(.off)) { store in
             store.openAdd()
@@ -226,8 +245,6 @@ func allCases() -> [RenderCase] { [
             store.form.rewriteOrigin = true
             store.form.cors = true
             store.form.cacheOff = true
-            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
-            store.form.keepResponseAddresses = true
             store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
             store.portChips = PortChips.chips(.success(Fake.sockets.filter { [3000, 7007].contains($0.port) }), status: Fake.status(.off))
@@ -313,6 +330,14 @@ func allCases() -> [RenderCase] { [
             store.form.showsAdvanced = true
         }
     },
+    // Everything pxs alone sets, at once: the one Advanced line lists them.
+    RenderCase(name: "09b-edit-delay-forced-status", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.standInRules)) { store in
+            store.openEdit("s-2")
+            store.form.keepResponseAddresses = true
+            store.form.showsAdvanced = true
+        }
+    },
     RenderCase(name: "10-settings") {
         panel(Fake.status(.on)) { store in
             store.openSettings()
@@ -364,11 +389,14 @@ struct Backdrop: View {
 }
 
 @MainActor
-/// The drawn view's size, before the backdrop's margin.
-func renderWindow(_ view: AnyView, _ scheme: ColorScheme, to path: String) throws -> CGSize {
-    let framed = AnyView(view.padding(backdropMargin).background(Backdrop(scheme: scheme)).environment(\.colorScheme, scheme))
+/// The drawn view's size at `scale`, before the backdrop's margin. Drawn to
+/// `path` when there is one, else only laid out.
+func renderWindow(_ view: AnyView, _ scheme: ColorScheme, scale: CGFloat, to path: String?) throws -> CGSize {
+    let framed = AnyView(view.padding(backdropMargin).background(Backdrop(scheme: scheme)).environment(\.colorScheme, scheme)
+        .environment(\.displayScale, scale))
     let hosting = NSHostingView(rootView: framed)
-    let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    let window = FixedScaleWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.scale = scale
     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
     window.contentView = hosting
     hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
@@ -380,15 +408,31 @@ func renderWindow(_ view: AnyView, _ scheme: ColorScheme, to path: String) throw
     // One run-loop turn lets List and other AppKit-backed views draw their rows.
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     hosting.layoutSubtreeIfNeeded()
+    let drawn = CGSize(width: size.width - 2 * backdropMargin, height: size.height - 2 * backdropMargin)
+    guard let path else {
+        window.contentView = nil
+        return drawn
+    }
     guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { throw CocoaError(.fileWriteUnknown) }
     hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
     window.contentView = nil
     guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
     try png.write(to: URL(fileURLWithPath: path))
-    return CGSize(width: size.width - 2 * backdropMargin, height: size.height - 2 * backdropMargin)
+    return drawn
 }
 
 let backdropMargin: CGFloat = 24
+
+/// A window at a set backing scale, whatever the screens attached are.
+/// SwiftUI lays text and edges on the pixel grid, so the scale decides how
+/// heights round: a screen at 1x rounds a 719.5 point height up to 720.
+final class FixedScaleWindow: NSWindow {
+    var scale: CGFloat = 2
+    override var backingScaleFactor: CGFloat { scale }
+}
+
+/// Every scale a Mac draws the panel at: a height check holds at each.
+let checkedScales: [CGFloat] = [2, 1]
 
 /// Each icon state on a strip in the menu bar's colour. A template image is
 /// tinted here the way the menu bar tints it.
@@ -442,16 +486,19 @@ try Language.$current.withValue(language) { try MainActor.assumeIsolated {
     for item in allCases() {
         for (scheme, suffix) in [(ColorScheme.dark, "dark"), (.light, "light")] {
             let path = (folder as NSString).appendingPathComponent(item.name + "-" + suffix + ".png")
-            let size = try renderWindow(item.make(), scheme, to: path)
+            let size = try renderWindow(item.make(), scheme, scale: checkedScales[0], to: path)
             print(path, "\(Int(size.width))x\(Int(size.height))")
-            let wrong = switch item.height {
-            case .underCap: size.height >= PanelLook.maxHeight
-            case .atCap: size.height != PanelLook.maxHeight
-            case nil: false
-            }
-            if wrong {
-                FileHandle.standardError.write(Data("render-states: \(item.name) is \(size.height) tall against the cap \(PanelLook.maxHeight)\n".utf8))
-                exit(1)
+            guard let height = item.height else { continue }
+            for scale in checkedScales {
+                let tall = scale == checkedScales[0] ? size.height : try renderWindow(item.make(), scheme, scale: scale, to: nil).height
+                let wrong = switch height {
+                case .underCap: tall >= PanelLook.maxHeight
+                case .atCap: tall != PanelLook.maxHeight
+                }
+                if wrong {
+                    FileHandle.standardError.write(Data("render-states: \(item.name) is \(tall) tall at \(Int(scale))x against the cap \(PanelLook.maxHeight)\n".utf8))
+                    exit(1)
+                }
             }
         }
     }

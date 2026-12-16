@@ -61,7 +61,8 @@ public struct CLIInvocation: Equatable, Sendable {
 public enum CLIParser {
     public static let usage = """
     usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
-                   [--cors] [--cache-off] [--response-header K=V ...] [--keep-addresses] [--regex --host H ... [--strip-prefix /p]]
+                   [--cors] [--cache-off] [--response-header K=V ...] [--keep-addresses] [--delay MS] [--status CODE]
+                   [--regex --host H ... [--strip-prefix /p]]
            pxs unmap <pattern|name|id>
            pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers]]
            pxs off | pxs status | pxs log | pxs doctor | pxs restore
@@ -69,13 +70,15 @@ public enum CLIParser {
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
                                 [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
-                                [--keep-addresses | --no-keep-addresses]
+                                [--keep-addresses | --no-keep-addresses] [--delay MS | --no-delay] [--status CODE | --no-status]
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
            pxs ports [--all]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
-    --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off, --response-header and --keep-addresses need a non-passthrough target
+    --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off, --response-header, --keep-addresses, --delay and --status need a non-passthrough target
     a non-passthrough rule points a Location naming its target back at the rule host and fixes cookies the browser would drop;
     --keep-addresses leaves both as the target sent them. a cookie set this way stays on the site after the rule is off
+    --delay waits MS milliseconds (1-\(RuleBook.delayLimitMilliseconds)) before the target is asked; --status answers CODE with no body and never asks the target
+    --status takes \(CLIParser.forcedStatusGrammar); a CORS preflight is still answered at once
     ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
     on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
     """
@@ -108,7 +111,8 @@ public enum CLIParser {
             if file == nil, allowRemote || allowHeaders { throw ControlError(.usage, "--allow-remote and --allow-headers go with --config") }
             return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders, autoOff: autoOff)
         case "map":
-            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix"], repeated: ["--header", "--host", "--response-header"],
+            let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix", "--delay", "--status"],
+                                  repeated: ["--header", "--host", "--response-header"],
                                   switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off", "--keep-addresses"])
             var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
@@ -121,6 +125,8 @@ public enum CLIParser {
             if flags.has("--cors") { arguments["cors"] = .bool(true) }
             if flags.has("--cache-off") { arguments["cacheOff"] = .bool(true) }
             if flags.has("--keep-addresses") { arguments["keepResponseAddresses"] = .bool(true) }
+            if let delay = flags.value("--delay") { arguments["delayMilliseconds"] = .int(try number("--delay", delay)) }
+            if let status = flags.value("--status") { arguments["forcedStatus"] = .int(try number("--status", status)) }
             if !flags.all("--header").isEmpty { arguments["headers"] = .array(flags.all("--header").map(JSONValue.string)) }
             if !flags.all("--response-header").isEmpty {
                 arguments["responseHeaders"] = .array(flags.all("--response-header").map(JSONValue.string))
@@ -150,6 +156,21 @@ public enum CLIParser {
         }
     }
 
+    /// What `--status` takes, from Core's own lists.
+    static var forcedStatusGrammar: String {
+        let ranges = RuleBook.forcedStatusRanges.map { "\($0.lowerBound)-\($0.upperBound)" }.joined(separator: " or ")
+        let excluded = RuleBook.forcedStatusExcluded.sorted().map(String.init).joined(separator: ", ")
+        let needs = RuleBook.forcedStatusRequiredHeaders.sorted { $0.key < $1.key }
+            .map { "\($0.key) needs --response-header \($0.value)=…" }.joined(separator: ", ")
+        return "\(ranges) but not \(excluded); \(needs)"
+    }
+
+    /// A whole number for `flag`; the range is Core's check, made where the rule is saved.
+    private static func number(_ flag: String, _ text: String) throws(ControlError) -> Int {
+        guard let value = Int(text) else { throw ControlError(.usage, "\(flag) takes a whole number", detail: .string(text)) }
+        return value
+    }
+
     /// Refused here, before the app is asked, by the same reading the socket uses.
     private static func autoOffSetting(_ text: String) throws(ControlError) -> AutoOffSetting {
         guard let setting = AutoOffSetting(parsing: text) else { throw ControlError(.usage, "--for takes " + AutoOffSetting.grammar, detail: .string(text)) }
@@ -171,10 +192,11 @@ public enum CLIParser {
             guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
             return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
         case "set":
-            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note"], repeated: ["--header", "--response-header"],
+            let flags = try Flags(rest, positional: 1, values: ["--target", "--name", "--note", "--delay", "--status"], repeated: ["--header", "--response-header"],
                                   switches: ["--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
                                              "--rewrite-origin", "--no-rewrite-origin", "--no-headers", "--cors", "--no-cors",
-                                             "--cache-off", "--no-cache-off", "--no-response-headers", "--keep-addresses", "--no-keep-addresses"])
+                                             "--cache-off", "--no-cache-off", "--no-response-headers", "--keep-addresses", "--no-keep-addresses",
+                                             "--no-delay", "--no-status"])
             var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0])]
             if let target = flags.value("--target") { arguments["target"] = .string(target) }
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
@@ -197,6 +219,11 @@ public enum CLIParser {
                 arguments["responseHeaders"] = .array(flags.all("--response-header").map(JSONValue.string))
             }
             if flags.has("--no-response-headers") { arguments["clearResponseHeaders"] = .bool(true) }
+            for (flag, off, key, clear) in [("--delay", "--no-delay", "delayMilliseconds", "clearDelay"), ("--status", "--no-status", "forcedStatus", "clearForcedStatus")] {
+                if flags.value(flag) != nil, flags.has(off) { throw ControlError(.usage, "\(flag) and \(off) together") }
+                if let text = flags.value(flag) { arguments[key] = .int(try number(flag, text)) }
+                if flags.has(off) { arguments[clear] = .bool(true) }
+            }
             return .request(ControlRequest(command: "rules.set", arguments: arguments))
         default:
             throw ControlError(.usage, "unknown rules subcommand: \(sub)")
@@ -553,6 +580,8 @@ public enum PXSCLI {
         if rule["cors"]?.bool == true { response.append("cors") }
         if rule["cacheOff"]?.bool == true { response.append("cache off") }
         if rule["keepResponseAddresses"]?.bool == true { response.append("keeps response addresses") }
+        if let delay = rule["delayMilliseconds"]?.int { response.append("waits \(delay)ms") }
+        if let status = rule["forcedStatus"]?.int { response.append("answers \(status) without the target") }
         let headers = (rule["responseHeaders"]?.array ?? []).compactMap { $0["name"]?.string }
         if !headers.isEmpty { response.append("response headers " + headers.joined(separator: ", ")) }
         let options = response.map { " · " + $0 }.joined()

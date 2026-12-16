@@ -67,6 +67,8 @@ extension Controller {
             if let cacheOff = change.cacheOff { rule.cacheOff = cacheOff }
             if let responseHeaders = change.responseHeaders { rule.responseHeaders = responseHeaders }
             if let keep = change.keepResponseAddresses { rule.keepResponseAddresses = keep }
+            if let delay = change.delayMilliseconds { rule.delayMilliseconds = delay }
+            if let status = change.forcedStatus { rule.forcedStatus = status }
         }
     }
 

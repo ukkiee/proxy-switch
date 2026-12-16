@@ -34,6 +34,14 @@ public struct Rule: Equatable, Sendable {
     /// a forward rule points a Location that names the target back at the
     /// site and fixes cookies the browser would drop (`AddressFix`).
     public var keepResponseAddresses: Bool
+    /// Wait this long, in milliseconds, before asking the target or giving
+    /// the forced answer. nil waits not at all. Forward targets only; at most
+    /// `RuleBook.delayLimitMilliseconds`.
+    public var delayMilliseconds: Int?
+    /// The engine answers with this status and no body; the target is never
+    /// asked. nil lets the target answer. Forward targets only, and only a
+    /// status `RuleBook.forcedStatusProblem` lets through.
+    public var forcedStatus: Int?
 
     public init(
         id: String,
@@ -49,7 +57,9 @@ public struct Rule: Equatable, Sendable {
         cors: Bool = false,
         cacheOff: Bool = false,
         responseHeaders: [ResponseHeader] = [],
-        keepResponseAddresses: Bool = false
+        keepResponseAddresses: Bool = false,
+        delayMilliseconds: Int? = nil,
+        forcedStatus: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -65,6 +75,8 @@ public struct Rule: Equatable, Sendable {
         self.cacheOff = cacheOff
         self.responseHeaders = responseHeaders
         self.keepResponseAddresses = keepResponseAddresses
+        self.delayMilliseconds = delayMilliseconds
+        self.forcedStatus = forcedStatus
     }
 }
 
