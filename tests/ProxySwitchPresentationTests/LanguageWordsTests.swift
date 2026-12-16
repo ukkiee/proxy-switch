@@ -14,7 +14,7 @@ import Testing
 
     /// The same words in both languages, each bound for this test only.
     static func both(_ words: () -> [String]) -> (korean: [String], english: [String]) {
-        (Language.$current.withValue(.korean, operation: words), Language.$current.withValue(.english, operation: words))
+        (Language.$bound.withValue(.korean, operation: words), Language.$bound.withValue(.english, operation: words))
     }
 
     static func check(_ words: () -> [String], sourceLocation: SourceLocation = #_sourceLocation) {

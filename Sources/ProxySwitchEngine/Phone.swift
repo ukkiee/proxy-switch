@@ -448,13 +448,13 @@ enum PhonePage {
         return """
         <section id="progress" aria-live="polite">
         <h2>\(t("진행 상황", "Progress"))</h2>
-        <div id="finished" class="finished"\(progress.isDone ? HTML.empty : " hidden")><strong>\(t("다 됐어요", "All set"))</strong>\(t("규칙에 넣은 사이트를 이 휴대폰 브라우저로 열어 보세요. Mac 의 최근 요청 기록에도 보여요.", "Open a site from your rules in this phone’s browser. It also shows in Recent Requests on the Mac."))</div>
+        <div id="finished" class="finished"\(progress.isDone ? HTML.empty : " hidden")><p class="status">\(t("다 됐어요", "All set"))</p><p>\(t("규칙에 넣은 사이트를 이 휴대폰 브라우저로 열어 보세요. Mac 의 최근 요청 기록에도 보여요.", "Open a site from your rules in this phone’s browser. It also shows in Recent Requests on the Mac."))</p></div>
         <ul class="checks">
         \(check("certificate", progress.certificate, yes: t("인증서를 받았어요", "Certificate downloaded"), no: t("인증서를 아직 받지 않았어요", "Certificate not downloaded yet")))
         \(check("pac", progress.pac, yes: t("휴대폰이 프록시 설정을 읽었어요", "The phone read the proxy settings"), no: t("휴대폰이 아직 프록시 설정을 읽지 않았어요", "The phone hasn’t read the proxy settings yet")))
-        \(check("proxied", progress.proxied, yes: t("규칙에 있는 주소의 요청이 이 Mac 을 거쳤어요", "A request to a rule’s address went through this Mac"), no: t("규칙에 있는 주소의 요청이 아직 오지 않았어요", "No request to a rule’s address yet")))
+        \(check("proxied", progress.proxied, yes: t("규칙에 넣은 주소로 간 요청이 이 Mac 을 거쳤어요", "A request to a rule’s address went through this Mac"), no: t("규칙에 넣은 주소로 간 요청이 아직 없어요", "No request to a rule’s address yet")))
         </ul>
-        <p id="tls-failed" class="alert"\(progress.tls == .failed ? HTML.empty : " hidden")>\(t("https 연결이 실패했어요. 인증서를 설치하고 신뢰를 켰는지 확인해 주세요.", "An https connection failed. Check that the certificate is installed and trusted."))</p>
+        <p id="tls-failed" class="alert"\(progress.tls == .failed ? HTML.empty : " hidden")>\(t("https 연결에 실패했어요. 인증서를 설치하고 신뢰를 켰는지 확인해 주세요.", "An https connection failed. Check that the certificate is installed and trusted."))</p>
         <p class="muted small"><span id="live" hidden>\(t("이 페이지를 열어 두면 저절로 바뀌어요.", "This updates on its own while the page is open."))</span><noscript>\(t("새로고침하면 지금 상태가 보여요.", "Reload to see the latest."))</noscript></p>
         </section>
         """

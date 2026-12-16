@@ -51,6 +51,11 @@ public enum PanelLook {
 /// middle takes what is between. A new screen fades in over the same
 /// animation with a small drift; the old one fades out quickly, since
 /// SwiftUI keeps a leaving view at its last layout.
+private struct ShownScreenIdentity: Hashable {
+    let screen: PanelScreen
+    let language: LanguageChoice
+}
+
 public struct PanelRootView: View {
     @Bindable var store: PanelStore
     let reduceMotion: Bool
@@ -74,7 +79,9 @@ public struct PanelRootView: View {
         SurfaceLayout(height: surfaceHeight, shown: store.navigation.screen) {
             screen
                 .layoutValue(key: ShownScreenKey.self, value: store.navigation.screen)
-                .id(store.navigation.screen)
+                // A new language rebuilds the screen: its words are read from
+                // Copy, which SwiftUI does not observe.
+                .id(ShownScreenIdentity(screen: store.navigation.screen, language: store.settings.language))
                 .transition(transition)
                 .environment(\.screenOverflows, overflows)
             // The layout sizes this to the height the shown screen wants,

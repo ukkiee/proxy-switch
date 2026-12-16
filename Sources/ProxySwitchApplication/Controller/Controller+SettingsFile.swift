@@ -2,6 +2,19 @@ import Foundation
 import ProxySwitchCore
 
 extension Controller {
+    // MARK: Language
+
+    /// Saved in the settings file, which the engine's rules file copies: a
+    /// running engine reloads and draws its pages in it from then on.
+    public func setLanguage(_ choice: LanguageChoice) async -> Result<Void, ControlError> {
+        await change {
+            guard choice != config.language else { return .success(()) }
+            var fresh = config
+            fresh.language = choice
+            return await commit(fresh, save: true)
+        }
+    }
+
     // MARK: The settings file changed on disk
 
     func settingsFileChanged() async {

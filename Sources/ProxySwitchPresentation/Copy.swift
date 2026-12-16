@@ -96,7 +96,7 @@ public enum Copy {
     }
 
     public static var trustLost: ProblemText {
-        ProblemText(cause: t("인증서 신뢰가 사라졌어요", "The certificate is no longer trusted"), action: t("인증서를 다시 설치해 주세요", "Reinstall the certificate"))
+        ProblemText(cause: t("인증서 신뢰가 꺼졌어요", "The certificate is no longer trusted"), action: t("인증서를 다시 설치해 주세요", "Reinstall the certificate"))
     }
     public static func localServerDown(_ targets: [String]) -> ProblemText {
         // Which ones is told by the red dots on their rows.
@@ -115,7 +115,7 @@ public enum Copy {
 
     public static func configIssue(_ kind: ConfigIssue.Kind) -> String {
         switch kind {
-        case .setAside: t("설정 파일을 읽지 못해서 옆에 두고 새로 시작했어요", "Couldn’t read the settings file, so it was set aside and a new one was started")
+        case .setAside: t("설정 파일을 읽지 못해서 다른 이름으로 옮겨 두고 빈 설정으로 시작했어요", "Couldn’t read the settings file, so it was set aside and a new one was started")
         case .couldNotSetAside: t("설정 파일을 읽지 못해서 지금은 바꾼 내용을 저장할 수 없어요", "Couldn’t read the settings file, so changes can’t be saved for now")
         case .rejectedEdit: t("설정 파일에 잘못된 내용이 있어서 이전 규칙을 그대로 쓰고 있어요", "The settings file has invalid content, so the previous rules are still in use")
         case .fileMissing: t("설정 파일이 사라졌어요. 지금 규칙은 그대로 쓰고 있어요", "The settings file is missing. The current rules are still in use")
@@ -193,7 +193,7 @@ public enum Copy {
         case .shuttingDown: t("Proxy Switch 를 끄는 중이라 바꿀 수 없어요", "Proxy Switch is quitting, so nothing can be changed")
         case .changedSincePreview: t("미리 본 뒤 규칙이 바뀌었어요. 바뀐 내용으로 다시 확인해 주세요", "The rules changed after the preview. Review the changes and try again")
         case .certificateChanging: t("인증서를 바꾸는 중이라 지금은 켤 수 없어요", "The certificate is being changed, so the proxy can’t turn on right now")
-        case .phoneNeedsRouting: t("Proxy Switch 를 켠 동안에만 휴대폰을 연결할 수 있어요", "Phones can connect only while Proxy Switch is on")
+        case .phoneNeedsRouting: t("휴대폰은 Proxy Switch 를 켠 동안에만 연결돼요", "Phones can connect only while Proxy Switch is on")
         case .phoneNoNetwork: t("집이나 사무실 같은 사설 네트워크에 연결되어 있지 않아요", "This Mac isn’t on a private network, like one at home or the office")
         case .phonePortInUse: t("다른 앱이 이 포트를 쓰고 있어요. pxs phone on --port 로 다른 포트를 골라 주세요",
                                 "Another app is using this port. Choose another with pxs phone on --port")
@@ -260,9 +260,9 @@ public enum Copy {
     public static var targetModeServer: String { t("다른 서버", "Custom") }
     public static var targetModePassthrough: String { t("실서버 유지", "Original") }
     public static var passthroughExplained: String {
-        t("요청을 원래 서버로 그대로 보내요. 고급에서 헤더를 바꿀 수 있어요", "Sends requests to the original server as they are. You can change headers in Advanced")
+        t("요청을 원래 서버로 그대로 보내요. 헤더는 고급에서 바꿔요", "Sends requests to the original server as they are. You can change headers in Advanced")
     }
-    public static var portSuggestionsLabel: String { t("듣고 있는 포트", "Listening now") }
+    public static var portSuggestionsLabel: String { t("열려 있는 포트", "Listening now") }
     public static func portSuggestionFill(port: Int, process: String, folder: String) -> String {
         t("대상 칸에 localhost:\(port) 넣기, \(folder) 폴더의 \(process)", "Fill in localhost:\(port), \(process) in \(folder)")
     }
@@ -384,7 +384,7 @@ public enum Copy {
     public static var targetInvalid: String { t("포트, localhost:포트, http(s) 주소, passthrough 중 하나를 적어 주세요", "Enter a port, localhost:port, an http(s) address, or passthrough") }
     public static var nameInvalid: String { t("이름이 너무 길거나 쓸 수 없는 글자가 있어요", "The name is too long or has characters that aren’t allowed") }
     public static var nameDuplicate: String { t("같은 이름의 규칙이 이미 있어요", "A rule with this name already exists") }
-    public static var noteInvalid: String { t("메모는 줄바꿈 없이 \(RuleBook.noteLimit)자까지 적을 수 있어요", "A note can be up to \(RuleBook.noteLimit) characters, on one line") }
+    public static var noteInvalid: String { t("메모는 한 줄로, \(RuleBook.noteLimit)자까지 적어 주세요", "A note can be up to \(RuleBook.noteLimit) characters, on one line") }
     public static var regexDoesNotCompile: String { t("정규식을 읽지 못했어요", "The regex isn’t valid") }
     public static var regexHostsEmpty: String { t("정규식 규칙은 적용할 사이트를 하나 이상 적어야 해요", "A regex rule needs at least one site") }
     public static var stripPathWithoutPath: String { t("패턴에 빼고 보낼 경로가 없어요", "The pattern has no path to strip") }
@@ -398,7 +398,7 @@ public enum Copy {
     public static func headerDuplicate(_ name: String) -> String { t("\(name) 헤더가 두 번 있어요", "The \(name) header appears twice") }
     public static func headerValueInvalid(_ name: String) -> String { t("\(name) 헤더 값에 줄바꿈을 넣을 수 없어요", "The \(name) header value can’t contain line breaks") }
     public static func headerValueMissing(_ name: String) -> String { t("\(name) 헤더 값을 채워 주세요", "Enter a value for the \(name) header") }
-    public static var idProblem: String { t("규칙 식별자에 문제가 있어요", "A rule ID isn’t valid") }
+    public static var idProblem: String { t("규칙 ID 가 올바르지 않아요", "A rule ID isn’t valid") }
     public static func responseHeaderProblem(_ name: String, _ problem: ResponseHeaderProblem) -> String {
         switch problem {
         case .nameInvalid: t("응답 헤더 이름을 쓸 수 없어요: \(name)", "Invalid response header name: \(name)")
@@ -415,7 +415,7 @@ public enum Copy {
     }
     public static var responseOptionsOnPassthrough: String {
         t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더·주소 그대로 두기·지연·상태 코드 강제를 쓸 수 없어요",
-          "A keep-real-server rule can’t use CORS, cache off, response headers, kept addresses, a delay or a forced status")
+          "An Original server rule can’t use CORS, cache off, response headers, kept addresses, a delay or a forced status")
     }
     public static var delayOutOfRange: String {
         t("지연은 1부터 \(RuleBook.delayLimitMilliseconds)ms 까지예요", "The delay must be between 1 and \(RuleBook.delayLimitMilliseconds) ms")
@@ -423,7 +423,7 @@ public enum Copy {
     public static var forcedStatusNotAllowed: String {
         let ranges = RuleBook.forcedStatusRanges.map { "\($0.lowerBound)~\($0.upperBound)" }.joined(separator: ", ")
         let excluded = RuleBook.forcedStatusExcluded.sorted().map(String.init).joined(separator: ", ")
-        return t("본문 없이 답할 수 있는 상태 코드만 강제할 수 있어요: \(ranges) (\(excluded) 제외)",
+        return t("본문 없이 답하는 상태 코드만 강제해요: \(ranges) (\(excluded) 제외)",
                  "Only a status that works without a body can be forced: \(ranges.replacingOccurrences(of: "~", with: "–")) (not \(excluded))")
     }
     public static func forcedStatusNeedsHeader(_ name: String) -> String {
@@ -468,10 +468,19 @@ public enum Copy {
     public static var launchAtLogin: String { t("로그인할 때 열기", "Open at login") }
     public static var launchAtLoginNeedsApproval: String { t("시스템 설정 > 일반 > 로그인 항목에서 허용해 주세요", "Allow it in System Settings > General > Login Items") }
     public static var showRuleCount: String { t("메뉴 막대에 규칙 수 보이기", "Show rule count in the menu bar") }
+    public static var language: String { t("언어", "Language") }
+    /// Each language is named in itself, so it reads whichever is showing.
+    public static func languageChoice(_ choice: LanguageChoice) -> String {
+        switch choice {
+        case .system: t("시스템 설정 따름", "Same as System")
+        case .korean: "한국어"
+        case .english: "English"
+        }
+    }
     public static var rulesSection: String { t("규칙", "Rules") }
     public static var importRules: String { t("가져오기…", "Import…") }
     public static var exportRules: String { t("내보내기…", "Export…") }
-    public static var exportWarningTitle: String { t("헤더 값도 함께 내보내져요", "Header values are exported too") }
+    public static var exportWarningTitle: String { t("헤더 값도 함께 내보내요", "Header values are exported too") }
     public static var exportWarningBody: String {
         t("규칙의 요청 헤더에 토큰 같은 값이 있으면 받는 사람이 볼 수 있어요.", "If a rule’s request headers hold values like tokens, anyone who gets the file can see them.")
     }
@@ -568,7 +577,7 @@ public enum Copy {
     public static func logFailure(_ code: String) -> String {
         switch code {
         case "connectFailed": t("대상 서버에 연결하지 못했어요", "Couldn’t connect to the target server")
-        case "tlsTimeout": t("대상 서버와의 TLS 연결이 시간 안에 끝나지 않았어요", "The TLS connection to the target server timed out")
+        case "tlsTimeout": t("대상 서버와 TLS 연결을 시간 안에 맺지 못했어요", "The TLS connection to the target server timed out")
         case "noResponse": t("대상 서버가 시간 안에 응답하지 않았어요", "The target server didn’t respond in time")
         case "tlsFailed": t("대상 서버의 인증서를 믿을 수 없어요", "The target server’s certificate isn’t trusted")
         case "closedWithoutResponse": t("대상 서버가 응답 없이 연결을 끊었어요", "The target server closed the connection without responding")
@@ -630,7 +639,7 @@ public enum Copy {
     }
     public static var cliTitle: String { t("pxs CLI 설치하기", "Install the pxs CLI") }
     public static var cliBody: String {
-        t("터미널이나 AI 에이전트에서 규칙을 추가하고 프록시를 켜고 끌 수 있어요. 관리자 암호 없이 설치돼요.",
+        t("터미널이나 AI 에이전트에서 규칙을 추가하고 프록시를 켜고 꺼요. 관리자 암호 없이 설치돼요.",
           "Add rules and turn the proxy on and off from Terminal or an AI agent. No administrator password needed.")
     }
     public static let cliExample = "pxs map app.example.com localhost:3000"
@@ -646,7 +655,7 @@ public enum Copy {
 
     public static var alertEngineExitedTitle: String { t("프록시가 멈췄어요", "The proxy stopped") }
     public static var alertEngineExitedBody: String {
-        t("네트워크 설정을 원래대로 되돌렸어요. 메뉴 막대에서 다시 켤 수 있어요.", "Network settings were restored. You can turn it on again from the menu bar.")
+        t("네트워크 설정을 원래대로 되돌렸어요. 메뉴 막대에서 다시 켜면 돼요.", "Network settings were restored. You can turn it on again from the menu bar.")
     }
     public static func alertEngineExitedIncompleteBody(_ remaining: [String]) -> String {
         t("네트워크 설정을 다 되돌리지 못했어요. 남은 곳: \(remaining.joined(separator: ", ")). 터미널에서 pxs restore 를 실행해 주세요.",
@@ -662,7 +671,7 @@ public enum Copy {
         return back + t("아직 남은 곳: \(remaining.joined(separator: ", ")). 터미널에서 pxs restore 를 실행해 주세요.",
                         "Still changed: \(remaining.joined(separator: ", ")). Run pxs restore in Terminal.")
     }
-    public static var alertTrustLostTitle: String { t("인증서 신뢰가 사라졌어요", "The certificate is no longer trusted") }
+    public static var alertTrustLostTitle: String { t("인증서 신뢰가 꺼졌어요", "The certificate is no longer trusted") }
     public static var alertTrustLostBody: String { t("https 요청을 보내려면 인증서를 다시 설치해 주세요.", "Reinstall the certificate to keep sending https requests.") }
 
     // MARK: Phone connection

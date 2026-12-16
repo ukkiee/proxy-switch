@@ -137,8 +137,17 @@ public struct ResponseHeader: Equatable, Sendable {
 public struct ConfigFile: Equatable, Sendable {
     public static let currentVersion = 1
     public var rules: [Rule]
+    public var language: LanguageChoice
 
-    public init(rules: [Rule] = []) {
+    public init(rules: [Rule] = [], language: LanguageChoice = .system) {
         self.rules = rules
+        self.language = language
+    }
+
+    /// The same settings with other rules: a rule edit keeps everything else.
+    public func replacing(rules: [Rule]) -> ConfigFile {
+        var copy = self
+        copy.rules = rules
+        return copy
     }
 }

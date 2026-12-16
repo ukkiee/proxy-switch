@@ -18,7 +18,7 @@ extension Controller {
     /// as every save. Unlike `map`, routing stays as it is.
     public func add(_ rule: Rule) async -> Result<Rule, ControlError> {
         await change {
-            if case .failure(let error) = await commit(ConfigFile(rules: config.rules + [rule]), save: true) { return .failure(error) }
+            if case .failure(let error) = await commit(config.replacing(rules: config.rules + [rule]), save: true) { return .failure(error) }
             return .success(rule)
         }
     }
@@ -31,7 +31,7 @@ extension Controller {
                 return .failure(ControlError(.notFound, "no rule has this id", detail: .string(id)))
             }
             rules[index] = rule
-            if case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+            if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
             return .success(rule)
         }
     }
@@ -42,7 +42,7 @@ extension Controller {
             let index: Int
             do throws(ControlError) { index = try RuleEdits.find(reference, in: rules) } catch { return .failure(error) }
             let removed = rules.remove(at: index)
-            if case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+            if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
             return .success(removed)
         }
     }
@@ -91,7 +91,7 @@ extension Controller {
             do throws(RuleGroups.SwitchError) { rules = try switched(config.rules) } catch {
                 return .failure(Self.groupError(error))
             }
-            if rules != config.rules, case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+            if rules != config.rules, case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
             guard let group = RuleGroups.groups(config.rules).first(where: { $0.name == name }) else {
                 return .failure(ControlError(.notFound, "no rule is in this group", detail: .string(name)))
             }
@@ -115,7 +115,7 @@ extension Controller {
             do throws(ControlError) {
                 let index = try RuleEdits.find(reference, in: rules)
                 try edit(&rules[index])
-                if case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+                if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
                 return .success(rules[index])
             } catch {
                 return .failure(error)
@@ -134,7 +134,7 @@ extension Controller {
             }
             let rule = rules.remove(at: index)
             rules.insert(rule, at: position - 1)
-            if case .failure(let error) = await commit(ConfigFile(rules: rules), save: true) { return .failure(error) }
+            if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
             return .success(rules)
         }
     }
@@ -155,7 +155,7 @@ extension Controller {
                 return .failure(ControlError(.invalidRule, "the file is not a rules file that passes the checks", detail: .string("\(error)")))
             }
             guard apply else { return .success(plan) }
-            if case .failure(let error) = await self.commit(ConfigFile(rules: plan.result), save: true) { return .failure(error) }
+            if case .failure(let error) = await self.commit(self.config.replacing(rules: plan.result), save: true) { return .failure(error) }
             return .success(plan)
         }
         return apply ? await change(body) : await serial(body)

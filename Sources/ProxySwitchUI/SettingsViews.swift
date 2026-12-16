@@ -38,6 +38,19 @@ struct SettingsScreen: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                HStack {
+                    Text(Copy.language)
+                    Spacer()
+                    Picker(Copy.language, selection: Binding(get: { store.settings.language }, set: { store.actions?.setLanguage($0) })) {
+                        ForEach(LanguageChoice.allCases, id: \.self) { choice in
+                            Text(Copy.languageChoice(choice)).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                if let failure = store.settings.languageFailure { ErrorLine(failure) }
             }
             Section(title: nil) {
                 HStack {

@@ -110,7 +110,7 @@ import Testing
                 #expect(!(try Self.body(answer)).contains(leak), "\(leak)")
             }
             let page = try await Self.get(port, PhoneLink.setupPath)
-            #expect(page.contains("<div id=\"finished\" class=\"finished\"><strong>"))
+            #expect(page.contains("<div id=\"finished\" class=\"finished\"><p class=\"status\">"))
 
             // Disconnecting forgets it; pairing again starts over.
             _ = try await PhoneTests.admin(harness, "POST", harness.engine.identity.phoneRevokePath, body: #"{"device":"127.0.0.1"}"#)

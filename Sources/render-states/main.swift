@@ -393,6 +393,14 @@ func allCases() -> [RenderCase] { [
             store.confirmingExport = true
         }
     },
+    // The language picked to match the picture's, so each run shows its own name.
+    RenderCase(name: "10b-settings-language", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.openSettings()
+            store.settings.language = Language.current == .korean ? .korean : .english
+            store.settings.cliFolder = "~/.local/bin"
+        }
+    },
     RenderCase(name: "11-settings-no-cli-folder") {
         panel(Fake.status(.off), certificate: .incomplete([.caKeyMissing, .caCertificateMissing, .certificateNotInKeychain, .sslTrustMissing])) { store in
             store.openSettings()
@@ -557,7 +565,7 @@ func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
 
 // Every picture is drawn inside this binding, so Copy and the made-up notes
 // read the asked-for language.
-try Language.$current.withValue(language) { try MainActor.assumeIsolated {
+try Language.$bound.withValue(language) { try MainActor.assumeIsolated {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     // A misspelt symbol draws nothing at all; the table is checked here.

@@ -258,7 +258,7 @@ import Testing
                  keepResponseAddresses: true),
             Rule(id: "off", match: .pattern("shop.example.com", stripPath: false), target: .local(port: 5000)),
         ]
-        let preview = try Language.$current.withValue(.korean) {
+        let preview = try Language.$bound.withValue(.korean) {
             try ImportPreview.make(data: RuleExport.export(incoming, headerValues: .include), current: current).get()
         }
         let on = try #require(preview.additions.first { $0.pattern == "admin.example.com" })

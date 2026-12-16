@@ -93,8 +93,10 @@ enum PageFrame {
         .checks .done .mark::before{content:"\u{2713}";color:var(--ok)}.checks .todo .mark::before{content:"\u{25CB}";color:var(--muted)}\
         .checks .done .no,.checks .todo .yes{display:none}.checks .todo{color:var(--muted)}\
         .alert{color:var(--warn);font-weight:600}\
-        .finished{background:var(--inner);border-left:4px solid var(--ok);border-radius:\(SurfaceLook.innerCornerRadius)px;padding:12px;margin:.75rem 0}\
-        .finished strong{display:block;font-size:1.125rem}\
+        .finished{margin:.75rem 0}\
+        .finished .status{display:flex;gap:.5rem;align-items:center;margin:0;color:var(--ok)}\
+        .finished .status::before{content:"\u{2713}";flex:none;width:1.25rem;height:1.25rem;border-radius:50%;background:var(--ok);color:var(--card);font-size:.8125rem;font-weight:700;line-height:1.25rem;text-align:center}\
+        .finished .status+p{margin:.25rem 0 0 1.75rem}\
         [hidden]{display:none!important}
         """
     }

@@ -82,17 +82,21 @@ private func decodeChoice<T: RawRepresentable, K: CodingKey>(_ type: T.Type, in 
 }
 
 extension ConfigFile: Codable {
-    enum Keys: String, CodingKey { case version, rules }
+    enum Keys: String, CodingKey { case version, rules, language }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         rules = try container.decode([Rule].self, forKey: .rules)
+        language = container.contains(.language) ? try decodeChoice(LanguageChoice.self, in: container, forKey: .language) : .system
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
         try container.encode(Self.currentVersion, forKey: .version)
         try container.encode(rules, forKey: .rules)
+        // Written only when picked: a file that follows the system reads the
+        // same as before the field existed, byte for byte.
+        if language != .system { try container.encode(language.rawValue, forKey: .language) }
     }
 }
 

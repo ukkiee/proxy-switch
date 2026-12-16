@@ -34,7 +34,7 @@ enum ErrorPage {
 
     static func urlTooLongForRegex(rule: String, limit: Int) -> Page {
         page(title: t("주소가 너무 길어 규칙을 판정하지 못했어요", "The address is too long to check against the rule"),
-             line: t("‘\(rule)’ 정규식 규칙은 \(limit)바이트까지의 주소만 판정해요. 이 요청은 그보다 길어서 어디로도 보내지 않았어요.",
+             line: t("‘\(rule)’ 정규식 규칙은 \(limit)바이트 이하인 주소만 판정해요. 이 요청은 그보다 길어서 어디로도 보내지 않았어요.",
                      "The regex rule ‘\(rule)’ only checks addresses up to \(limit) bytes. This request was longer, so it wasn’t sent anywhere."),
              advice: t("주소를 줄이거나, 이 호스트에는 간단 패턴 규칙을 써 주세요.", "Shorten the address, or use a simple pattern rule for this host."))
     }

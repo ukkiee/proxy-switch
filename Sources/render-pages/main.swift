@@ -25,7 +25,7 @@ guard arguments.count == 1 else {
     exit(2)
 }
 let folder = URL(fileURLWithPath: arguments[0], isDirectory: true)
-let samples = Language.$current.withValue(language) { PageCatalog.samples() }
+let samples = Language.$bound.withValue(language) { PageCatalog.samples() }
 do {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     for sample in samples {

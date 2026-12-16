@@ -12,18 +12,18 @@ import Testing
         var status = ControllerStatus(power: .on, rules: [])
         #expect(header(status).phoneLine == nil)
         status.phone = PhoneStatus(state: .open, address: "192.168.0.10", port: 9117, devices: ["192.168.0.31", "192.168.0.47"])
-        let line = Language.$current.withValue(.english) { header(status).phoneLine }
+        let line = Language.$bound.withValue(.english) { header(status).phoneLine }
         #expect(line == "Phone connection on · 2 devices")
-        let korean = Language.$current.withValue(.korean) { header(status).phoneLine }
+        let korean = Language.$bound.withValue(.korean) { header(status).phoneLine }
         #expect(korean == "휴대폰 연결 켜짐 · 기기 2대")
     }
 
     @Test func aConnectionThatClosedOnItsOwnSaysWhy() {
         var status = ControllerStatus(power: .on, rules: [])
         status.phoneEnded = .networkChanged
-        #expect(Language.$current.withValue(.english) { header(status).phoneLine } == "The network changed, so the phone connection closed")
+        #expect(Language.$bound.withValue(.english) { header(status).phoneLine } == "The network changed, so the phone connection closed")
         status.phoneEnded = .reopenFailed
-        #expect(Language.$current.withValue(.english) { header(status).phoneLine }?.contains("port") == true)
+        #expect(Language.$bound.withValue(.english) { header(status).phoneLine }?.contains("port") == true)
     }
 
     @Test func theScreenNamesOnlyTheWildcardHostsOfPassthroughRulesThatAreOn() {
@@ -41,7 +41,7 @@ import Testing
         #expect(PhoneReach.wildcardPassthroughHosts(status).isEmpty)
         status.projectRules = ProjectRules(path: "/tmp/rules.json", rules: [rules[0]])
         #expect(PhoneReach.wildcardPassthroughHosts(status) == ["*.corp.acme.test"])
-        let words = Language.$current.withValue(.english) { Copy.phoneWildcardPassthrough(["*.corp.acme.test"]) }
+        let words = Language.$bound.withValue(.english) { Copy.phoneWildcardPassthrough(["*.corp.acme.test"]) }
         #expect(words.contains("*.corp.acme.test"))
     }
 

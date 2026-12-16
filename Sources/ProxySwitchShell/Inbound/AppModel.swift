@@ -143,6 +143,7 @@ final class AppModel: PanelActions {
         }
         let current = AppSituation(status: status, certificate: certificate, localServersDown: localWatch.down(rules: rules))
         noteAutoOff(status, previous: previous.status)
+        followLanguage(status.language)
         for alert in AlertPicker.alerts(from: previous, to: current, removingCertificate: removingCertificate) {
             notifier.post(alert)
         }
@@ -167,6 +168,14 @@ final class AppModel: PanelActions {
         } else if !previous.turnedOffByTimer {
             store.autoOffEndedAt = Date()
         }
+    }
+
+    /// Before anything is worded for this status: its notifications included.
+    private func followLanguage(_ choice: LanguageChoice) {
+        guard choice != store.settings.language else { return }
+        Language.follow(choice)
+        store.settings.language = choice
+        onboarding?.languageChanged()
     }
 
     private func refreshCertificate() {
@@ -489,6 +498,17 @@ final class AppModel: PanelActions {
         }
         store.settings.autoOff = setting
         Task { await controller.setAutoOffDefault(setting) }
+    }
+
+    func setLanguage(_ choice: LanguageChoice) {
+        Task {
+            if case .failure(let error) = await controller.setLanguage(choice) {
+                store.settings.languageFailure = Copy.failure(error)
+            } else {
+                store.settings.languageFailure = nil
+            }
+            await showAnswer()
+        }
     }
 
     func chooseImportFile() {

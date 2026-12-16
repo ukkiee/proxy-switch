@@ -52,12 +52,19 @@ final class OnboardingController: NSObject, OnboardingActions, NSWindowDelegate 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: OnboardingView.size), styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
-        window.title = Copy.onboardingWindowTitle
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: OnboardingView(store: store).tint(BrandColor.color))
         window.delegate = self
         self.window = window
+        languageChanged()
         return window
+    }
+
+    /// Words are read from Copy, which SwiftUI does not observe: the title
+    /// and the view are made again in the language now in force.
+    func languageChanged() {
+        guard let window else { return }
+        window.title = Copy.onboardingWindowTitle
+        window.contentView = NSHostingView(rootView: OnboardingView(store: store).tint(BrandColor.color))
     }
 
     func next() {

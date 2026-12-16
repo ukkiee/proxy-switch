@@ -45,7 +45,7 @@ import Testing
 
     @Test(arguments: [(1, "1ms"), (999, "999ms"), (1000, "1s"), (1500, "1.5s"), (1250, "1.25s"), (1005, "1.005s"), (60_000, "60s")])
     func aDelayIsShownInTheUnitThatReadsShortest(_ milliseconds: Int, _ english: String) {
-        #expect(Language.$current.withValue(.english) { Copy.delayLength(milliseconds) } == english)
+        #expect(Language.$bound.withValue(.english) { Copy.delayLength(milliseconds) } == english)
     }
 
     @Test func aForcedAnswerIsNamedInTheLogInsteadOfATarget() throws {

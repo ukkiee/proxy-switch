@@ -11,7 +11,7 @@ import Testing
     static let escapedPayload = "&lt;img src=x onerror=1&gt;&quot;&#39;&amp;"
 
     static func samples(_ language: Language) -> [PageCatalog.Sample] {
-        Language.$current.withValue(language) { PageCatalog.samples() }
+        Language.$bound.withValue(language) { PageCatalog.samples() }
     }
 
     static func hasHangul(_ text: String) -> Bool {
@@ -87,17 +87,28 @@ import Testing
 
     @Test func theUnusableCodePageNamesNeitherTheAppNorThisMac() {
         for language in Language.allCases {
-            let page = Language.$current.withValue(language) { PhonePage.unusableCode(deviceAllowed: false) }
+            let page = Language.$bound.withValue(language) { PhonePage.unusableCode(deviceAllowed: false) }
             #expect(!page.html.contains("Proxy Switch"))
             #expect(!page.html.contains("href="))
-            let paired = Language.$current.withValue(language) { PhonePage.unusableCode(deviceAllowed: true) }
+            let paired = Language.$bound.withValue(language) { PhonePage.unusableCode(deviceAllowed: true) }
             #expect(paired.html.contains("href=\"/setup\""))
         }
     }
 
+    /// A one-sided colour stripe, a gradient or a cast shadow reads as
+    /// decoration: the pages keep to flat surfaces and plain marks.
+    @Test func thePagesDrawNoStripeGradientOrCastShadow() {
+        let style = PageFrame.style.rendered
+        for banned in ["border-left", "border-right", "border-top", "border-bottom", "gradient(", "text-shadow"] {
+            #expect(!style.contains(banned), "\(banned)")
+        }
+        // The quiet button's ring is an inset shadow; nothing casts one outward.
+        #expect(style.components(separatedBy: "box-shadow:").dropFirst().allSatisfy { $0.hasPrefix("inset") })
+    }
+
     @Test func theSetupPageOpensThePhonesOwnStepsAndShowsDoneOnlyWhenDone() {
         let pac = "http://192.168.0.10:9117/proxy.pac"
-        let fresh = Language.$current.withValue(.korean) {
+        let fresh = Language.$bound.withValue(.korean) {
             PhonePage.setup(pacURL: pac, platform: .android, progress: PhoneProgress(), nonce: "ab")
         }
         #expect(fresh.html.contains("<details open><summary>Android"))
@@ -105,13 +116,13 @@ import Testing
         #expect(fresh.html.contains(">\(pac)</code>"))
         #expect(fresh.html.contains("href=\"/proxy-switch-ca.cer\""))
         #expect(fresh.html.contains("<div id=\"finished\" class=\"finished\" hidden>"))
-        #expect(fresh.html.contains("<strong>다 됐어요</strong>"))
+        #expect(fresh.html.contains("<p class=\"status\">다 됐어요</p>"))
         #expect(fresh.html.contains("Wi-Fi 프록시를 다시 ‘끔’으로 돌려요."))
 
         var done = PhoneProgress()
         for fact: PhoneProgress.Fact in [.pac, .tlsSucceeded] { done.note(fact) }
-        let finished = Language.$current.withValue(.english) { PhonePage.setup(pacURL: pac, platform: .other, progress: done, nonce: "ab") }
-        #expect(finished.html.contains("<div id=\"finished\" class=\"finished\"><strong>All set</strong>"))
+        let finished = Language.$bound.withValue(.english) { PhonePage.setup(pacURL: pac, platform: .other, progress: done, nonce: "ab") }
+        #expect(finished.html.contains("<div id=\"finished\" class=\"finished\"><p class=\"status\">All set</p>"))
         // Neither platform is guessed: both stay folded.
         #expect(!finished.html.contains("<details open>"))
 

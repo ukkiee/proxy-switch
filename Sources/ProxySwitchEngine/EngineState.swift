@@ -126,6 +126,7 @@ final class ProxyContext: @unchecked Sendable {
         self.identity = identity
         self.options = options
         self.fileSystem = fileSystem
+        Language.follow(book.config.language)
         let box = RuleBox(book)
         self.book = box
         var tls = TLSConfiguration.makeClientConfiguration()
@@ -143,7 +144,10 @@ final class ProxyContext: @unchecked Sendable {
         reloading.lock()
         defer { reloading.unlock() }
         let loaded = loadRuleBook(path: configPath, fileSystem: fileSystem)
-        if case .success(let fresh) = loaded { book.replace(with: fresh) }
+        if case .success(let fresh) = loaded {
+            Language.follow(fresh.config.language)
+            book.replace(with: fresh)
+        }
         return loaded
     }
 }

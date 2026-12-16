@@ -56,6 +56,21 @@ import Testing
         #expect(try parse(Self.sample) == Self.expected)
     }
 
+    @Test func theLanguageIsWrittenOnlyWhenPicked() throws {
+        #expect(try parse(Self.sample).language == .system)
+        #expect(!String(decoding: Self.expected.encoded(), as: UTF8.self).contains("language"))
+        let picked = ConfigFile(rules: Self.expected.rules, language: .english)
+        #expect(String(decoding: picked.encoded(), as: UTF8.self).contains(#""language" : "en""#))
+        #expect(try ConfigFile.parse(picked.encoded()) == picked)
+        #expect(picked.replacing(rules: []).language == .english)
+    }
+
+    @Test func anUnknownLanguageIsRefused() {
+        #expect(throws: ConfigFileError.unknownValue(at: "language", value: "fr")) {
+            try parse(#"{"version": 1, "rules": [], "language": "fr"}"#)
+        }
+    }
+
     @Test func writesWhatItReads() throws {
         #expect(try ConfigFile.parse(Self.expected.encoded()) == Self.expected)
     }

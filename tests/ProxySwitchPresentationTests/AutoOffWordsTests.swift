@@ -19,8 +19,8 @@ import Testing
 
     @Test func remainingTimeIsWordedInBothLanguages() {
         let words = { (minutes: Int) in
-            (Language.$current.withValue(.korean) { Copy.autoOffRemaining(minutes: minutes, at: "T") },
-             Language.$current.withValue(.english) { Copy.autoOffRemaining(minutes: minutes, at: "T") })
+            (Language.$bound.withValue(.korean) { Copy.autoOffRemaining(minutes: minutes, at: "T") },
+             Language.$bound.withValue(.english) { Copy.autoOffRemaining(minutes: minutes, at: "T") })
         }
         #expect(words(72) == ("1시간 12분 뒤 꺼져요 · T", "Turns off in 1 hr 12 min · T"))
         #expect(words(60) == ("1시간 뒤 꺼져요 · T", "Turns off in 1 hr · T"))
@@ -29,11 +29,11 @@ import Testing
     }
 
     @Test func choicesAreWordedInBothLanguages() {
-        let korean = Language.$current.withValue(.korean) { AutoOffSetting.choices.map(Copy.autoOffChoice) }
-        let english = Language.$current.withValue(.english) { AutoOffSetting.choices.map(Copy.autoOffChoice) }
+        let korean = Language.$bound.withValue(.korean) { AutoOffSetting.choices.map(Copy.autoOffChoice) }
+        let english = Language.$bound.withValue(.english) { AutoOffSetting.choices.map(Copy.autoOffChoice) }
         #expect(korean == ["끄지 않음", "30분 뒤", "1시간 뒤", "2시간 뒤", "4시간 뒤", "8시간 뒤"])
         #expect(english == ["Never", "After 30 minutes", "After 1 hour", "After 2 hours", "After 4 hours", "After 8 hours"])
-        #expect(Language.$current.withValue(.english) { Copy.autoOffDone(at: "T") } == "Turned off automatically at T")
-        #expect(Language.$current.withValue(.korean) { Copy.autoOffDone(at: "T") } == "T에 자동으로 꺼졌어요")
+        #expect(Language.$bound.withValue(.english) { Copy.autoOffDone(at: "T") } == "Turned off automatically at T")
+        #expect(Language.$bound.withValue(.korean) { Copy.autoOffDone(at: "T") } == "T에 자동으로 꺼졌어요")
     }
 }

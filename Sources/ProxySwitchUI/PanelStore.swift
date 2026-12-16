@@ -22,6 +22,7 @@ public protocol PanelActions: AnyObject {
     func setLaunchAtLogin(_ on: Bool)
     func setShowRuleCount(_ on: Bool)
     func setAutoOff(_ setting: AutoOffSetting)
+    func setLanguage(_ choice: LanguageChoice)
     func chooseImportFile()
     func confirmImport()
     func export(omitHeaderValues: Bool)
@@ -51,6 +52,9 @@ public struct SettingsState: Equatable, Sendable {
     public var launchNeedsApproval = false
     public var showRuleCount = false
     public var autoOff: AutoOffSetting = .never
+    /// The settings file's pick, as the Controller last reported it.
+    public var language: LanguageChoice = .system
+    public var languageFailure: String?
     public var cliFolder: String?
     public var cliMessage: String?
     public var cliShellLine: String?

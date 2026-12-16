@@ -44,7 +44,7 @@ extension Controller {
 
     func rulesChanged() async -> Result<Void, ControlError> {
         guard power == .on else { return .success(()) }
-        let effective = ConfigFile(rules: config.rules + (project?.rules ?? []))
+        let effective = config.replacing(rules: config.rules + (project?.rules ?? []))
         let book: RuleBook
         switch check(effective) {
         case .success(let checked): book = checked

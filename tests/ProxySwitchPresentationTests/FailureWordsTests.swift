@@ -22,8 +22,8 @@ import Testing
 
     @Test func everyEngineFailureIsWordedInEnglishToo() {
         for failure in RequestFailure.allCases {
-            let english = Language.$current.withValue(.english) { Copy.logFailure(failure.rawValue) }
-            let korean = Language.$current.withValue(.korean) { Copy.logFailure(failure.rawValue) }
+            let english = Language.$bound.withValue(.english) { Copy.logFailure(failure.rawValue) }
+            let korean = Language.$bound.withValue(.korean) { Copy.logFailure(failure.rawValue) }
             #expect(!LanguageWordsTests.hasHangul(english), "\(failure): \(english)")
             #expect(LanguageWordsTests.hasHangul(korean), "\(failure): \(korean)")
         }

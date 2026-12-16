@@ -28,7 +28,7 @@ import Testing
 
     @Test(arguments: [Language.korean, .english])
     func theSummaryNamesTheGroupsWithAnyRuleOn(_ language: Language) {
-        Language.$current.withValue(language) {
+        Language.$bound.withValue(language) {
             let groups = [RuleGroups.Group(name: "local", ruleCount: 2, enabledCount: 2),
                           RuleGroups.Group(name: "staging", ruleCount: 2, enabledCount: 1),
                           RuleGroups.Group(name: "qa", ruleCount: 1, enabledCount: 0)]

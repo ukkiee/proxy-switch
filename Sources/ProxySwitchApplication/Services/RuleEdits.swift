@@ -132,7 +132,7 @@ public enum RuleEdits {
                !plan.duplicates.isEmpty {
                 rules[index].enabled = true
                 if let note = again.note { rules[index].note = note }
-                return (ConfigFile(rules: rules), rules[index], .alreadyPresent)
+                return (config.replacing(rules: rules), rules[index], .alreadyPresent)
             }
             id = rules[index].id
             rules.remove(at: index)
@@ -150,7 +150,7 @@ public enum RuleEdits {
             if !plan.duplicates.isEmpty, replacedIndex == nil || existing.name == rule.name {
                 rules[index].enabled = true
                 if let note = rule.note { rules[index].note = note }
-                return (ConfigFile(rules: rules), rules[index], .alreadyPresent)
+                return (config.replacing(rules: rules), rules[index], .alreadyPresent)
             }
             if let conflict = plan.conflicts.first {
                 throw ControlError(.ruleConflict, conflict.reason == .nameTaken ? "another rule has this name" : "another rule has this pattern with a different target or options",
@@ -159,10 +159,10 @@ public enum RuleEdits {
         }
         if let replacedIndex {
             rules.insert(rule, at: replacedIndex)
-            return (ConfigFile(rules: rules), rule, .replaced)
+            return (config.replacing(rules: rules), rule, .replaced)
         }
         rules.append(rule)
-        return (ConfigFile(rules: rules), rule, .added)
+        return (config.replacing(rules: rules), rule, .added)
     }
 
     /// The one rule `reference` names: an id, a name, or a pattern written

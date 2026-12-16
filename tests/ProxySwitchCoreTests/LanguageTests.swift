@@ -1,6 +1,6 @@
 import Foundation
-import ProxySwitchCore
 import Testing
+@testable import ProxySwitchCore
 
 @Suite struct LanguageTests {
     @Test(arguments: [
@@ -16,6 +16,12 @@ import Testing
     ])
     func theFirstPreferredLanguageDecides(preferred: [String], expected: Language) {
         #expect(Language(preferredLanguages: preferred) == expected)
+    }
+
+    @Test func aBoundLanguageComesFirstThenTheSettingsThenTheSystem() {
+        #expect(Language.resolve(bound: .english, chosen: .korean, system: .korean) == .english)
+        #expect(Language.resolve(bound: nil, chosen: .english, system: .korean) == .english)
+        #expect(Language.resolve(bound: nil, chosen: nil, system: .korean) == .korean)
     }
 
     @Test func eachLanguagePicksItsOwnWords() {

@@ -177,7 +177,7 @@ public actor Controller {
         let timer = autoOff.map { AutoOffStatus(length: $0.length, deadline: $0.deadline, remaining: max(.zero, $0.deadline - now)) }
         return ControllerStatus(power: power, problem: problem, engine: engine, rules: config.rules, projectRules: project,
                                 configIssue: configIssue, notices: notices, revision: revision, autoOff: timer, turnedOffByTimer: turnedOffByTimer,
-                                phone: phoneStatus(), phoneEnded: phoneEnded)
+                                phone: phoneStatus(), phoneEnded: phoneEnded, language: config.language)
     }
 
     func setPower(_ state: PowerState, problem: Problem? = nil) {

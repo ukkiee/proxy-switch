@@ -58,7 +58,7 @@ import Testing
     @Test func theSettingsNoteNamesTheMovedFileAndTheRefusedRule() {
         let read = ConfigRead.invalid(.invalidRules([RuleProblem(index: 1, id: "wide", reason: .pattern(.wildcardTooBroad("*.localhost")))]))
         let issue = ConfigIssue(kind: .setAside, detail: "x", movedTo: "/s/settings.json.bad-2", read: read)
-        Language.$current.withValue(.korean) {
+        Language.$bound.withValue(.korean) {
             let text = Copy.configIssue(issue)
             #expect(text.contains("/s/settings.json.bad-2"))
             #expect(text.contains("규칙 wide: " + Copy.patternError(.wildcardTooBroad("*.localhost"))))

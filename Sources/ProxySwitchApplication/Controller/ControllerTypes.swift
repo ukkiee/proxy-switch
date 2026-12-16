@@ -209,10 +209,14 @@ public struct ControllerStatus: Equatable, Sendable {
     public var phone: PhoneStatus?
     /// Why the phone connection closed on its own, until it is turned on or off again.
     public var phoneEnded: PhoneEnd?
+    /// The settings file's language. The app follows it; pxs prints English.
+    public var language: LanguageChoice
 
     public init(power: PowerState, problem: Problem? = nil, engine: EngineInfo? = nil, rules: [Rule], projectRules: ProjectRules? = nil,
                 configIssue: ConfigIssue? = nil, notices: [Notice] = [], revision: Int = 0, autoOff: AutoOffStatus? = nil,
-                turnedOffByTimer: Bool = false, phone: PhoneStatus? = nil, phoneEnded: PhoneEnd? = nil) {
+                turnedOffByTimer: Bool = false, phone: PhoneStatus? = nil, phoneEnded: PhoneEnd? = nil,
+                language: LanguageChoice = .system) {
+        self.language = language
         self.phone = phone
         self.phoneEnded = phoneEnded
         self.revision = revision
