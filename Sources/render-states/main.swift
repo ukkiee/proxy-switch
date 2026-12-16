@@ -291,6 +291,9 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "06-problem-trust-lost") {
         panel(Fake.status(.off), certificate: .incomplete([.sslTrustMissing]))
     },
+    // A CA in its last days: a calm line with the way to renew; the icon stays as it is.
+    RenderCase(name: "06a-certificate-expiring") { panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) },
+    RenderCase(name: "06b-certificate-expiring-within-a-day") { panel(Fake.status(.off), certificate: .expiringSoon(daysLeft: 0)) },
     RenderCase(name: "07-add") {
         panel(Fake.status(.off)) { store in
             store.openAdd()
@@ -451,6 +454,13 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on)) { store in
             store.openSettings()
             store.settings.language = Language.current == .korean ? .korean : .english
+            store.settings.cliFolder = "~/.local/bin"
+        }
+    },
+    // The expiry notice's renew button opens settings with the confirmation.
+    RenderCase(name: "10c-settings-certificate-renew", height: .underCap) {
+        panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) { store in
+            store.openCertificateRenewal()
             store.settings.cliFolder = "~/.local/bin"
         }
     },

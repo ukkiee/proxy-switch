@@ -85,6 +85,13 @@ public struct AppSituation: Equatable, Sendable {
         return gaps.contains(.caExpired) && !gaps.contains(.caCertificateMissing)
     }
 
+    /// Whole days left on a CA that still works, inside the notice period.
+    /// Not a problem: the icon and turning on ignore it.
+    public var certificateExpiringDays: Int? {
+        guard case .expiringSoon(let days)? = certificate else { return nil }
+        return days
+    }
+
     /// What is wrong with the certificate, worded, when something is.
     public var certificateProblem: Copy.ProblemText? {
         if trustLost { return Copy.trustLost }
@@ -126,6 +133,8 @@ public struct HeaderModel: Equatable, Sendable {
     public let projectLine: String?
     /// The phone connection while it is on, or why it closed on its own.
     public let phoneLine: String?
+    /// The CA's coming end, worded; the panel offers making a new one beside it.
+    public let certificateExpiryLine: String?
 
     public init(_ situation: AppSituation) {
         let status = situation.status
@@ -134,6 +143,7 @@ public struct HeaderModel: Equatable, Sendable {
         configIssue = status.configIssue.map { Copy.configIssue($0) }
         projectLine = status.projectRules.map { Copy.projectRules(count: $0.rules.count, path: $0.path) }
         phoneLine = status.phone.map { Copy.phoneOnLine(devices: $0.devices.count) } ?? status.phoneEnded.map(Copy.phoneEnded)
+        certificateExpiryLine = situation.certificateExpiringDays.map(Copy.certificateExpiring)
         switch status.power {
         case .problem:
             problem = status.problem.map(Copy.problem)

@@ -34,6 +34,9 @@ public protocol PanelActions: AnyObject {
     func confirmImport()
     func export(omitHeaderValues: Bool)
     func removeCertificate()
+    /// A new CA in place of one that still works, in the onboarding window,
+    /// which stays open through the password prompts.
+    func renewCertificate()
     func openOnboarding()
     func installCLI()
     func uninstallCLI()
@@ -117,6 +120,7 @@ public final class PanelStore {
     public var logFailure: String?
     public var confirmingExport = false
     public var confirmingCertificateRemoval = false
+    public var confirmingCertificateRenewal = false
     /// When the running auto-off timer ends, on the wall clock.
     public var autoOffEndsAt: Date?
     /// When the timer turned routing off, until the panel has shown it and
@@ -180,6 +184,13 @@ public final class PanelStore {
         settings.exportMessage = nil
         settings.cliMessage = nil
         navigation.push(.settings)
+    }
+
+    /// Settings with the renewal's confirmation open, from the main screen's expiry notice.
+    public func openCertificateRenewal() {
+        openSettings()
+        confirmingCertificateRemoval = false
+        confirmingCertificateRenewal = true
     }
 
     /// A failed phone action, shown on the phone screen.
@@ -250,6 +261,7 @@ public final class PanelStore {
     public func back() {
         confirmingExport = false
         confirmingCertificateRemoval = false
+        confirmingCertificateRenewal = false
         navigation.pop()
     }
 

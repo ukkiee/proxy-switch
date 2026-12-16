@@ -368,7 +368,7 @@ struct MainScreen: View {
 }
 
 /// The problem, the settings file's trouble, project rules, the auto-off
-/// timer and a failed action, above the rules. Scrolls past
+/// timer, the certificate's coming end and a failed action, above the rules. Scrolls past
 /// `PanelLook.noticesMaxHeight`.
 struct NoticesView: View {
     @Bindable var store: PanelStore
@@ -377,7 +377,7 @@ struct NoticesView: View {
         let header = store.header
         let timerEndsAt = header.isOn ? store.autoOffEndsAt : nil
         if header.problem != nil || header.configIssue != nil || header.projectLine != nil || header.phoneLine != nil || store.actionFailure != nil
-            || timerEndsAt != nil || store.autoOffEndedAt != nil {
+            || timerEndsAt != nil || store.autoOffEndedAt != nil || header.certificateExpiryLine != nil {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if let problem = header.problem {
@@ -418,6 +418,18 @@ struct NoticesView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let expiry = header.certificateExpiryLine {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Label(expiry, systemImage: "calendar.badge.clock")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            Button(Copy.certificateRenew) { store.openCertificateRenewal() }
+                                .font(.caption)
+                                .controlSize(.small)
+                        }
                     }
                     if let failure = store.actionFailure {
                         Label(failure, systemImage: "exclamationmark.circle")

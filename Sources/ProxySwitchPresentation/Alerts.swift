@@ -29,8 +29,8 @@ public enum AppAlert: Equatable, Sendable {
 
 public enum AlertPicker {
     /// What changed from `previous` to `current` that is worth a notification.
-    /// `removingCertificate`: the person asked to remove it, so its trust
-    /// going away is no news. Trust already gone at launch (no previous
+    /// `removingCertificate`: the person asked to remove or replace it, so
+    /// its trust going away is no news. Trust already gone at launch (no previous
     /// reading), or never there (onboarding not finished), is shown by the
     /// icon and the onboarding window, not posted.
     public static func alerts(from previous: AppSituation?, to current: AppSituation, removingCertificate: Bool) -> [AppAlert] {
@@ -43,7 +43,7 @@ public enum AlertPicker {
         for notice in leftovers.dropFirst(before) {
             alerts.append(.leftoverRestored(services: notice.services, remaining: notice.remaining))
         }
-        if current.trustLost, !removingCertificate, previous?.certificate == .ready {
+        if current.trustLost, !removingCertificate, previous?.certificate?.isUsable == true {
             alerts.append(.trustLost)
         }
         return alerts

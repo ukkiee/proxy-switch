@@ -122,6 +122,22 @@ public enum Copy {
     public static var caExpired: ProblemText {
         ProblemText(cause: t("인증서 기간이 끝났어요", "The certificate has expired"), action: t("설정에서 인증서를 다시 만들어 주세요", "Create a new certificate in Settings"))
     }
+    /// The panel's notice for a CA in its last days (`CertificateStatus.expiringSoon`).
+    public static func certificateExpiring(_ daysLeft: Int) -> String {
+        t("인증서가 \(expiryWhen(daysLeft)) 만료돼요", "The certificate expires \(expiryWhen(daysLeft))")
+    }
+    /// The same, as the settings screen's certificate status.
+    public static func certificateExpiringStatus(_ daysLeft: Int) -> String {
+        t("\(expiryWhen(daysLeft)) 만료돼요", "Expires \(expiryWhen(daysLeft))")
+    }
+    /// Days are whole 24-hour spans counted down, so 0 is under a day left.
+    private static func expiryWhen(_ daysLeft: Int) -> String {
+        switch daysLeft {
+        case ...0: t("24시간 안에", "within 24 hours")
+        case 1: t("하루 뒤", "in 1 day")
+        default: t("\(daysLeft)일 뒤", "in \(daysLeft) days")
+        }
+    }
 
     public static func configIssue(_ kind: ConfigIssue.Kind) -> String {
         switch kind {
@@ -519,6 +535,11 @@ public enum Copy {
           "Removing the certificate turns off the proxy. To turn it on again, you’ll need to install a new certificate.")
     }
     public static var certificateRemoved: String { t("인증서를 제거했어요", "Certificate removed") }
+    public static var certificateRenew: String { t("새로 만들기", "Renew") }
+    public static var certificateRenewConfirm: String {
+        t("새 인증서를 만들고 지금 인증서는 지워요. 되돌릴 수 없어요. 이 인증서를 설치한 휴대폰에는 새 인증서를 다시 설치해야 해요. 바꾸는 동안 프록시가 꺼지니 끝나면 다시 켜 주세요.",
+          "This makes a new certificate and deletes the current one. It can’t be undone. Phones that installed this certificate need the new one installed again. The proxy turns off while it changes, so turn it on again afterwards.")
+    }
     public static func certificateRemoveFailed(_ reason: String) -> String {
         t("인증서를 다 제거하지 못했어요. 파일은 그대로 두었으니 다시 시도해 주세요: \(reason)",
           "Couldn’t fully remove the certificate. Its files were kept, so try again: \(reason)")

@@ -120,7 +120,7 @@ extension Controller {
     func certificateRefusal() -> ControlError? {
         if certificateChanging { return Self.certificateChangingError }
         switch certificates.status() {
-        case .ready:
+        case .ready, .expiringSoon:
             return nil
         case .incomplete(let gaps):
             return ControlError(.onboardingIncomplete, "certificate onboarding is not finished",

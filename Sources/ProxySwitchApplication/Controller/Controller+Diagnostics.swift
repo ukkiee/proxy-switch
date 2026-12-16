@@ -50,7 +50,9 @@ extension Controller {
         await serial {
             var report: [String: JSONValue] = [:]
             switch certificates.status() {
-            case .ready: report["certificates"] = .object(["ready": .bool(true)])
+            case .ready: report["certificates"] = .object(["ready": .bool(true), "expiringSoon": .bool(false)])
+            case .expiringSoon(let days):
+                report["certificates"] = .object(["ready": .bool(true), "expiringSoon": .bool(true), "daysLeft": .int(days)])
             case .incomplete(let gaps): report["certificates"] = .object(["ready": .bool(false), "gaps": .array(gaps.map { .string($0.rawValue) })])
             case .unreadable(let reason): report["certificates"] = .object(["ready": .bool(false), "error": .string(reason)])
             }

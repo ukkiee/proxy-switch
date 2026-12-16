@@ -651,6 +651,15 @@ final class AppModel: PanelActions {
         }
     }
 
+    func renewCertificate() {
+        store.confirmingCertificateRenewal = false
+        // The old CA's trust goes before the new one's arrives: no news.
+        removingCertificate = true
+        panel?.close()
+        showOnboarding(at: .certificate)
+        onboarding?.renewCertificate { [weak self] in self?.removingCertificate = false }
+    }
+
     func openOnboarding() {
         panel?.close()
         let finished = defaults.bool(forKey: Self.onboardingFinishedKey)
@@ -688,7 +697,7 @@ final class AppModel: PanelActions {
                                               certificateChanged: { [weak self] in self?.refreshCertificate() },
                                               copy: { [weak self] text in self?.copy(text) })
         }
-        onboarding?.show(at: step, certificateReady: inspector.status() == .ready)
+        onboarding?.show(at: step, certificateReady: inspector.status().isUsable)
     }
 }
 

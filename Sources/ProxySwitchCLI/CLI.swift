@@ -562,6 +562,8 @@ public enum PXSCLI {
             }
         case "status", "off":
             environment.out(statusLine(result["status"] ?? result))
+        case "doctor":
+            environment.out(result.pretty() + (certificateExpiryLine(result["certificates"] ?? .null).map { "\n" + $0 } ?? ""))
         case "on":
             environment.out(statusLine(result))
             for scope in result["projectScopes"]?.array ?? [] { environment.out("project: " + RuleScopeText.line(scope)) }
@@ -626,6 +628,14 @@ public enum PXSCLI {
         for scope in list("removed") { lines.append("\(verb.2) (--replace): " + RuleScopeText.line(scope)) }
         lines.append("\(applied ? "" : "preview: ")added \(list("added").count), skipped \(list("duplicates").count) duplicates, \(list("conflicts").count) conflicts")
         return lines.joined(separator: "\n")
+    }
+
+    /// The doctor's certificate reading worded, when the CA is close to its end.
+    static func certificateExpiryLine(_ certificates: JSONValue) -> String? {
+        guard certificates["expiringSoon"]?.bool == true, let days = certificates["daysLeft"]?.int else { return nil }
+        let when = days == 0 ? "within 24 hours" : days == 1 ? "in 1 day" : "in \(days) days"
+        return "certificate expires \(when); make a new one with Renew in the Proxy Switch panel."
+            + " Phones that trust it need the new one installed again"
     }
 
     static func statusLine(_ status: JSONValue) -> String {

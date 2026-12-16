@@ -12,12 +12,12 @@ public enum OnboardingPlan {
     /// certificate step.
     public static func firstStep(certificate: CertificateStatus, finishedBefore: Bool) -> OnboardingStep? {
         guard finishedBefore else { return .intro }
-        return certificate == .ready ? nil : .certificate
+        return certificate.isUsable ? nil : .certificate
     }
 
-    /// The certificate step is required: only a ready certificate moves on.
+    /// The certificate step is required: only a usable certificate moves on.
     public static func canLeaveCertificate(_ status: CertificateStatus) -> Bool {
-        status == .ready
+        status.isUsable
     }
 
     /// What opening the app again (Finder, `open`) does while it runs. The

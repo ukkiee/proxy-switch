@@ -49,6 +49,36 @@ import Testing
         #expect(CertificateInspector(fileSystem: LocalFileSystem(), trust: FakeTrust(answer: .trustedForSSL), paths: fresh).status() == .ready)
     }
 
+    /// The fixture's notValidAfter, read off the certificate itself.
+    static let fixtureEnd = ISO8601DateFormatter().date(from: "2126-11-20T10:44:59Z")!
+    static let day: TimeInterval = 24 * 3600
+
+    func status(at now: Date, trust: TrustLookup = .trustedForSSL) -> CertificateStatus {
+        let fs = FakeFileSystem()
+        fs.put(paths.caKey, "key")
+        fs.put(paths.caCertificate, testCertificatePEM)
+        return CertificateInspector(fileSystem: fs, trust: FakeTrust(answer: trust), paths: paths, now: { now }).status()
+    }
+
+    // Days are whole 24-hour spans left, counted down: thirty days and some
+    // hours is still thirty, so the notice starts under 31 days.
+    @Test func theLastThirtyDaysAreExpiringSoonWithTheDaysLeft() {
+        let end = Self.fixtureEnd, day = Self.day
+        #expect(status(at: end - 31 * day) == .ready)
+        #expect(status(at: end - 31 * day + 60) == .expiringSoon(daysLeft: 30))
+        #expect(status(at: end - 30 * day) == .expiringSoon(daysLeft: 30))
+        #expect(status(at: end - day) == .expiringSoon(daysLeft: 1))
+        #expect(status(at: end - 60) == .expiringSoon(daysLeft: 0))
+        #expect(status(at: end) == .incomplete([.caExpired]))
+        #expect(status(at: end + day) == .incomplete([.caExpired]))
+        #expect(status(at: end - day).isUsable && !status(at: end).isUsable)
+    }
+
+    // A missing piece is what needs doing; the coming end waits behind it.
+    @Test func aGapHidesTheComingEnd() {
+        #expect(status(at: Self.fixtureEnd - Self.day, trust: .inKeychainWithoutSSLTrust) == .incomplete([.sslTrustMissing]))
+    }
+
     /// Reads this Mac's keychain (no writes): a CA made just now is not in it.
     @Test func keychainReaderFindsNothingForAFreshCA() throws {
         let folder = shortTemporaryFolder() + "/ca"
