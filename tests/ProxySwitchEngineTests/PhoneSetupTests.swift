@@ -180,28 +180,42 @@ import Testing
         }
     }
 
-    /// A connection that ends inside the handshake says nothing about the
-    /// certificate; a client that refuses it does. Same handlers, same order
-    /// as a phone's tunnel in the engine.
-    @Test func aConnectionThatEndsMidHandshakeIsNoHTTPSFailure() async throws {
+    /// Apple's TLS stack refuses a certificate it does not trust by closing
+    /// the connection after the server's first flight, with no alert. On a
+    /// phone that has not had https work yet, that is a failure the page
+    /// explains; once one handshake worked, a dropped connection changes
+    /// nothing. Same handlers, same order as a phone's tunnel in the engine.
+    @Test func aConnectionThatEndsMidHandshakeIsAnHTTPSFailureUntilOneWorks() async throws {
+        let device = "127.0.0.1"
         let access = PhoneAccess()
-        access.reset(devices: ["127.0.0.1"], labels: [:], token: nil, lifetime: nil)
+        access.reset(devices: [device], labels: [:], token: nil, lifetime: nil)
+        access.note(.pac, from: device)
         let ca = try TestCA.make()
-        let tunnel = try await WatchedTunnel.start(access: access, device: "127.0.0.1", tls: try ca.serverContext(for: "secure.test"))
+        let tunnel = try await WatchedTunnel.start(access: access, device: device, tls: try ca.serverContext(for: "secure.test"))
+        func page() -> String {
+            PhonePage.setup(pacURL: PageTests.pac, platform: .iOS, progress: access.progress(of: device), nonce: "ab").html
+        }
 
-        // The first bytes of a TLS record, then the connection goes.
-        let dropped = try await TestClient.connect(port: tunnel.port)
-        try await dropped.send(bytes: [0x16, 0x03, 0x01])
-        await dropped.close()
+        try await HandshakeDropper.run(port: tunnel.port, serverName: "secure.test")
         try await tunnel.waitForCloses(1)
-        #expect(access.progress(of: "127.0.0.1").tls == PhoneProgress.TLS.none)
+        #expect(access.progress(of: device).tls == .failed)
+        #expect(page().contains("<div id=\"tls-failed\" class=\"trouble\">"))
 
-        let stranger = try TestCA.make()
-        let refusing = try await TestClient.connect(port: tunnel.port)
-        try await refusing.startTLS(trusting: [stranger.root], serverName: "secure.test")
+        let trusting = try await TestClient.connect(port: tunnel.port)
+        try await trusting.startTLS(trusting: [ca.root], serverName: "secure.test")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while access.progress(of: device).tls != .ok, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(access.progress(of: device).tls == .ok)
+        await trusting.close()
         try await tunnel.waitForCloses(2)
-        #expect(access.progress(of: "127.0.0.1").tls == PhoneProgress.TLS.failed)
-        await refusing.close()
+
+        try await HandshakeDropper.run(port: tunnel.port, serverName: "secure.test")
+        try await tunnel.waitForCloses(3)
+        #expect(access.progress(of: device).tls == .ok)
+        #expect(page().contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
+        #expect(page().contains("<div id=\"finished\" class=\"finished\">"))
         await tunnel.stop()
     }
 
@@ -425,6 +439,41 @@ final class WatchedTunnel: Sendable {
 
     func stop() async {
         try? await server.close()
+    }
+}
+
+/// A TLS client that starts a handshake and closes the TCP connection as
+/// soon as the server's first flight arrives, without sending an alert.
+enum HandshakeDropper {
+    static func run(port: Int, serverName: String) async throws {
+        let context = try NIOSSLContext(configuration: .makeClientConfiguration())
+        let channel = try await ClientBootstrap(group: group)
+            .channelInitializer { channel in
+                do {
+                    let operations = channel.pipeline.syncOperations
+                    // First in the pipeline: it sees the server's bytes before
+                    // TLS does, and its close never passes through TLS.
+                    try operations.addHandler(CloseOnFirstRead())
+                    try operations.addHandler(try NIOSSLClientHandler(context: context, serverHostname: serverName))
+                    return channel.eventLoop.makeSucceededVoidFuture()
+                } catch {
+                    return channel.eventLoop.makeFailedFuture(error)
+                }
+            }
+            .connect(host: "127.0.0.1", port: port).get()
+        try await channel.closeFuture.get()
+    }
+
+    private final class CloseOnFirstRead: ChannelInboundHandler {
+        typealias InboundIn = ByteBuffer
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            context.close(promise: nil)
+        }
+
+        func errorCaught(context: ChannelHandlerContext, error: Error) {
+            context.close(promise: nil)
+        }
     }
 }
 
