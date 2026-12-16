@@ -650,7 +650,7 @@ public enum PXSCLI {
             default: return "phone off"
             }
         }
-        let devices = phone["devices"]?.array?.compactMap(\.string) ?? []
+        let devices = phone["deviceDetails"]?.array?.compactMap(deviceText) ?? phone["devices"]?.array?.compactMap(\.string) ?? []
         var lines = [phone["state"]?.string == PhoneStatus.State.waiting.rawValue
             ? "phone on · waiting: no rule routes anything, so nothing listens yet"
             : "phone on · \(phone["address"]?.string ?? ""):\(phone["port"]?.int ?? 0)"]
@@ -658,6 +658,16 @@ public enum PXSCLI {
         lines.append(devices.isEmpty ? "no devices yet; open Settings → Phone in the Proxy Switch panel and scan the QR code"
             : "devices: " + devices.joined(separator: ", "))
         return lines.joined(separator: "\n")
+    }
+
+    /// "Android (Pixel 8) · 192.168.0.47" from one of the phone JSON's
+    /// `deviceDetails`, or the address alone when its kind is not known.
+    static func deviceText(_ detail: JSONValue) -> String? {
+        guard let address = detail["address"]?.string else { return nil }
+        guard let kind = detail["kind"]?.string.flatMap(PhoneDeviceLabel.Kind.init(rawValue:)),
+              let name = PhoneDeviceLabel(kind: kind, model: detail["model"]?.string).name
+        else { return address }
+        return name + " · " + address
     }
 
     /// "staging · on · 3 rules", from the socket's group JSON.

@@ -363,12 +363,21 @@ final class FakeHTTP: HTTPClient, Sendable {
         var address: String
         var port: Int
         var devices: [String]
+        var labels: [String: PhoneDeviceLabel] = [:]
         var token: String?
     }
 
     init(network: FakeNetworkSetup, launcher: FakeLauncher) {
         self.network = network
         self.launcher = launcher
+    }
+
+    /// The phone at `device` opens its setup page on the engine at `enginePort`.
+    func label(enginePort: Int, device: String, _ label: PhoneDeviceLabel) {
+        phones.with { phones in
+            guard phones[enginePort]?.devices.contains(device) == true else { return }
+            phones[enginePort]?.labels[device] = label
+        }
     }
 
     var reloads: Int { requests.get.filter { $0.method == "POST" && $0.url.path.hasSuffix("/reload") }.count }
@@ -389,7 +398,7 @@ final class FakeHTTP: HTTPClient, Sendable {
         func state() -> HTTPReply {
             let phone = phones.get[enginePort]
             let body = PhoneState(open: phone != nil, address: phone?.address, port: phone?.port, devices: phone?.devices ?? [],
-                                  pairingPending: phone?.token != nil)
+                                  labels: phone?.labels ?? [:], pairingPending: phone?.token != nil)
             return HTTPReply(status: 200, body: try! JSONEncoder().encode(body))
         }
         switch (request.method, request.url.lastPathComponent) {
@@ -404,7 +413,8 @@ final class FakeHTTP: HTTPClient, Sendable {
             if takenPhonePorts.get.contains(open.port) || heldByOtherEngine {
                 return HTTPReply(status: 409, body: Data(#"{"error":"portInUse"}"#.utf8))
             }
-            phones.with { $0[enginePort] = FakePhone(address: open.address, port: open.port, devices: open.devices, token: open.pairingToken) }
+            phones.with { $0[enginePort] = FakePhone(address: open.address, port: open.port, devices: open.devices,
+                                                   labels: open.labels.filter { open.devices.contains($0.key) }, token: open.pairingToken) }
             return state()
         case ("DELETE", "phone"):
             phones.with { $0[enginePort] = nil }
@@ -415,7 +425,10 @@ final class FakeHTTP: HTTPClient, Sendable {
             return state()
         case ("POST", PhoneLink.adminRevokeComponent):
             let revoke = try! JSONDecoder().decode(PhoneRevokeRequest.self, from: request.body ?? Data())
-            phones.with { $0[enginePort]?.devices.removeAll { $0 == revoke.device } }
+            phones.with {
+                $0[enginePort]?.devices.removeAll { $0 == revoke.device }
+                $0[enginePort]?.labels[revoke.device] = nil
+            }
             return state()
         default:
             return HTTPReply(status: 404, body: Data())

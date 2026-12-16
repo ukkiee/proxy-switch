@@ -130,6 +130,48 @@ import Testing
         #expect(status.phoneEnded == nil)
     }
 
+    /// What a device showed on its setup page lives in the engine's memory
+    /// only, so it moves to the new engine with the devices.
+    @Test func aRuleChangeThatRestartsTheEngineKeepsWhatEachDeviceIs() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        let url = try await rig.controller.phonePairing().get()
+        let first = try #require(rig.launcher.last)
+        #expect(rig.http.pair(enginePort: first.ready!.port, token: String(url.split(separator: "/").last!), device: "192.168.1.30"))
+        let pixel = PhoneDeviceLabel(kind: .android, model: "Pixel 8")
+        rig.http.label(enginePort: first.ready!.port, device: "192.168.1.30", pixel)
+        await rig.controller.refreshPhone()
+        #expect(await rig.controller.status().phone?.labels == ["192.168.1.30": pixel])
+
+        _ = try await rig.controller.map(mapRequest("api.example.com", "4000")).get()
+        let second = try #require(rig.launcher.last)
+        #expect(first.process.hasEnded)
+        let put = try #require(Self.phoneRequests(rig).last { $0.method == "PUT" && $0.url.port == second.ready?.port })
+        let body = try JSONDecoder().decode(PhoneOpenRequest.self, from: try #require(put.body))
+        #expect(body.labels == ["192.168.1.30": pixel])
+        #expect(await rig.controller.status().phone?.labels == ["192.168.1.30": pixel])
+
+        _ = try await rig.controller.phoneDisconnect("192.168.1.30").get()
+        #expect(await rig.controller.status().phone?.labels == [:])
+    }
+
+    /// `devices` keeps its shape; `deviceDetails` adds the kind and model
+    /// of each, in the same order, and only the address for one not known.
+    @Test func theJSONAddsEachDevicesKindNextToTheAddressList() {
+        let phone = PhoneStatus(state: .open, address: "192.168.1.20", port: 9117, devices: ["192.168.1.30", "192.168.1.31", "192.168.1.32"],
+                                labels: ["192.168.1.30": PhoneDeviceLabel(kind: .iPhone, model: nil),
+                                         "192.168.1.32": PhoneDeviceLabel(kind: .android, model: "Pixel 8"),
+                                         "192.168.1.99": PhoneDeviceLabel(kind: .iPad, model: nil)])
+        #expect(phone.json["devices"] == .array([.string("192.168.1.30"), .string("192.168.1.31"), .string("192.168.1.32")]))
+        #expect(phone.json["deviceDetails"] == .array([
+            .object(["address": .string("192.168.1.30"), "kind": .string("iPhone")]),
+            .object(["address": .string("192.168.1.31")]),
+            .object(["address": .string("192.168.1.32"), "kind": .string("android"), "model": .string("Pixel 8")]),
+        ]))
+        #expect(phone.labels.keys.sorted() == ["192.168.1.30", "192.168.1.32"])
+    }
+
     @Test func aPortTakenDuringARestartEndsThePhoneConnectionAndSaysSo() async throws {
         let rig = Rig()
         try await Self.on(rig)

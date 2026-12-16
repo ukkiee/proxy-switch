@@ -92,10 +92,11 @@ enum Fake {
     }
 
     /// `status` with the phone connection on, at a made-up LAN address.
-    static func phone(_ status: ControllerStatus, devices: [String], pairing: Bool = false, state: PhoneStatus.State = .open) -> ControllerStatus {
+    static func phone(_ status: ControllerStatus, devices: [String], labels: [String: PhoneDeviceLabel] = [:], pairing: Bool = false,
+                      state: PhoneStatus.State = .open) -> ControllerStatus {
         var with = status
         let token = String(repeating: "7f", count: PhoneLink.tokenBytes)
-        with.phone = PhoneStatus(state: state, address: "192.168.0.10", port: PhoneLink.defaultPort, devices: devices,
+        with.phone = PhoneStatus(state: state, address: "192.168.0.10", port: PhoneLink.defaultPort, devices: devices, labels: labels,
                                  pairURL: pairing ? PhoneLink.pairURL(address: "192.168.0.10", port: PhoneLink.defaultPort, token: token) : nil,
                                  pairingRemaining: pairing ? PhoneLink.pairingLifetime : nil)
         return with
@@ -440,10 +441,24 @@ func allCases() -> [RenderCase] { [
     // action above, and the warning a wildcard passthrough rule adds.
     RenderCase(name: "19a-phone-on", height: .underCap) {
         let wide = Rule(id: "r-5", match: .pattern("*.internal.example.com", stripPath: false), target: .passthrough)
-        return panel(Fake.phone(Fake.status(.on, rules: Fake.rules + [wide]), devices: ["192.168.0.31", "192.168.0.47"], pairing: true)) { store in
+        let labels = ["192.168.0.31": PhoneDeviceLabel(kind: .iPhone, model: nil),
+                      "192.168.0.47": PhoneDeviceLabel(kind: .android, model: "Pixel 8")]
+        return panel(Fake.phone(Fake.status(.on, rules: Fake.rules + [wide]), devices: ["192.168.0.31", "192.168.0.47"], labels: labels,
+                                pairing: true)) { store in
             store.navigation.push(.settings)
             store.navigation.push(.phone)
             store.phoneFailure = Copy.failure(.engineFailed)
+        }
+    },
+    // Every way a device line reads: an iPad, a device that has not opened
+    // its setup page yet (address alone), and a model at the length limit.
+    RenderCase(name: "19d-phone-device-kinds", height: .underCap) {
+        let longest = String("Galaxy Z Fold Special Edition 5G".prefix(PhoneDeviceLabel.modelLimit))
+        let labels = ["192.168.0.52": PhoneDeviceLabel(kind: .iPad, model: nil),
+                      "192.168.0.108": PhoneDeviceLabel(kind: .android, model: longest)]
+        return panel(Fake.phone(Fake.status(.on), devices: ["192.168.0.52", "192.168.0.60", "192.168.0.108"], labels: labels)) { store in
+            store.navigation.push(.settings)
+            store.navigation.push(.phone)
         }
     },
     RenderCase(name: "19b-phone-waiting", height: .underCap) {

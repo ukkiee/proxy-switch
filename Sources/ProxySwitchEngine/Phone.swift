@@ -14,6 +14,7 @@ final class PhoneAccess: Sendable {
         var expires: NIODeadline?
         var channels: [ObjectIdentifier: (device: String, channel: Channel)] = [:]
         var progress: [String: PhoneProgress] = [:]
+        var labels: [String: PhoneDeviceLabel] = [:]
     }
 
     private let state = Mutex(State())
@@ -24,6 +25,8 @@ final class PhoneAccess: Sendable {
 
     var devices: [String] { state.withLock { $0.devices } }
 
+    var labels: [String: PhoneDeviceLabel] { state.withLock { $0.labels } }
+
     var pairingPending: Bool {
         state.withLock { state in
             guard state.token != nil, let expires = state.expires else { return false }
@@ -32,8 +35,9 @@ final class PhoneAccess: Sendable {
     }
 
     /// Replaces the devices and the pairing token; closes connections from
-    /// devices no longer on the list.
-    func reset(devices: [String], token: String?, lifetime: TimeAmount?) {
+    /// devices no longer on the list. A label this engine saw itself wins
+    /// over the one handed in.
+    func reset(devices: [String], labels: [String: PhoneDeviceLabel], token: String?, lifetime: TimeAmount?) {
         let dropped = state.withLock { state -> [Channel] in
             state.devices = Array(devices.prefix(PhoneLink.deviceLimit))
             if let token, let lifetime {
@@ -45,6 +49,7 @@ final class PhoneAccess: Sendable {
             }
             let kept = Set(state.devices)
             state.progress = state.progress.filter { kept.contains($0.key) }
+            state.labels = labels.merging(state.labels) { _, seen in seen }.filter { kept.contains($0.key) }
             return state.channels.values.filter { !kept.contains($0.device) }.map(\.channel)
         }
         for channel in dropped { channel.close(promise: nil) }
@@ -79,6 +84,7 @@ final class PhoneAccess: Sendable {
         let closing = state.withLock { state -> [Channel] in
             state.devices.removeAll { $0 == device }
             state.progress[device] = nil
+            state.labels[device] = nil
             return state.channels.values.filter { $0.device == device }.map(\.channel)
         }
         for channel in closing { channel.close(promise: nil) }
@@ -95,6 +101,15 @@ final class PhoneAccess: Sendable {
 
     func progress(of device: String) -> PhoneProgress {
         state.withLock { $0.progress[device] ?? PhoneProgress() }
+    }
+
+    /// What a device let in showed of itself on its setup page; the last
+    /// visit wins. A device not let in leaves nothing.
+    func label(_ label: PhoneDeviceLabel, for device: String) {
+        state.withLock { state in
+            guard state.devices.contains(device) else { return }
+            state.labels[device] = label
+        }
     }
 
     func track(_ channel: Channel, device: String) {
@@ -194,7 +209,7 @@ final class PhoneListener: @unchecked Sendable {
         let bound = self.bound
         lock.unlock()
         return PhoneState(open: bound != nil, address: bound?.address, port: bound?.port,
-                          devices: bound == nil ? [] : access.devices, pairingPending: bound != nil && access.pairingPending)
+                          devices: bound == nil ? [] : access.devices, labels: bound == nil ? [:] : access.labels, pairingPending: bound != nil && access.pairingPending)
     }
 
     /// Opens on `request.address`, which must be a private IPv4 address (or
@@ -216,7 +231,7 @@ final class PhoneListener: @unchecked Sendable {
         lock.lock()
         if let bound, bound.address == request.address, request.port == 0 || bound.port == request.port {
             lock.unlock()
-            access.reset(devices: request.devices, token: request.pairingToken, lifetime: lifetime)
+            access.reset(devices: request.devices, labels: request.labels, token: request.pairingToken, lifetime: lifetime)
             return loop.makeSucceededVoidFuture()
         }
         let old = server
@@ -270,7 +285,7 @@ final class PhoneListener: @unchecked Sendable {
             self.server = channel
             self.bound = (request.address, channel.localAddress?.port ?? request.port)
             self.lock.unlock()
-            access.reset(devices: request.devices, token: request.pairingToken, lifetime: lifetime)
+            access.reset(devices: request.devices, labels: request.labels, token: request.pairingToken, lifetime: lifetime)
         }
     }
 
@@ -370,7 +385,8 @@ struct PhoneProgress: Equatable, Sendable, Encodable {
 }
 
 /// The phone a setup page is for, read from its User-Agent only to pick
-/// which steps open first; it never goes into an answer.
+/// which steps open first and, through `PhoneDeviceLabel(userAgent:)`, what
+/// kind of device the panel shows; it never goes into an answer.
 enum PhonePlatform: CaseIterable {
     case iOS
     case android
@@ -400,6 +416,62 @@ enum PhonePlatform: CaseIterable {
         guard let agent = userAgent, PhonePlatform(userAgent: agent) == .iOS else { return false }
         guard agent.contains("Safari/") else { return true }
         return ["CriOS/", "FxiOS/", "EdgiOS/", "OPiOS/", "OPT/", "GSA/", "DuckDuckGo/", "Whale/", "Chrome/", "Edg/"].contains(where: agent.contains)
+    }
+}
+
+extension PhoneDeviceLabel {
+    /// The one reading of a setup page's User-Agent into a label, on top of
+    /// `PhonePlatform`. iOS splits into iPhone and iPad by their own token; a
+    /// "Macintosh" agent (iPadOS Safari, or a Mac) and an iPod are `other`,
+    /// since neither name can be told for sure. Only Android browsers name a
+    /// model, and a reduced agent's "K" is no model.
+    init(userAgent: String?) {
+        switch PhonePlatform(userAgent: userAgent) {
+        case .android:
+            self.init(kind: .android, model: userAgent.flatMap(Self.androidModel))
+        case .iOS:
+            let agent = userAgent ?? ""
+            if agent.contains("iPad") {
+                self.init(kind: .iPad, model: nil)
+            } else if agent.contains("iPhone"), !agent.contains("iPod") {
+                self.init(kind: .iPhone, model: nil)
+            } else {
+                self.init(kind: .other, model: nil)
+            }
+        case .other:
+            self.init(kind: .other, model: nil)
+        }
+    }
+
+    /// The part after "Android <version>" in the agent's first parenthesized
+    /// comment ("Linux; Android 14; Pixel 8 Build/AP2A"), past a locale
+    /// ("ko-kr"), "U", "wv" and Firefox's "Mobile", "Tablet" and "rv:",
+    /// without its " Build/" suffix.
+    private static func androidModel(_ agent: String) -> String? {
+        guard let open = agent.firstIndex(of: "(") else { return nil }
+        let rest = agent[agent.index(after: open)...]
+        guard let close = rest.firstIndex(of: ")") else { return nil }
+        let parts = rest[..<close].split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let android = parts.firstIndex(where: { $0.hasPrefix("Android") }) else { return nil }
+        let skipped: Set<String> = ["U", "wv", "Mobile", "Tablet"]
+        guard var model = parts[(android + 1)...].first(where: { part in
+            !skipped.contains(part) && !part.hasPrefix("rv:") && !isLocale(part)
+        }) else { return nil }
+        if let build = model.range(of: " Build/") { model = String(model[..<build.lowerBound]) }
+        return model == "K" ? nil : model
+    }
+
+    /// "ko", "en-us", "zh-CN": two letters, then optionally "-" or "_" and two more.
+    private static func isLocale(_ part: String) -> Bool {
+        let scalars = Array(part.unicodeScalars)
+        func letters(_ slice: ArraySlice<Unicode.Scalar>) -> Bool {
+            slice.count == 2 && slice.allSatisfy { ("a"..."z").contains($0) || ("A"..."Z").contains($0) }
+        }
+        switch scalars.count {
+        case 2: return letters(scalars[0..<2])
+        case 5: return (scalars[2] == "-" || scalars[2] == "_") && letters(scalars[0..<2]) && letters(scalars[3..<5])
+        default: return false
+        }
     }
 }
 

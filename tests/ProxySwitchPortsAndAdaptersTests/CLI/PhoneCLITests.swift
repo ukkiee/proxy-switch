@@ -65,6 +65,32 @@ extension CLIRunTests {
         #expect(off.out.get.joined() == "phone off")
     }
 
+    @Test func phoneStatusNamesEachDevicesKindBeforeItsAddress() async throws {
+        let rig = Rig()
+        _ = await rig.controller.start()
+        _ = try await rig.controller.map(mapRequest("app.example.com", "3000")).get()
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        let enginePort = try #require(await rig.controller.status().engine?.port)
+        for device in ["192.168.1.30", "192.168.1.31"] {
+            let url = try await rig.controller.phonePairing().get()
+            #expect(rig.http.pair(enginePort: enginePort, token: String(url.split(separator: "/").last!), device: device))
+        }
+        rig.http.label(enginePort: enginePort, device: "192.168.1.30", PhoneDeviceLabel(kind: .android, model: "Pixel 8"))
+        await rig.controller.refreshPhone()
+
+        let output = Output()
+        #expect(await PXSCLI.run(["phone", "status"], environment: environment(rig, output: output)) == 0)
+        #expect(output.out.get.joined().contains("devices: Android (Pixel 8) · 192.168.1.30, 192.168.1.31"))
+    }
+
+    @Test func aDeviceLineFromTheSocketIsCleanedAgain() {
+        #expect(PXSCLI.deviceText(.object(["address": .string("192.168.1.30"), "kind": .string("iPad")])) == "iPad · 192.168.1.30")
+        #expect(PXSCLI.deviceText(.object(["address": .string("192.168.1.30"), "kind": .string("android"),
+                                           "model": .string("Pixel\n8")])) == "Android · 192.168.1.30")
+        #expect(PXSCLI.deviceText(.object(["address": .string("192.168.1.30"), "kind": .string("other")])) == "192.168.1.30")
+        #expect(PXSCLI.deviceText(.object(["address": .string("192.168.1.30"), "kind": .string("toaster")])) == "192.168.1.30")
+    }
+
     @Test func phoneOnWhileOffExitsWithItsOwnCode() async throws {
         let rig = Rig()
         _ = await rig.controller.start()

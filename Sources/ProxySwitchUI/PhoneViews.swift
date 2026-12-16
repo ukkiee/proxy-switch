@@ -98,12 +98,49 @@ struct PhoneScreen: View {
             }
             ForEach(phone.devices, id: \.self) { device in
                 HStack {
-                    Label(device, systemImage: "iphone")
-                        .font(.system(.callout, design: .monospaced))
-                    Spacer()
+                    DeviceLine(address: device, label: phone.labels[device])
+                    Spacer(minLength: 8)
                     Button(Copy.phoneDisconnect, role: .destructive) { store.actions?.disconnectPhone(device) }
                 }
             }
+        }
+    }
+}
+
+/// One device let in: its kind (and model) first and its address in small
+/// grey, or the address alone while its kind is not known. A long model is
+/// cut at the end so the disconnect button keeps its place.
+private struct DeviceLine: View {
+    let address: String
+    let label: PhoneDeviceLabel?
+
+    var body: some View {
+        if let name = label?.name {
+            Label {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(name)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(address)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+            } icon: {
+                Image(systemName: Self.symbol(label?.kind))
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Label(address, systemImage: Self.symbol(label?.kind))
+                .font(.system(.callout, design: .monospaced))
+        }
+    }
+
+    static func symbol(_ kind: PhoneDeviceLabel.Kind?) -> String {
+        switch kind {
+        case .iPad: "ipad"
+        case .android: "smartphone"
+        case .iPhone, .other, nil: "iphone"
         }
     }
 }

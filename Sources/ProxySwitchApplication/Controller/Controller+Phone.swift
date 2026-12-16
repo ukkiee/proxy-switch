@@ -14,16 +14,20 @@ public struct PhoneStatus: Equatable, Sendable {
     public let address: String
     public let port: Int
     public let devices: [String]
+    /// By address, for the devices that opened their setup page.
+    public let labels: [String: PhoneDeviceLabel]
     /// The QR code's URL while a pairing token waits to be used. For the app
     /// only: `json`, which the socket sends, leaves it out.
     public let pairURL: String?
     public let pairingRemaining: Duration?
 
-    public init(state: State, address: String, port: Int, devices: [String], pairURL: String? = nil, pairingRemaining: Duration? = nil) {
+    public init(state: State, address: String, port: Int, devices: [String], labels: [String: PhoneDeviceLabel] = [:],
+                pairURL: String? = nil, pairingRemaining: Duration? = nil) {
         self.state = state
         self.address = address
         self.port = port
         self.devices = devices
+        self.labels = labels.filter { devices.contains($0.key) }
         self.pairURL = pairURL
         self.pairingRemaining = pairingRemaining
     }
@@ -39,6 +43,14 @@ public struct PhoneStatus: Equatable, Sendable {
             "pacURL": .string(pacURL),
             "certificateURL": .string(certificateURL),
             "devices": .array(devices.map(JSONValue.string)),
+            "deviceDetails": .array(devices.map { device in
+                var object: [String: JSONValue] = ["address": .string(device)]
+                if let label = labels[device] {
+                    object["kind"] = .string(label.kind.rawValue)
+                    if let model = label.model { object["model"] = .string(model) }
+                }
+                return .object(object)
+            }),
         ])
     }
 }
@@ -59,6 +71,7 @@ struct PhoneSession {
     let router: LANRouter
     let port: Int
     var devices: [String] = []
+    var labels: [String: PhoneDeviceLabel] = [:]
     var pairing: (token: String, deadline: Duration)?
 }
 
@@ -153,7 +166,7 @@ extension Controller {
         guard let phone else { return nil }
         let now = env.clock.now()
         let pending = phone.pairing.flatMap { $0.deadline > now ? $0 : nil }
-        return PhoneStatus(state: running == nil ? .waiting : .open, address: phone.address, port: phone.port, devices: phone.devices,
+        return PhoneStatus(state: running == nil ? .waiting : .open, address: phone.address, port: phone.port, devices: phone.devices, labels: phone.labels,
                            pairURL: pending.map { PhoneLink.pairURL(address: phone.address, port: phone.port, token: $0.token) },
                            pairingRemaining: pending.map { $0.deadline - now })
     }
@@ -192,7 +205,7 @@ extension Controller {
     /// used on the engine before, so it is never handed on.
     func phoneOpen(on run: EngineRun) async -> Result<Void, ControlError> {
         guard let session = phone else { return .success(()) }
-        let body = PhoneOpenRequest(address: session.address, port: session.port, devices: session.devices)
+        let body = PhoneOpenRequest(address: session.address, port: session.port, devices: session.devices, labels: session.labels)
         switch await phoneAdmin(run, "PUT", nil, body: body) {
         case .success(let reply) where reply.status == 200:
             if let state = Self.phoneState(reply) { take(state) }
@@ -251,6 +264,7 @@ extension Controller {
     private func take(_ state: PhoneState) {
         guard var session = phone else { return }
         session.devices = state.devices
+        session.labels = state.labels
         if !state.pairingPending { session.pairing = nil }
         phone = session
     }

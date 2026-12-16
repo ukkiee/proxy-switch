@@ -167,7 +167,7 @@ import Testing
 
     @Test func anotherDevicesHTTPSFailureStaysOffThisDevicesPage() {
         let access = PhoneAccess()
-        access.reset(devices: ["192.168.0.20", "192.168.0.21"], token: nil, lifetime: nil)
+        access.reset(devices: ["192.168.0.20", "192.168.0.21"], labels: [:], token: nil, lifetime: nil)
         access.note(.tlsFailed, from: "192.168.0.21")
         func page(_ device: String) -> String {
             PhonePage.setup(pacURL: PageTests.pac, platform: .iOS, progress: access.progress(of: device), nonce: "ab").html
@@ -216,5 +216,128 @@ import Testing
         #expect(PhonePlatform(userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36") == .android)
         #expect(PhonePlatform(userAgent: "curl/8.7.1") == .other)
         #expect(PhonePlatform(userAgent: nil) == .other)
+    }
+
+    static let pixelAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    @Test(arguments: [
+        (iPhoneAgent, PhoneDeviceLabel(kind: .iPhone, model: nil)),
+        ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+         PhoneDeviceLabel(kind: .iPhone, model: nil)),
+        ("Mozilla/5.0 (iPad; CPU OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.7 Mobile/15E148 Safari/604.1",
+         PhoneDeviceLabel(kind: .iPad, model: nil)),
+        // iPadOS Safari by default, or a Mac: no kind is claimed.
+        ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+         PhoneDeviceLabel(kind: .other, model: nil)),
+        // An iPod's agent says "CPU iPhone OS" too.
+        ("Mozilla/5.0 (iPod touch; CPU iPhone OS 15_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6 Mobile/15E148 Safari/604.1",
+         PhoneDeviceLabel(kind: .other, model: nil)),
+        (pixelAgent, PhoneDeviceLabel(kind: .android, model: "Pixel 8")),
+        ("Mozilla/5.0 (Linux; Android 13; SM-S918N) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36",
+         PhoneDeviceLabel(kind: .android, model: "SM-S918N")),
+        // A web view: " Build/..." and "wv" are not part of the model.
+        ("Mozilla/5.0 (Linux; Android 13; SM-S918N Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36",
+         PhoneDeviceLabel(kind: .android, model: "SM-S918N")),
+        ("Mozilla/5.0 (Linux; U; Android 4.0.3; ko-kr; LG-L160L Build/IML74K) AppleWebKit/534.30 (KHTML, like Gecko) Version/4.0 Mobile Safari/534.30",
+         PhoneDeviceLabel(kind: .android, model: "LG-L160L")),
+        // The reduced agent Chrome sends without client hints.
+        ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+         PhoneDeviceLabel(kind: .android, model: nil)),
+        ("Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0", PhoneDeviceLabel(kind: .android, model: nil)),
+        ("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+         PhoneDeviceLabel(kind: .android, model: nil)),
+        ("Mozilla/5.0 (Linux; Android 14; <script>alert(1)</script>) AppleWebKit/537.36", PhoneDeviceLabel(kind: .android, model: nil)),
+        ("Mozilla/5.0 (Linux; Android 14; Pixel 8\u{1B}[2J) AppleWebKit/537.36", PhoneDeviceLabel(kind: .android, model: nil)),
+        ("Mozilla/5.0 (Linux; Android 14; \(String(repeating: "A", count: PhoneDeviceLabel.modelLimit + 1))) AppleWebKit/537.36",
+         PhoneDeviceLabel(kind: .android, model: nil)),
+        ("Android", PhoneDeviceLabel(kind: .android, model: nil)),
+        ("curl/8.7.1", PhoneDeviceLabel(kind: .other, model: nil)),
+    ] as [(String, PhoneDeviceLabel)])
+    func aSetupPagesAgentGivesItsKindAndModel(agent: String, label: PhoneDeviceLabel) {
+        #expect(PhoneDeviceLabel(userAgent: agent) == label)
+    }
+
+    @Test func noAgentIsOther() {
+        #expect(PhoneDeviceLabel(userAgent: nil) == PhoneDeviceLabel(kind: .other, model: nil))
+    }
+
+    /// The kind follows `PhonePlatform`: the steps a page opens and the
+    /// kind the panel shows never disagree.
+    @Test func theKindAgreesWithThePlatform() {
+        let agents = [Self.iPhoneAgent, Self.pixelAgent, "curl/8.7.1", "Mozilla/5.0 (iPad; CPU OS 17_7 like Mac OS X) Mobile/15E148 Safari/604.1",
+                      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15", "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Firefox/133.0"]
+        for agent in agents {
+            let kind = PhoneDeviceLabel(userAgent: agent).kind
+            switch PhonePlatform(userAgent: agent) {
+            case .android: #expect(kind == .android, "\(agent)")
+            case .iOS: #expect(kind != .android, "\(agent)")
+            case .other: #expect(kind == .other, "\(agent)")
+            }
+        }
+    }
+
+    /// Opening the setup page is what labels a device. The label lives as
+    /// long as its progress: gone on disconnect and on close. The agent
+    /// itself never reaches the admin answer.
+    @Test func theSetupPageLabelsTheDeviceWhileItIsLetIn() async throws {
+        try await Harness.with([]) { harness in
+            _ = try await PhoneTests.open(harness, devices: ["127.0.0.1"], token: nil)
+            let port = try await PhoneTests.phonePort(harness)
+            #expect(try await PhoneTests.state(harness).labels == [:])
+            _ = try await Self.get(port, PhoneLink.setupStatusPath)
+            #expect(try await PhoneTests.state(harness).labels == [:])
+
+            _ = try await Self.get(port, PhoneLink.setupPath, agent: Self.pixelAgent)
+            #expect(try await PhoneTests.state(harness).labels == ["127.0.0.1": PhoneDeviceLabel(kind: .android, model: "Pixel 8")])
+            let answer = try await PhoneTests.admin(harness, "GET", harness.engine.identity.phonePath)
+            for leak in ["Chrome", "AppleWebKit", "Android 14", "Mozilla"] {
+                #expect(!answer.contains(leak), "\(leak)")
+            }
+
+            // The last visit wins.
+            _ = try await Self.get(port, PhoneLink.setupPath, agent: Self.iPhoneAgent)
+            #expect(try await PhoneTests.state(harness).labels == ["127.0.0.1": PhoneDeviceLabel(kind: .iPhone, model: nil)])
+
+            _ = try await PhoneTests.admin(harness, "POST", harness.engine.identity.phoneRevokePath, body: #"{"device":"127.0.0.1"}"#)
+            #expect(try await PhoneTests.state(harness).labels == [:])
+
+            _ = try await PhoneTests.open(harness, devices: ["127.0.0.1"], token: nil)
+            _ = try await Self.get(port, PhoneLink.setupPath, agent: Self.pixelAgent)
+            _ = try await PhoneTests.admin(harness, "DELETE", harness.engine.identity.phonePath)
+            #expect(try await PhoneTests.state(harness).labels == [:])
+        }
+    }
+
+    @Test func aDeviceNotLetInLeavesNoLabel() async throws {
+        try await Harness.with([]) { harness in
+            _ = try await PhoneTests.open(harness)
+            let port = try await PhoneTests.phonePort(harness)
+            _ = try await Self.get(port, PhoneLink.setupPath, agent: Self.pixelAgent)
+            #expect(try await PhoneTests.state(harness).labels == [:])
+        }
+    }
+
+    /// How a label moves to a new engine: the open request carries it, for
+    /// devices on its list only.
+    @Test func anOpenRequestsLabelsAreKeptForItsDevicesOnly() async throws {
+        try await Harness.with([]) { harness in
+            let pixel = PhoneDeviceLabel(kind: .android, model: "Pixel 8")
+            let request = PhoneOpenRequest(address: "127.0.0.1", port: 0, devices: ["127.0.0.1"],
+                                           labels: ["127.0.0.1": pixel, "192.168.0.99": PhoneDeviceLabel(kind: .iPad, model: nil)])
+            _ = try await PhoneTests.admin(harness, "PUT", harness.engine.identity.phonePath,
+                                           body: String(decoding: try JSONEncoder().encode(request), as: UTF8.self))
+            #expect(try await PhoneTests.state(harness).labels == ["127.0.0.1": pixel])
+        }
+    }
+
+    @Test func aLabelTheEngineSawWinsOverAnOpenRequests() {
+        let access = PhoneAccess()
+        access.reset(devices: ["192.168.0.20"], labels: [:], token: nil, lifetime: nil)
+        let seen = PhoneDeviceLabel(kind: .iPhone, model: nil)
+        access.label(seen, for: "192.168.0.20")
+        access.reset(devices: ["192.168.0.20"], labels: ["192.168.0.20": PhoneDeviceLabel(kind: .android, model: nil)], token: nil, lifetime: nil)
+        #expect(access.labels == ["192.168.0.20": seen])
+        access.reset(devices: [], labels: [:], token: nil, lifetime: nil)
+        #expect(access.labels == [:])
     }
 }

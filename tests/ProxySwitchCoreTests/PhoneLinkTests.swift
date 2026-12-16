@@ -45,4 +45,52 @@ import Testing
         #expect(script.contains(#"["PROXY 192.168.0.10:9117"]"#))
         #expect(!script.contains("127.0.0.1"))
     }
+
+    @Test(arguments: ["Pixel 8", "SM-S918N", "LG-L160L", "moto_g.5", "Redmi Note 12 Pro 5G", " Pixel 8 "])
+    func aModelOfLettersDigitsSpacesAndDashesIsKept(model: String) {
+        #expect(PhoneDeviceLabel.cleanModel(model) == model.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The model is shown in the panel, `pxs` and JSON as it is: one
+    /// character outside the narrow set drops it whole.
+    @Test(arguments: ["Pixel\n8", "Pixel\r\n8", "Pixel\t8", "Pixel\u{1B}[31m8", "Pixel\u{7F}", "Pixel\u{0}8", "Pixel\u{2028}8",
+                      "Pixel\u{202E}8", "Pïxel 8", "픽셀 8", "<b>Pixel</b>", "Pixel \"8\"", "Pixel/8", "Pixel;8", "", "   "])
+    func aModelWithAnythingElseIsDropped(model: String) {
+        #expect(PhoneDeviceLabel.cleanModel(model) == nil)
+        #expect(PhoneDeviceLabel(kind: .android, model: model).model == nil)
+    }
+
+    @Test func aModelLongerThanTheLimitIsDroppedNotCut() {
+        let longest = String(repeating: "A", count: PhoneDeviceLabel.modelLimit)
+        #expect(PhoneDeviceLabel.cleanModel(longest) == longest)
+        #expect(PhoneDeviceLabel.cleanModel(longest + "B") == nil)
+    }
+
+    /// Decoding is a way in too: a label read back from JSON is cleaned the same way.
+    @Test func aDecodedLabelIsCleanedAndAnUnknownKindIsOther() throws {
+        let decoded = try JSONDecoder().decode([PhoneDeviceLabel].self, from: Data(#"""
+            [{"kind":"android","model":"Pixel\n8"},{"kind":"android","model":"Pixel 8"},{"kind":"toaster"},{"kind":"iPad"}]
+            """#.utf8))
+        #expect(decoded == [PhoneDeviceLabel(kind: .android, model: nil), PhoneDeviceLabel(kind: .android, model: "Pixel 8"),
+                            PhoneDeviceLabel(kind: .other, model: nil), PhoneDeviceLabel(kind: .iPad, model: nil)])
+    }
+
+    @Test func theNameIsTheKindAndModelOrNothingForOther() {
+        #expect(PhoneDeviceLabel(kind: .iPhone, model: nil).name == "iPhone")
+        #expect(PhoneDeviceLabel(kind: .iPad, model: nil).name == "iPad")
+        #expect(PhoneDeviceLabel(kind: .android, model: nil).name == "Android")
+        #expect(PhoneDeviceLabel(kind: .android, model: "Pixel 8").name == "Android (Pixel 8)")
+        #expect(PhoneDeviceLabel(kind: .other, model: "Pixel 8").name == nil)
+    }
+
+    /// Bodies written before labels existed still read, with none.
+    @Test func phoneBodiesWithoutLabelsStillDecode() throws {
+        let open = try JSONDecoder().decode(PhoneOpenRequest.self, from: Data(#"{"address":"192.168.0.10","port":9117,"devices":["192.168.0.31"]}"#.utf8))
+        #expect(open == PhoneOpenRequest(address: "192.168.0.10", port: 9117, devices: ["192.168.0.31"]))
+        let state = try JSONDecoder().decode(PhoneState.self, from: Data(#"{"open":true,"devices":[],"pairingPending":false}"#.utf8))
+        #expect(state == PhoneState(open: true, address: nil, port: nil, devices: [], pairingPending: false))
+        let labelled = PhoneOpenRequest(address: "192.168.0.10", port: 9117, devices: ["192.168.0.31"],
+                                        labels: ["192.168.0.31": PhoneDeviceLabel(kind: .iPhone, model: nil)])
+        #expect(try JSONDecoder().decode(PhoneOpenRequest.self, from: try JSONEncoder().encode(labelled)) == labelled)
+    }
 }
