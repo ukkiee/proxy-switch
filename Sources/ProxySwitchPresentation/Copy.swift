@@ -566,12 +566,87 @@ public enum Copy {
     // MARK: Request log
 
     public static var logTitle: String { t("최근 요청", "Recent requests") }
-    public static var logEmpty: String { t("아직 기록이 없어요. 켜져 있는 동안의 요청만 남아요.", "No requests yet. Only requests made while the proxy is on are kept.") }
+    public static var logRefresh: String { t("새로 고침", "Refresh") }
+    public static var logEmpty: String {
+        t("아직 요청이 없어요. 브라우저에서 규칙에 적은 사이트를 열면 여기에 보여요.", "No requests yet. Open a site from your rules in the browser and it shows up here.")
+    }
+    public static var logEmptyOff: String { t("프록시가 꺼져 있어요. 켜면 그때부터 요청이 여기에 남아요.", "The proxy is off. Requests show up here once it’s on.") }
     public static var logNoRule: String { t("규칙 없음", "No rule") }
     public static func logDuration(_ milliseconds: Int) -> String { "\(milliseconds)ms" }
     public static var logFailed: String { t("실패", "Failed") }
     /// In the target's place for a rule's forced answer: nothing was sent.
     public static var logForcedTarget: String { t("강제 응답", "Forced response") }
+
+    public static var logFilterLabel: String { t("보기", "Show") }
+    public static func logFilter(_ filter: RequestFilter, count: Int) -> String {
+        switch filter {
+        case .all: t("전체 \(count)", "All \(count)")
+        case .problems: t("문제만 \(count)", "Problems \(count)")
+        case .followedRule: t("규칙 탄 요청 \(count)", "Matched a rule \(count)")
+        }
+    }
+    public static func logFilterEmpty(_ filter: RequestFilter) -> String {
+        switch filter {
+        case .all: logEmpty
+        case .problems: t("실패하거나 오류로 끝난 요청이 없어요.", "No requests failed or ended in an error.")
+        case .followedRule: t("규칙을 탄 요청이 없어요.", "No requests matched a rule.")
+        }
+    }
+
+    /// What the destination column says; a local or remote target names itself.
+    public static func logDestination(_ destination: RequestDestination) -> String {
+        switch destination {
+        case .local(let address), .remote(let address): address
+        case .realServer: passthroughTarget
+        case .unrouted: t("실서버", "Real server")
+        case .forced: logForcedTarget
+        case .preflight: t("CORS 확인에 바로 응답", "Answered CORS check")
+        case .refused: t("프록시가 거절", "Refused by the proxy")
+        }
+    }
+
+    public static func logRule(_ rule: RequestRuleLabel) -> String {
+        switch rule {
+        case .none: logNoRule
+        case .rule(let name): name
+        case .deleted(let name?): t("\(name) (지운 규칙)", "\(name) (deleted rule)")
+        case .deleted(nil): t("지운 규칙", "Deleted rule")
+        }
+    }
+
+    public static var logSlow: String { t("느림", "Slow") }
+
+    public static func logOutcome(_ outcome: RequestOutcome, status: String) -> String {
+        switch outcome {
+        case .success: t("\(status) 성공", "\(status) OK")
+        case .clientError: t("\(status) 요청 오류", "\(status) client error")
+        case .serverError: t("\(status) 서버 오류", "\(status) server error")
+        case .failed: logFailed
+        }
+    }
+
+    public static var logDetailAddress: String { t("주소", "Address") }
+    public static var logDetailResult: String { t("결과", "Result") }
+    public static var logDetailTarget: String { t("보낸 곳", "Sent to") }
+    public static var logDetailRule: String { t("규칙", "Rule") }
+    public static var logDetailDuration: String { t("걸린 시간", "Took") }
+    public static var logDetailTime: String { t("시각", "Time") }
+    public static var logCopyAddress: String { t("주소 복사", "Copy address") }
+    /// After the duration when the rule waits on purpose.
+    public static func logIncludesDelay(_ delay: String) -> String { t("\(delay) 포함", "includes \(delay)") }
+    public static var logExpandHint: String { t("누르면 자세히 보여요", "Shows the details") }
+
+    /// One sentence a screen reader reads for a row.
+    public static func logRowAccessibility(_ row: RequestRow) -> String {
+        var parts = [row.method + " " + row.host + row.path, logOutcome(row.outcome, status: row.status)]
+        if let reason = row.reason { parts.append(reason) }
+        parts.append(t("보낸 곳 ", "sent to ") + logDestination(row.destination))
+        parts.append(row.rule == .none ? logNoRule : t("규칙 ", "rule ") + logRule(row.rule))
+        if let delay = row.delay { parts.append(delay) }
+        parts.append(row.duration + (row.slow ? " " + logSlow : ""))
+        parts.append(row.time)
+        return parts.joined(separator: ", ")
+    }
     /// The engine's failure codes (`RequestFailure`) in words; a code with no
     /// entry is shown as it is.
     public static func logFailure(_ code: String) -> String {

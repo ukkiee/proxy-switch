@@ -102,16 +102,30 @@ enum Fake {
         return with
     }
 
+    /// A rule with a long name, and the rules the log's records point at.
+    static var logRules: [Rule] {
+        rules + standInRules + [
+            Rule(id: "r-5", name: "checkout-redesign-staging-verification-api", match: .pattern("*.preview-environments.acme.test", stripPath: false),
+                 target: .remote("https://qa.acme.test")),
+        ]
+    }
+
+    /// One of each outcome and destination, oldest first as the engine
+    /// keeps them: a rule's delay, a slow 5xx, a deleted rule, a preflight,
+    /// a refused request, a long host and a long rule name.
     static var log: JSONValue {
         let base = Date(timeIntervalSince1970: 1_797_000_000)
         let formatter = ISO8601DateFormatter()
-        func record(_ seconds: Double, _ method: String, _ url: String, rule: String?, target: String, status: Int?, ms: Int,
-                    failure: String? = nil) -> JSONValue {
+        func record(_ seconds: Double, _ method: String, _ url: String, kind: String = "forward", rule: String?, name: String? = nil,
+                    target: String?, status: Int?, ms: Int, failure: String? = nil) -> JSONValue {
             var object: [String: JSONValue] = [
                 "time": .string(formatter.string(from: base.addingTimeInterval(seconds))), "method": .string(method), "url": .string(url),
-                "kind": .string(rule == nil ? "noMatch" : "forward"), "target": .string(target), "durationMilliseconds": .int(ms),
+                "kind": .string(rule == nil && kind == "forward" ? "noMatch" : kind), "durationMilliseconds": .int(ms),
             ]
-            object["rule"] = rule.map { .object(["id": .string($0)]) } ?? .null
+            var ruleObject: [String: JSONValue]? = rule.map { ["id": .string($0)] }
+            if let name { ruleObject?["name"] = .string(name) }
+            object["rule"] = ruleObject.map(JSONValue.object) ?? .null
+            object["target"] = target.map(JSONValue.string) ?? .null
             object["status"] = status.map(JSONValue.int) ?? .null
             object["failure"] = failure.map(JSONValue.string) ?? .null
             return .object(object)
@@ -119,15 +133,31 @@ enum Fake {
         return .array([
             record(0, "GET", "https://app.example.com/", rule: "r-1", target: "http://localhost:3000", status: 200, ms: 42),
             record(1, "GET", "https://app.example.com/_next/static/chunks/main.js", rule: "r-1", target: "http://localhost:3000", status: 200, ms: 18),
-            record(2, "POST", "https://api.example.com/v1/orders", rule: "r-2", target: "https://staging.example.com", status: 201, ms: 230),
-            record(3, "GET", "https://app.example.com/favicon.ico", rule: nil, target: "https://app.example.com", status: 404, ms: 95),
-            record(4, "GET", "https://preview-branch-feature-login.review.example.com/dashboard/settings/team", rule: "r-4",
+            record(2, "GET", "https://img.cdn.example.com/hero.webp", kind: "passthrough", rule: "r-3", target: "https://img.cdn.example.com",
+                   status: 200, ms: 64),
+            record(3, "OPTIONS", "https://api.example.com/v1/orders", kind: "preflight", rule: "r-2", target: nil, status: 204, ms: 0),
+            record(4, "POST", "https://api.example.com/v1/orders", rule: "r-2", target: "https://staging.example.com", status: 201, ms: 230),
+            record(5, "GET", "https://app.example.com/favicon.ico", rule: nil, target: "https://app.example.com", status: 404, ms: 95),
+            record(6, "GET", "https://old.example.com/api/session", rule: "z-9", name: "old-api", target: "http://localhost:8080", status: 200, ms: 12),
+            record(7, "GET", "https://shop.example.org/", kind: "refused", rule: nil, target: nil, status: 403, ms: 0),
+            record(8, "GET", "https://api.example.com/v2/products", rule: "s-1", target: "http://localhost:3000", status: 200, ms: 2045),
+            record(9, "GET", "https://checkout-redesign-staging-verification.preview-environments.acme.test/assets/app/checkout/summary.css",
+                   rule: "r-5", target: "https://qa.acme.test", status: 200, ms: 88),
+            record(10, "POST", "https://api.example.com/v1/payments", rule: "r-2", target: "https://staging.example.com", status: 502, ms: 3400),
+            record(11, "GET", "https://preview-branch-feature-login.review.example.com/dashboard/settings/team", rule: "r-4",
                    target: "http://localhost:5173", status: nil, ms: 3, failure: "connectFailed"),
-            .object(["time": .string(formatter.string(from: base.addingTimeInterval(5))), "method": .string("GET"),
-                     "url": .string("https://auth.example.com/session"), "kind": .string(RequestLog.forcedKind),
-                     "rule": .object(["id": .string("s-2")]), "target": .null, "status": .int(401), "durationMilliseconds": .int(1502),
-                     "failure": .null]),
+            record(12, "GET", "https://auth.example.com/session", kind: RequestLog.forcedKind, rule: "s-2", target: nil, status: 401, ms: 1502),
         ])
+    }
+
+    /// The log as full as the engine keeps it (its `RequestLog.capacity`), so the screen scrolls.
+    static var fullLog: JSONValue {
+        let some = log.array ?? []
+        return .array((0..<100).map { some[$0 % some.count] })
+    }
+
+    static func logRows(_ records: JSONValue = log) -> [RequestRow] {
+        RequestLog.rows(records, rules: logRules, timeZone: TimeZone(identifier: "Asia/Seoul")!)
     }
 
     static var importPreview: ImportPreview {
@@ -416,10 +446,59 @@ func allCases() -> [RenderCase] { [
             store.navigation.push(.importPreview)
         }
     },
-    RenderCase(name: "13-log") {
-        panel(Fake.status(.on)) { store in
+    // Every outcome and destination, newest first; a deleted rule and a long
+    // host and rule name are cut, a failure keeps its reason on the row.
+    RenderCase(name: "13-log", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
             store.navigation.push(.log)
-            store.logRows = RequestLog.rows(Fake.log, timeZone: TimeZone(identifier: "Asia/Seoul")!)
+            store.logRows = Fake.logRows()
+        }
+    },
+    RenderCase(name: "13a-log-problems", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logRows = Fake.logRows()
+            store.logFilter = .problems
+        }
+    },
+    // A failed row opened in place: the whole address, its copy button and the reason.
+    RenderCase(name: "13b-log-expanded", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logRows = Fake.logRows()
+            store.logFilter = .problems
+            store.logExpanded = store.logRows.first { $0.outcome == .failed }?.id
+        }
+    },
+    // The forced answer opened: its rule's delay is in the time it took.
+    // Every row that matched a rule and an open one: the list scrolls.
+    RenderCase(name: "13c-log-expanded-forced", height: .atCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logRows = Fake.logRows()
+            store.logFilter = .followedRule
+            store.logExpanded = store.logRows.first?.id
+        }
+    },
+    RenderCase(name: "13d-log-empty-on", height: .underCap) {
+        panel(Fake.status(.on)) { store in store.navigation.push(.log) }
+    },
+    RenderCase(name: "13e-log-empty-off", height: .underCap) {
+        panel(Fake.status(.off)) { store in store.navigation.push(.log) }
+    },
+    // Only requests no rule took: the problems are there, the rule filter finds none.
+    RenderCase(name: "13f-log-filter-empty", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logRows = Fake.logRows().filter { $0.rule == .none }
+            store.logFilter = .followedRule
+        }
+    },
+    // As many records as the engine keeps: the list scrolls under the filter.
+    RenderCase(name: "13g-log-full", height: .atCap) {
+        panel(Fake.status(.on, rules: Fake.logRules)) { store in
+            store.navigation.push(.log)
+            store.logRows = Fake.logRows(Fake.fullLog)
         }
     },
     RenderCase(name: "04j-on-phone") {

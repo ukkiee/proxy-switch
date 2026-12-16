@@ -107,7 +107,7 @@ struct RuleFormScreen: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     ModeSwitch(label: Copy.targetModeLabel, off: Copy.targetModeServer, on: Copy.targetModePassthrough,
-                               isOn: passthroughChosen, segmentWidth: 64)
+                               isOn: passthroughChosen)
                 }
                 switch store.form.targetMode {
                 case .server:
@@ -373,44 +373,67 @@ struct ModeSwitch: View {
     let off: String
     let on: String
     @Binding var isOn: Bool
-    /// Wide enough for the longer of the two titles.
-    var segmentWidth: CGFloat = 46
 
-    /// The side under the pointer.
-    @State private var hovered: Bool?
+    var body: some View {
+        SegmentedSwitch(label: label, options: [(false, off), (true, on)], selection: $isOn)
+    }
+}
 
-    private static let height: CGFloat = 20
+private enum SegmentLook {
+    static let height: CGFloat = 20
+    /// The same on both sides of every title, so a long title is never
+    /// tighter in its segment than a short one.
+    static let titlePadding: CGFloat = 9
+    static let cornerRadius: CGFloat = 5
+}
+
+/// A choice among a few options whose highlight slides to the chosen one.
+/// Each segment is as wide as its title.
+struct SegmentedSwitch<Value: Hashable>: View {
+    let label: String
+    let options: [(value: Value, title: String)]
+    @Binding var selection: Value
+
+    /// The option under the pointer.
+    @State private var hovered: Value?
+    @Namespace private var highlight
 
     var body: some View {
         HStack(spacing: 0) {
-            segment(off, chooses: false)
-            segment(on, chooses: true)
+            ForEach(options.indices, id: \.self) { index in
+                segment(options[index].title, chooses: options[index].value)
+            }
         }
-        .background(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(BrandColor.color)
-                .frame(width: segmentWidth, height: Self.height)
-                .offset(x: isOn ? segmentWidth : 0)
-                .animation(.snappy(duration: 0.22), value: isOn)
-        }
-        .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: SegmentLook.cornerRadius, style: .continuous))
+        .animation(.snappy(duration: 0.22), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
 
-    private func segment(_ title: String, chooses value: Bool) -> some View {
-        Button { isOn = value } label: {
+    private func segment(_ title: String, chooses value: Value) -> some View {
+        let chosen = selection == value
+        return Button { selection = value } label: {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isOn == value ? Color.white : Color.primary.opacity(hovered == value ? 1 : 0.7))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(chosen ? Color.white : Color.primary.opacity(hovered == value ? 1 : 0.7))
+                .padding(.horizontal, SegmentLook.titlePadding)
+                .frame(height: SegmentLook.height)
+                .background {
+                    if chosen {
+                        RoundedRectangle(cornerRadius: SegmentLook.cornerRadius, style: .continuous)
+                            .fill(BrandColor.color)
+                            .matchedGeometryEffect(id: "highlight", in: highlight)
+                    }
+                }
                 .onHover { inside in
                     if inside { hovered = value } else if hovered == value { hovered = nil }
                 }
-                .frame(width: segmentWidth, height: Self.height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn == value ? .isSelected : [])
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 

@@ -327,66 +327,281 @@ struct LogScreen: View {
     @Bindable var store: PanelStore
 
     var body: some View {
+        let rows = store.logRows
+        let shown = store.logFilter.rows(rows)
         ScreenFrame {
-            SubscreenHeader(title: Copy.logTitle, back: { store.back() }) {
-                IconButton(symbol: "arrow.clockwise", help: Copy.logTitle) { store.actions?.refreshLog() }
+            VStack(alignment: .leading, spacing: 10) {
+                SubscreenHeader(title: Copy.logTitle, back: { store.back() }) {
+                    IconButton(symbol: "arrow.clockwise", help: Copy.logRefresh) { store.actions?.refreshLog() }
+                }
+                if !rows.isEmpty {
+                    SegmentedSwitch(label: Copy.logFilterLabel,
+                                    options: RequestFilter.allCases.map { ($0, Copy.logFilter($0, count: $0.rows(rows).count)) },
+                                    selection: $store.logFilter)
+                }
             }
         } middle: {
-            if store.logRows.isEmpty {
-                Note(Copy.logEmpty)
+            if rows.isEmpty {
+                Note(store.situation.status.power == .off ? Copy.logEmptyOff : Copy.logEmpty)
+                    .padding(.vertical, 12)
+            } else if shown.isEmpty {
+                Note(Copy.logFilterEmpty(store.logFilter))
                     .padding(.vertical, 12)
             } else {
                 // Not lazy: a lazy stack guesses the height of rows it has not
                 // drawn, and the surface fits this height. The engine keeps a
                 // bounded log (`RequestLog.capacity`).
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(store.logRows) { row in
-                        LogRowView(row: row)
-                        Divider().opacity(0.4)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(shown) { row in
+                        LogRowView(row: row, expanded: store.logExpanded == row.id,
+                                   toggle: { store.logExpanded = store.logExpanded == row.id ? nil : row.id },
+                                   copy: { store.actions?.copy($0) })
                     }
                 }
+                // Rows reach to the screen's edges less the hover plate's own inset.
+                .padding(.horizontal, -LogLook.inset)
             }
+        }
+    }
+}
+
+enum LogLook {
+    /// The status column: a mark and the code, or the word for a failure.
+    static let statusWidth: CGFloat = 52
+    static let columnGap: CGFloat = 6
+    /// A longer host is cut in its middle, so the path keeps room for its end.
+    static let hostMaxWidth: CGFloat = 170
+    static let inset: CGFloat = 6
+}
+
+/// The mark beside a status: a different shape for each outcome, so the
+/// colour is never the only cue.
+private struct OutcomeMark: View {
+    let outcome: RequestOutcome
+
+    var body: some View {
+        switch outcome {
+        case .success:
+            Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(.green)
+                .frame(width: 11)
+        case .clientError:
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(.orange)
+        case .serverError:
+            Image(systemName: "exclamationmark.octagon.fill").font(.system(size: 10)).foregroundStyle(.red)
+        case .failed:
+            Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(.red)
         }
     }
 }
 
 struct LogRowView: View {
     let row: RequestRow
+    let expanded: Bool
+    let toggle: () -> Void
+    let copy: (String) -> Void
+
+    /// A request no rule took: shown, but quieter than the ones rules sent.
+    private var quiet: Bool { row.rule == .none && !row.outcome.isProblem }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(row.time)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Text(row.method)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(row.url)
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 0)
-                Text(row.outcome)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(row.failed ? Color.red : Color.primary)
-            }
-            HStack(spacing: 4) {
-                Text(row.rule)
-                Text("→")
-                Text(row.target).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                Text(row.duration)
-            }
-            .font(.system(size: 10))
-            .foregroundStyle(.secondary)
-            if let reason = row.reason {
-                Text(reason)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.red)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) { summary }
+                .buttonStyle(LogRowButtonStyle(expanded: expanded))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.accessibilityLabel)
+                .accessibilityHint(Copy.logExpandHint)
+                .accessibilityAddTraits(expanded ? .isSelected : [])
+            if expanded {
+                details
+                    .padding(.leading, LogLook.inset + LogLook.statusWidth + LogLook.columnGap)
+                    .padding(.trailing, LogLook.inset)
+                    .padding(.bottom, 8)
             }
         }
+        .background(Color.primary.opacity(expanded ? 0.05 : 0), in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
+    }
+
+    private var summary: some View {
+        HStack(alignment: .firstTextBaseline, spacing: LogLook.columnGap) {
+            HStack(spacing: 4) {
+                OutcomeMark(outcome: row.outcome)
+                Text(row.status)
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .frame(width: LogLook.statusWidth, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    WidthCap(cap: LogLook.hostMaxWidth) {
+                        Text(row.host)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(quiet ? .secondary : .primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Text(row.path)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Spacer(minLength: 8)
+                    Text(row.time)
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(row.method)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    destination
+                    Text("·").foregroundStyle(.tertiary)
+                    Text(Copy.logRule(row.rule))
+                        .foregroundStyle(row.rule == .none ? .tertiary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    duration
+                }
+                .font(.system(size: 11))
+                if let reason = row.reason, !expanded {
+                    Text(reason)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+        }
+        .padding(.horizontal, LogLook.inset)
         .padding(.vertical, 6)
-        .frame(minHeight: 44)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var destination: some View {
+        let symbol: String? = switch row.destination {
+        case .local: "laptopcomputer"
+        case .remote: "server.rack"
+        case .realServer: "arrow.right"
+        case .unrouted: nil
+        case .forced: "bolt.fill"
+        case .preflight: "checkmark.shield"
+        case .refused: "nosign"
+        }
+        let marked = row.destination == .forced || row.destination == .refused
+        return HStack(spacing: 3) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 9))
+                    .imageScale(.medium)
+            }
+            Text(Copy.logDestination(row.destination))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .fontWeight(marked ? .semibold : .regular)
+        .foregroundStyle(quiet ? AnyShapeStyle(.tertiary) : marked ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+        .layoutPriority(1)
+    }
+
+    private var duration: some View {
+        HStack(spacing: 2) {
+            // The rule waits on purpose: a mark by the time, the words in the details.
+            if row.delay != nil {
+                Image(systemName: "timer")
+                    .font(.system(size: 9))
+            }
+            if row.slow {
+                Image(systemName: "tortoise.fill")
+                    .font(.system(size: 9))
+            }
+            Text(row.duration)
+                .monospacedDigit()
+        }
+        .help(row.delay ?? (row.slow ? Copy.logSlow : ""))
+        .font(.system(size: 11, weight: row.slow ? .semibold : .regular))
+        .foregroundStyle(row.slow ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+        .fixedSize()
+    }
+
+    private var details: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 5) {
+            GridRow {
+                label(Copy.logDetailAddress)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.url)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { copy(row.url) } label: {
+                        Label(Copy.logCopyAddress, systemImage: "doc.on.doc")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(HoverButtonStyle(inset: 3))
+                }
+            }
+            GridRow {
+                label(Copy.logDetailResult)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Copy.logOutcome(row.outcome, status: row.status))
+                    if let reason = row.reason {
+                        Text(reason).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            GridRow {
+                label(Copy.logDetailTarget)
+                Text(row.target ?? Copy.logDestination(row.destination))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            GridRow {
+                label(Copy.logDetailRule)
+                Text(Copy.logRule(row.rule))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            GridRow {
+                label(Copy.logDetailDuration)
+                Text(row.duration + (row.delay.map { " (" + Copy.logIncludesDelay($0) + ")" } ?? ""))
+            }
+            GridRow {
+                label(Copy.logDetailTime)
+                Text(row.time).monospacedDigit()
+            }
+        }
+        .font(.system(size: 11))
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .foregroundStyle(.secondary)
+            .gridColumnAlignment(.leading)
+    }
+}
+
+/// A log row's plate: lights up under the pointer so the row reads as
+/// something to open.
+private struct LogRowButtonStyle: ButtonStyle {
+    let expanded: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, expanded: expanded)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let expanded: Bool
+        @State private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .background(Color.primary.opacity(configuration.isPressed ? 0.1 : hovered && !expanded ? 0.05 : 0),
+                            in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
+                .onHover { hovered = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovered)
+        }
     }
 }

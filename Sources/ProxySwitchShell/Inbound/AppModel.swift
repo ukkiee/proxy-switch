@@ -433,7 +433,9 @@ final class AppModel: PanelActions {
     func refreshLog() {
         Task {
             switch await controller.recentRequests() {
-            case .success(let records): store.logRows = RequestLog.rows(records, timeZone: .current)
+            case .success(let records):
+                let status = store.situation.status
+                store.logRows = RequestLog.rows(records, rules: status.rules + (status.projectRules?.rules ?? []), timeZone: .current)
             case .failure: store.logRows = []
             }
         }

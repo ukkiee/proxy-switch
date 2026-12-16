@@ -54,9 +54,9 @@ import Testing
                      "kind": .string(RequestLog.forcedKind), "rule": .object(["id": .string("s")]), "target": .null, "status": .int(503),
                      "durationMilliseconds": .int(2), "failure": .null]),
         ])
-        let row = try #require(RequestLog.rows(records, timeZone: TimeZone(identifier: "UTC")!).first)
-        #expect(row.target == Copy.logForcedTarget)
-        #expect(row.outcome == "503")
+        let row = try #require(RequestLog.rows(records, rules: [], timeZone: TimeZone(identifier: "UTC")!).first)
+        #expect(Copy.logDestination(row.destination) == Copy.logForcedTarget)
+        #expect(row.status == "503")
     }
 
     @Test func theImportPreviewListsBoth() throws {

@@ -1,29 +1,167 @@
 import Foundation
 import ProxySwitchApplication
+import ProxySwitchCore
+
+/// How a request ended, in the groups the log screen tells apart at a glance.
+public enum RequestOutcome: Equatable, Sendable {
+    /// 1xx to 3xx: the client got an answer it can use.
+    case success
+    case clientError
+    case serverError
+    /// The engine named a failure, or the exchange ended without a status.
+    case failed
+
+    public init(status: Int?, failure: String?) {
+        guard failure == nil, let status else {
+            self = .failed
+            return
+        }
+        switch status {
+        case 500...: self = .serverError
+        case 400..<500: self = .clientError
+        default: self = .success
+        }
+    }
+
+    public var isProblem: Bool { self != .success }
+}
+
+/// Where a request went, in the terms a person picks when writing a rule.
+public enum RequestDestination: Equatable, Sendable {
+    /// A rule sent it to this Mac: "localhost:3000".
+    case local(String)
+    /// A rule sent it to another server: its host, with the port when there is one.
+    case remote(String)
+    /// A passthrough rule kept it on the real server.
+    case realServer
+    /// No rule matched; it went to the real server.
+    case unrouted
+    /// A rule's forced status: the engine answered and nothing was sent.
+    case forced
+    /// A CORS preflight the engine answered for a rule.
+    case preflight
+    /// The engine refused it; it was never relayed.
+    case refused
+
+    /// `kind` and `target` as the engine writes them (`RequestRecord`); a test
+    /// holds the kinds named here against the engine's.
+    public init(kind: String?, target: String?) {
+        switch kind {
+        case "passthrough": self = .realServer
+        case "noMatch": self = .unrouted
+        case "refused", "undecidable": self = .refused
+        case "preflight": self = .preflight
+        case RequestLog.forcedKind: self = .forced
+        default:
+            guard let target, let parts = URLComponents(string: target), let host = parts.host.map(RequestLog.unbracketed), !host.isEmpty else {
+                self = kind == "forward" ? .remote(target ?? "-") : .unrouted
+                return
+            }
+            let shown = RequestLog.hostWithPort(host, parts.port)
+            self = RequestLog.loopbackHosts.contains(host.lowercased()) ? .local(shown) : .remote(shown)
+        }
+    }
+
+    /// Whether a rule decided where it went.
+    public var followedRule: Bool {
+        switch self {
+        case .unrouted, .refused: false
+        case .local, .remote, .realServer, .forced, .preflight: true
+        }
+    }
+}
+
+/// The rule a request matched, as the person knows it.
+public enum RequestRuleLabel: Equatable, Sendable {
+    case none
+    /// The rule's name, or its pattern when it has none.
+    case rule(String)
+    /// The id is in no current rule; carries the name the engine wrote down, if any.
+    case deleted(String?)
+
+    /// `id` and `recordedName` from the record; the rule is looked up by id in
+    /// `rules`, so a renamed rule shows its name now.
+    public init(id: String?, recordedName: String?, rules: [Rule]) {
+        guard let id else {
+            self = .none
+            return
+        }
+        guard let rule = rules.first(where: { $0.id == id }) else {
+            self = .deleted(recordedName)
+            return
+        }
+        if let name = rule.name, !name.isEmpty {
+            self = .rule(name)
+            return
+        }
+        switch rule.match {
+        case .pattern(let text, _): self = .rule(text)
+        case .regex(let source, _, _): self = .rule(source)
+        }
+    }
+}
 
 /// One line of the request log screen.
 public struct RequestRow: Identifiable, Equatable, Sendable {
     public let id: Int
     public let time: String
     public let method: String
+    /// The whole URL as recorded: no query, which the engine never keeps.
     public let url: String
-    public let rule: String
-    public let target: String
+    /// Host, with the port when there is one.
+    public let host: String
+    /// "/" when the URL has none.
+    public let path: String
+    public let outcome: RequestOutcome
     /// The status code, or that it failed.
-    public let outcome: String
+    public let status: String
     /// Why it failed, in words (`Copy.logFailure`); nil when it did not.
     public let reason: String?
-    public let failed: Bool
+    public let destination: RequestDestination
+    /// The origin it was sent to, as recorded; nil when nothing was sent.
+    public let target: String?
+    public let rule: RequestRuleLabel
+    /// The matched rule's delay, as a phrase, when it has one.
+    public let delay: String?
     public let duration: String
+    /// Slower than `RequestLog.slowMilliseconds` beyond the rule's own delay.
+    public let slow: Bool
+
+    public var accessibilityLabel: String { Copy.logRowAccessibility(self) }
+}
+
+/// The log screen's filter. Kept only while the screen is open.
+public enum RequestFilter: CaseIterable, Equatable, Sendable {
+    case all
+    /// Failed, 4xx and 5xx.
+    case problems
+    /// A rule decided where it went.
+    case followedRule
+
+    public func includes(_ row: RequestRow) -> Bool {
+        switch self {
+        case .all: true
+        case .problems: row.outcome.isProblem
+        case .followedRule: row.destination.followedRule
+        }
+    }
+
+    public func rows(_ rows: [RequestRow]) -> [RequestRow] {
+        rows.filter(includes)
+    }
 }
 
 public enum RequestLog {
     /// `RequestRecord.Kind.forced` as the engine writes it; a test holds the two together.
     public static let forcedKind = "forced"
+    /// A request this much slower than its rule's delay is marked slow.
+    public static let slowMilliseconds = 1000
+    static let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "::1"]
 
     /// The engine's records (oldest first), newest first for the screen.
     /// A record missing its url is left out rather than shown half empty.
-    public static func rows(_ records: JSONValue, timeZone: TimeZone) -> [RequestRow] {
+    /// `rules`: every rule the engine may have matched, to name them as they are now.
+    public static func rows(_ records: JSONValue, rules: [Rule], timeZone: TimeZone) -> [RequestRow] {
         let parser = ISO8601DateFormatter()
         parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let plain = ISO8601DateFormatter()
@@ -38,18 +176,44 @@ public enum RequestLog {
             guard let url = record["url"]?.string, record["kind"]?.string != "engine" else { continue }
             let stamp = record["time"]?.string
             let date = stamp.flatMap { parser.date(from: $0) ?? plain.date(from: $0) }
-            let rule = record["rule"]?["name"]?.string ?? record["rule"]?["id"]?.string ?? Copy.logNoRule
             let status = record["status"]?.int
             let failure = record["failure"]?.string
-            let outcome: String
-            if failure != nil { outcome = Copy.logFailed } else if let status { outcome = String(status) } else { outcome = "-" }
-            let failed = failure != nil || (status ?? 0) >= 500
-            rows.append(RequestRow(id: index, time: date.map { clock.string(from: $0) } ?? "-", method: record["method"]?.string ?? "",
-                                   url: url, rule: rule,
-                                   target: record["kind"]?.string == forcedKind ? Copy.logForcedTarget : record["target"]?.string ?? "-", outcome: outcome,
-                                   reason: failure.map(Copy.logFailure), failed: failed,
-                                   duration: record["durationMilliseconds"]?.int.map(Copy.logDuration) ?? "-"))
+            let ruleID = record["rule"]?["id"]?.string
+            let matched = ruleID.flatMap { id in rules.first { $0.id == id } }
+            let delay = matched?.delayMilliseconds
+            let milliseconds = record["durationMilliseconds"]?.int
+            let (host, path) = split(url)
+            rows.append(RequestRow(
+                id: index, time: date.map { clock.string(from: $0) } ?? "-", method: record["method"]?.string ?? "",
+                url: url, host: host, path: path,
+                outcome: RequestOutcome(status: status, failure: failure),
+                status: failure == nil ? status.map(String.init) ?? "-" : Copy.logFailed,
+                reason: failure.map(Copy.logFailure),
+                destination: RequestDestination(kind: record["kind"]?.string, target: record["target"]?.string),
+                target: record["target"]?.string,
+                rule: RequestRuleLabel(id: ruleID, recordedName: record["rule"]?["name"]?.string, rules: rules),
+                delay: delay.map(Copy.delayPhrase),
+                duration: milliseconds.map(Copy.logDuration) ?? "-",
+                slow: milliseconds.map { $0 - (delay ?? 0) >= slowMilliseconds } ?? false))
         }
         return rows.reversed()
+    }
+
+    /// Host (with its port) and path; a URL that does not parse is all host.
+    static func split(_ url: String) -> (host: String, path: String) {
+        guard let parts = URLComponents(string: url), let host = parts.host.map(unbracketed), !host.isEmpty else { return (url, "") }
+        let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
+        return (hostWithPort(host, parts.port), path)
+    }
+
+    /// Foundation hands an IPv6 host back with or without its brackets.
+    static func unbracketed(_ host: String) -> String {
+        host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
+    }
+
+    /// An IPv6 host goes back in brackets so its port reads apart.
+    static func hostWithPort(_ host: String, _ port: Int?) -> String {
+        let bracketed = host.contains(":") ? "[\(host)]" : host
+        return port.map { "\(bracketed):\($0)" } ?? bracketed
     }
 }

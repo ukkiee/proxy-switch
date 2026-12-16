@@ -298,14 +298,15 @@ import Testing
                      "status": .null, "failure": .string("connectFailed"), "durationMilliseconds": .int(3)]),
             .object(["time": .string("2026-12-14T01:00:03Z"), "method": .string("GET")]),
         ])
-        let rows = RequestLog.rows(records, timeZone: TimeZone(identifier: "Asia/Seoul")!)
+        let rules = [Rule(id: "r-1", name: "web", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000))]
+        let rows = RequestLog.rows(records, rules: rules, timeZone: TimeZone(identifier: "Asia/Seoul")!)
         #expect(rows.map(\.url) == ["https://api.example.com/v1", "https://app.example.com/"])
         #expect(rows.map(\.time) == ["10:00:02", "10:00:00"])
-        #expect(rows.map(\.rule) == ["r-2", "web"])
-        #expect(rows[0].outcome == Copy.logFailed && rows[0].failed)
+        #expect(rows.map(\.rule) == [.deleted(nil), .rule("web")])
+        #expect(rows[0].status == Copy.logFailed && rows[0].outcome == .failed)
         #expect(rows[0].reason == Copy.logFailure("connectFailed"))
         #expect(rows[1].reason == nil)
         #expect(Copy.logFailure("connectFailed") != "connectFailed")
-        #expect(rows[1].outcome == "200" && !rows[1].failed && rows[1].duration == Copy.logDuration(12))
+        #expect(rows[1].status == "200" && rows[1].outcome == .success && rows[1].duration == Copy.logDuration(12))
     }
 }

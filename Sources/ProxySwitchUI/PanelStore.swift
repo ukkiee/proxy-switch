@@ -92,7 +92,13 @@ public final class PanelStore {
     public var settings = SettingsState()
     public var importPreview: ImportPreview?
     public var importFailure: String?
-    public var logRows: [RequestRow] = []
+    public var logRows: [RequestRow] = [] {
+        // Row ids are places in the engine's log, which a refresh can shift.
+        didSet { if logRows != oldValue { logExpanded = nil } }
+    }
+    public var logFilter: RequestFilter = .all
+    /// The log row opened in place to show its details.
+    public var logExpanded: RequestRow.ID?
     public var confirmingExport = false
     public var confirmingCertificateRemoval = false
     /// When the running auto-off timer ends, on the wall clock.
@@ -160,6 +166,8 @@ public final class PanelStore {
     }
 
     public func openLog() {
+        logFilter = .all
+        logExpanded = nil
         navigation.push(.log)
         actions?.refreshLog()
     }
