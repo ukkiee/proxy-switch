@@ -43,6 +43,14 @@ To keep sending requests to the original server and change only the headers, cho
 
 Under Advanced, "Allow CORS" adds CORS headers to responses so the browser doesn't block requests from pages on another origin. It allows only requests from the sites in your rules and from localhost. Turn on "Disable caching" when your changes don't show up. It can't clear files the browser saved before you turned it on, so hard-reload once. Neither option applies to rules set to "Original".
 
+Rules that send to another server point redirects aimed at the target back to your site, and fix cookies the browser would otherwise drop. A cookie set this way stays on the site after you turn the rule off, and can replace the live site's cookie of the same name. To leave addresses as the target sent them, add `--keep-addresses` with `pxs`.
+
+When you add a rule, the ports your dev servers are listening on show up under Target. Click one to fill it in.
+
+"Turn off automatically" in Settings turns the proxy off after the time you choose. It is set to Never by default.
+
+To use your rules from a phone on the same Wi-Fi, open Phone connection in Settings and turn it on. It works only while Proxy Switch is on. Open the QR code with the phone's camera, install and trust the certificate from the page that opens, then set the phone's Wi-Fi proxy to Automatic with the address shown. Turn it on only on a network you trust: anyone on the same network could pose as a connected phone. When you're done, remove the certificate profile from the phone.
+
 ## Command-line tool
 
 `pxs` adds rules and turns the proxy on and off from the terminal.
@@ -55,6 +63,18 @@ pxs off                       # turn off
 ```
 
 `pxs map` and `pxs rules set` take `--cors` and `--cache-off` for the same two options, and `--response-header K=V` (repeat it for more) to add or replace a response header. Response headers are set only with `pxs`, and they don't apply to "Original" rules either.
+
+They also take `--delay MS` (up to 60000) to wait before asking the target, and `--status CODE` to answer with that status and an empty body without asking the target. Use them to try out a slow or failing server. Neither applies to "Original" rules.
+
+```sh
+pxs ports                                   # ports your dev servers are listening on
+pxs on --for 2h                             # turn on, then off after 2 hours
+pxs map app.example.com 3000 --group local  # add a rule to the "local" group
+pxs group use local                         # turn that group's rules on, other groups' off
+pxs phone on                                # open the phone connection
+```
+
+Without `--for`, `pxs on` uses the auto-off time from Settings. `pxs group use` leaves rules in no group alone, and once you have groups the panel shows a menu to switch between them. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
 
 Run `pxs --help` for every command and option. All commands accept `--json`, which makes them easy to script or hand to an AI agent.
 
