@@ -21,7 +21,6 @@ struct AddressTestSection: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .fixedSize()
-                .accessibilityLabel(Copy.addressTestMethodLabel)
                 TextField(Copy.addressTestPlaceholder, text: $store.addressTestText)
                     .compactPanelField(label: Copy.addressTestFieldLabel)
                     .font(.system(size: 11))

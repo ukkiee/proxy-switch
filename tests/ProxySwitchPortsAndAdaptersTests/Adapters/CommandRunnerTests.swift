@@ -7,7 +7,7 @@ import Testing
 /// The real ProcessCommandRunner on real programs. Each body runs against a
 /// time limit, so a runner that waits forever fails here instead of hanging
 /// the test run.
-@Suite struct CommandRunnerTests {
+@Suite(.spawnsProcesses) struct CommandRunnerTests {
     static let limit = Duration.seconds(60)
 
     /// nil when `body` did not finish within `limit`.

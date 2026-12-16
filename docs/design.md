@@ -353,6 +353,7 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 6. 스트리밍(SSE) 무버퍼, 배압, 잠자기 뒤 복귀, 네트워크 전환
 7. 서명 없는 개발 빌드에서 알림이 뜨는지, 개인키를 파일로 두는 근거(키체인 창)가 맞는지
 8. **휴대폰 연결의 실기기 동작:** iOS Safari 가 http 로 받은 `.cer` 로 프로필 설치 화면을 띄우는지와 그 메뉴 이름, iOS·Android 가 PAC 를 언제 다시 읽는지(규칙 호스트가 바뀐 뒤 휴대폰 Wi-Fi 를 껐다 켜야 하는지), PAC 에 닿지 못할 때(Mac 꺼짐) 휴대폰이 DIRECT 로 가는지, Android Chrome 의 사용자 CA 신뢰와 제조사별 PAC 메뉴, macOS 방화벽이 켜진 Mac에서 서명 없는 `pxs` 의 허용 창, 휴대폰 HMR(WebSocket)
+9. **소켓 요청이 답 없이 끊기는 겹침.** 소켓 주인(앱)이 `networksetup` 같은 자식 프로세스를 띄우는 순간, 같은 사용자의 libproc 스캐너(다른 프로그램, `pxs ports`, 앱 자신의 포트 제안·휴대폰 포트 확인도 해당)가 그 자식의 소켓 정보를 읽으면 macOS 에서 주인 쪽 소켓 read 가 EBADF 로 끝나 진행 중인 `pxs` 요청이 답 없이 끊길 수 있다("the owner closed the connection without an answer"). 다시 실행하면 된다. 시험 묶음에서는 재현했고(시험끼리의 겹침은 `ProcessTableGate` 가 막는다), 실제 앱에서의 빈도는 재지 않았다
 
 ## 아직 정하지 않은 것
 

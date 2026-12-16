@@ -5,7 +5,7 @@ import Testing
 @testable import ProxySwitchApplication
 
 /// Reads the real process table, but only to find sockets this test opened.
-@Suite struct LibprocListeningPortsTests {
+@Suite(.scansProcessTable) struct LibprocListeningPortsTests {
     /// A TCP socket bound to the address on a port the kernel picks, and that port.
     func bound(_ family: Int32, listening: Bool) throws -> (fd: Int32, port: Int) {
         let fd = socket(family, SOCK_STREAM, 0)
