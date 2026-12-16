@@ -44,6 +44,7 @@ extension PXSCLI {
                     FileHandle.standardError.write(Data((line + "\n").utf8))
                 }
             },
+            listeningPorts: LibprocListeningPorts(),
             out: { text in FileHandle.standardOutput.write(Data((text + "\n").utf8)) },
             err: { text in FileHandle.standardError.write(Data((text + "\n").utf8)) }
         )

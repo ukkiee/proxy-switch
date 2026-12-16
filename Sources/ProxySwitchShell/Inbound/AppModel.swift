@@ -20,6 +20,7 @@ final class AppModel: PanelActions {
     private let notifier = Notifier()
     private let loginItem = LoginItem()
     private let http: any HTTPClient
+    private let listeningPorts: any ListeningPorts
     let store: PanelStore
     private var statusItem: StatusItemController?
     private var panel: PanelController?
@@ -43,6 +44,7 @@ final class AppModel: PanelActions {
         environment = assembly.environment
         defaults = assembly.defaults
         http = assembly.environment.http
+        listeningPorts = assembly.listeningPorts
         let files = assembly.environment.fileSystem
         inspector = CertificateInspector(fileSystem: files, trust: assembly.trustReader, paths: assembly.paths)
         certificateSetup = CertificateSetup(paths: assembly.paths, pxs: assembly.pxs, commands: assembly.commands, fileSystem: files,
@@ -152,6 +154,8 @@ final class AppModel: PanelActions {
     private func panelOpened() {
         refreshCertificate()
         refreshSettings()
+        // A form left open from last time: a server may have started since.
+        if store.navigation.screen == .add { suggestPorts() }
         probing?.cancel()
         probing = Task { [weak self] in
             while !Task.isCancelled {
@@ -288,6 +292,17 @@ final class AppModel: PanelActions {
     func moveRule(_ id: String, toPosition position: Int) {
         Task {
             if case .failure(let error) = await controller.move(id, to: position) { store.actionFailure = Copy.failure(error) }
+        }
+    }
+
+    /// Off the main actor: a Mac with many processes takes a few milliseconds.
+    func suggestPorts() {
+        let reader = listeningPorts
+        Task {
+            let scan = await Task.detached { reader.scan() }.value
+            // Gone from the add form meanwhile: the chips would show on the next one.
+            guard store.navigation.screen == .add else { return }
+            store.portChips = PortChips.chips(scan, status: store.situation.status)
         }
     }
 

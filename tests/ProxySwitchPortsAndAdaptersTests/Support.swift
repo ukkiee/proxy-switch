@@ -393,3 +393,16 @@ func onOwnThread<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
         Thread.detachNewThread { continuation.resume(returning: body()) }
     }
 }
+
+/// Answers every scan with the same result and counts the scans.
+final class FakeListeningPorts: ListeningPorts, Sendable {
+    let result: Result<[ListeningSocket], ListeningScanFailure>
+    let scans = Shared(0)
+
+    init(_ result: Result<[ListeningSocket], ListeningScanFailure>) { self.result = result }
+
+    func scan() -> Result<[ListeningSocket], ListeningScanFailure> {
+        scans.with { $0 += 1 }
+        return result
+    }
+}

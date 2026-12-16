@@ -178,7 +178,8 @@ MainActor.assumeIsolated {
         watcher: DispatchFileWatcher(), parentPID: getpid())
     let assembly = AppAssembly(paths: paths, environment: environment, pxs: pxs, bundleBin: directory + "/bin", trustReader: AlwaysTrusted(),
                                trustStore: NoTrustChanges(), commands: ProcessCommandRunner(), links: NoFolders(), pathVariable: "",
-                               defaults: UserDefaults(suiteName: "proxy-switch-app-smoke") ?? .standard)
+                               defaults: UserDefaults(suiteName: "proxy-switch-app-smoke") ?? .standard,
+                               listeningPorts: LibprocListeningPorts())
     let app = NSApplication.shared
     let delegate = AppDelegate(background: true) { assembly }
     app.delegate = delegate

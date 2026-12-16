@@ -12,6 +12,8 @@ public protocol PanelActions: AnyObject {
     func setRuleEnabled(_ id: String, _ enabled: Bool)
     func moveRule(_ id: String, toPosition position: Int)
     func saveForm()
+    /// Reads the listening ports once for the add form; the answer lands in `portChips`.
+    func suggestPorts()
     func deleteRule(_ id: String)
     func refreshLog()
     func setLaunchAtLogin(_ on: Bool)
@@ -58,6 +60,8 @@ public final class PanelStore {
     public var navigation = PanelNavigation()
     public var reachAnswers: [String: Bool] = [:]
     public var form = RuleForm()
+    /// Listening ports offered under the add form's target field.
+    public var portChips: [PortChip] = []
     public var formErrors = FormErrors()
     public var formFailure: String?
     public var actionFailure: String?
@@ -95,13 +99,16 @@ public final class PanelStore {
     public func openAdd() {
         form = RuleForm()
         clearFormMessages()
+        portChips = []
         navigation.push(.add)
+        actions?.suggestPorts()
     }
 
     public func openEdit(_ id: String) {
         guard let rule = situation.status.rules.first(where: { $0.id == id }) else { return }
         form = RuleForm(rule: rule)
         clearFormMessages()
+        portChips = []
         navigation.push(.edit(ruleID: id))
     }
 
@@ -142,7 +149,9 @@ public final class PanelStore {
         form.pattern = Copy.emptyExamplePattern
         form.target = Copy.emptyExampleTarget
         clearFormMessages()
+        portChips = []
         navigation.push(.add)
+        actions?.suggestPorts()
     }
 
     private func clearFormMessages() {

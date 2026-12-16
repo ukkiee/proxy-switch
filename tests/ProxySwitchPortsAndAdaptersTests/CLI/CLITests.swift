@@ -104,6 +104,7 @@ import Testing
             readFile: { path in files[path].map { .success(Data($0.utf8)) } ?? .failure(ControlError(.usage, "no such file")) },
             restoreWithoutOwner: { .success(restored) },
             runHost: { _ in 0 },
+            listeningPorts: FakeListeningPorts(.success([])),
             out: { line in output.out.with { $0.append(line) } },
             err: { line in output.err.with { $0.append(line) } })
     }

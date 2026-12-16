@@ -114,7 +114,13 @@ struct RuleFormScreen: View {
                     VStack(alignment: .leading, spacing: 4) {
                         TextField(Copy.targetPlaceholder, text: $store.form.target)
                             .panelField()
-                        FieldNotes(errors: store.formErrors.of(.target), hint: Copy.targetHint)
+                        // The ports stand in for the hint while the field is empty: they
+                        // show the form by example, and the form keeps its height.
+                        let offersPorts = store.form.suggestsTargetPorts && !store.portChips.isEmpty
+                        FieldNotes(errors: store.formErrors.of(.target), hint: offersPorts ? nil : Copy.targetHint)
+                        if offersPorts {
+                            PortChipRow(chips: store.portChips) { store.form.target = $0.target }
+                        }
                     }
                 case .passthrough:
                     Text(Copy.passthroughExplained)
@@ -182,6 +188,81 @@ struct RuleFormScreen: View {
                 .buttonStyle(PanelButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(store.busy)
+        }
+    }
+}
+
+/// Listening ports on one line; choosing one fills the target field. As
+/// many chips as fit with their folder names readable, in the order given:
+/// a name cut to a few letters would not tell one server from another.
+struct PortChipRow: View {
+    let chips: [PortChip]
+    let choose: (PortChip) -> Void
+
+    /// Past this a folder name is cut, so one long name cannot push out the rest.
+    private static let folderWidth: CGFloat = 80
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: chips.count, through: 1, by: -1)), id: \.self) { count in
+                row(Array(chips.prefix(count)))
+            }
+        }
+    }
+
+    private func row(_ shown: [PortChip]) -> some View {
+        HStack(spacing: 6) {
+            Text(Copy.portSuggestionsLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            ForEach(shown) { chip in
+                Button { choose(chip) } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: String(chip.port))
+                            .monospacedDigit()
+                            .fontWeight(.medium)
+                        Text(chip.folder)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: Self.folderWidth, alignment: .leading)
+                    }
+                    .font(.caption)
+                    .fixedSize()
+                }
+                .buttonStyle(ChipButtonStyle(quiet: chip.hasRule))
+                .help(chip.help)
+                .accessibilityLabel(chip.accessibilityLabel)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// A small rounded button that brightens under the pointer. A quiet one
+/// stands for a choice that is already taken care of.
+struct ChipButtonStyle: ButtonStyle {
+    var quiet = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, quiet: quiet)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let quiet: Bool
+        @State private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(Color.primary.opacity(quiet && !hovered ? 0.55 : 1))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color.primary.opacity(configuration.isPressed ? 0.16 : hovered ? 0.11 : 0.06),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
+                .onHover { hovered = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovered)
         }
     }
 }

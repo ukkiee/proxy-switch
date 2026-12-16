@@ -231,6 +231,11 @@ public enum Copy {
     public static var passthroughExplained: String {
         t("요청을 원래 서버로 그대로 보내요. 고급에서 헤더를 바꿀 수 있어요", "Sends requests to the original server as they are. You can change headers in Advanced")
     }
+    public static var portSuggestionsLabel: String { t("듣고 있는 포트", "Listening now") }
+    public static func portSuggestionFill(port: Int, process: String, folder: String) -> String {
+        t("대상 칸에 localhost:\(port) 넣기, \(folder) 폴더의 \(process)", "Fill in localhost:\(port), \(process) in \(folder)")
+    }
+    public static var portHasRule: String { t("이미 이 포트로 보내는 규칙이 있어요", "A rule already sends to this port") }
     public static var noteLabel: String { t("메모", "Note") }
     public static var notePlaceholder: String { t("이 규칙이 무엇인지 적어 두세요 (선택)", "What this rule is for (optional)") }
     public static var advanced: String { t("고급", "Advanced") }

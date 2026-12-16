@@ -48,6 +48,21 @@ enum Fake {
         rules + (1...6).map { Rule(id: "m-\($0)", match: .pattern("service-\($0).example.com", stripPath: false), target: .local(port: 4000 + $0)) }
     }
 
+    /// Listening sockets as libproc would report them: more project servers
+    /// than the form shows, one a rule already sends to (r-1's 3000), and
+    /// some the suggestions leave out (a daemon in /, a LAN-only server).
+    static var sockets: [ListeningSocket] { [
+        ListeningSocket(port: 3000, address: .wildcard, pid: 501, process: "node", directory: "/Users/dev/projects/shop-web"),
+        ListeningSocket(port: 4321, address: .loopback, pid: 502, process: "node", directory: "/Users/dev/projects/marketing"),
+        ListeningSocket(port: 5174, address: .loopback, pid: 503, process: "node", directory: "/Users/dev/projects/docs"),
+        ListeningSocket(port: 6006, address: .wildcard, pid: 504, process: "node", directory: "/Users/dev/projects/admin"),
+        ListeningSocket(port: 7007, address: .loopback, pid: 507, process: "node",
+                        directory: "/Users/dev/projects/design-system-playground-with-a-long-name"),
+        ListeningSocket(port: 8000, address: .wildcard, pid: 505, process: "python3", directory: "/Users/dev/projects/api-mock"),
+        ListeningSocket(port: 5000, address: .wildcard, pid: 400, process: "ControlCenter", directory: "/"),
+        ListeningSocket(port: 8081, address: .other, pid: 506, process: "node", directory: "/Users/dev/projects/lan-only"),
+    ] }
+
     static let answers = ["http://localhost:3000/": true, "https://staging.example.com/": true, "http://localhost:5173/": false]
 
     static func status(_ power: PowerState, rules: [Rule] = rules, problem: Problem? = nil) -> ControllerStatus {
@@ -170,6 +185,38 @@ func allCases() -> [RenderCase] { [
             store.form.target = "3000"
             store.form.note = String(repeating: Language.current.text("장바구니 화면을 로컬에서 고칠 때 ", "While fixing the cart page locally "), count: 12)
             store.formErrors.add(.note, Copy.noteInvalid)
+        }
+    },
+    // More listening project servers than the cap: the first three by port
+    // without a rule show.
+    RenderCase(name: "07c-add-port-suggestions", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "shop.example.com"
+            store.portChips = PortChips.chips(.success(Fake.sockets), status: Fake.status(.off))
+        }
+    },
+    // Every advanced field open with the target still empty, so the port
+    // line shows too: the tallest the add form gets with two header rows.
+    // Two suggestions: a folder name too long to show whole, and a port a
+    // rule already sends to, quieter and after it.
+    RenderCase(name: "08c-add-advanced-port-suggestions", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
+            store.form.note = Language.current.text("결제 화면을 로컬에서 고칠 때", "While fixing the checkout page locally")
+            store.form.showsAdvanced = true
+            store.form.useRegex = true
+            store.form.regexHosts = "app.example.com"
+            store.form.keepHost = true
+            store.form.rewriteOrigin = true
+            store.form.cors = true
+            store.form.cacheOff = true
+            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
+            store.form.keepResponseAddresses = true
+            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
+            store.portChips = PortChips.chips(.success(Fake.sockets.filter { [3000, 7007].contains($0.port) }), status: Fake.status(.off))
         }
     },
     RenderCase(name: "07b-add-passthrough", height: .underCap) {

@@ -47,6 +47,8 @@ public enum CLICommand: Equatable, Sendable {
     case restore
     /// The hidden `host --foreground`: the Controller and socket without the app.
     case host(configDirectory: String?)
+    /// Read here, not by the owner: it changes nothing and needs no app.
+    case ports(all: Bool)
     case help
 }
 
@@ -67,10 +69,12 @@ public enum CLIParser {
                                 [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
                                 [--keep-addresses | --no-keep-addresses]
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
+           pxs ports [--all]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
     --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off, --response-header and --keep-addresses need a non-passthrough target
     a non-passthrough rule points a Location naming its target back at the rule host and fixes cookies the browser would drop;
     --keep-addresses leaves both as the target sent them. a cookie set this way stays on the site after the rule is off
+    ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
     """
 
     public static func parse(_ arguments: [String]) throws(ControlError) -> CLIInvocation {
@@ -130,6 +134,9 @@ public enum CLIParser {
         case "import":
             let flags = try Flags(tail, positional: 1, switches: ["--replace", "--yes"])
             return .importRules(file: flags.positionals[0], replace: flags.has("--replace"), apply: flags.has("--yes"))
+        case "ports":
+            let flags = try Flags(tail, positional: 0, switches: ["--all"])
+            return .ports(all: flags.has("--all"))
         case "host":
             let flags = try Flags(tail, positional: 0, values: ["--config-dir"], switches: ["--foreground"])
             guard flags.has("--foreground") else { throw ControlError(.usage, "host runs only with --foreground") }
@@ -237,6 +244,7 @@ public struct CLIEnvironment: Sendable {
     /// Without an owner: put back what the record says, on the real system settings.
     public var restoreWithoutOwner: @Sendable () async -> Result<RestoreSummary, ControlError>
     public var runHost: @Sendable (String?) async -> Int32
+    public var listeningPorts: any ListeningPorts
     public var out: @Sendable (String) -> Void
     public var err: @Sendable (String) -> Void
 
@@ -244,7 +252,7 @@ public struct CLIEnvironment: Sendable {
                 ownerIsListening: @escaping @Sendable () -> Bool, launchApp: (@Sendable () async -> Bool)?, clock: any ControlClock,
                 readFile: @escaping @Sendable (String) -> Result<Data, ControlError>,
                 restoreWithoutOwner: @escaping @Sendable () async -> Result<RestoreSummary, ControlError>,
-                runHost: @escaping @Sendable (String?) async -> Int32,
+                runHost: @escaping @Sendable (String?) async -> Int32, listeningPorts: any ListeningPorts,
                 out: @escaping @Sendable (String) -> Void, err: @escaping @Sendable (String) -> Void) {
         self.send = send
         self.ownerIsListening = ownerIsListening
@@ -253,6 +261,7 @@ public struct CLIEnvironment: Sendable {
         self.readFile = readFile
         self.restoreWithoutOwner = restoreWithoutOwner
         self.runHost = runHost
+        self.listeningPorts = listeningPorts
         self.out = out
         self.err = err
     }
@@ -272,6 +281,8 @@ public enum PXSCLI {
             return CLIExitCode.ok.rawValue
         case .host(let directory):
             return await environment.runHost(directory)
+        case .ports(let all):
+            return ports(all: all, json: json, environment)
         case .restore:
             if environment.ownerIsListening() {
                 request = ControlRequest(command: "restore")
@@ -331,6 +342,54 @@ public enum PXSCLI {
             if request.command == "import", result["conflicts"]?.array?.isEmpty == false { return CLIExitCode.ruleConflict.rawValue }
             return CLIExitCode.ok.rawValue
         }
+    }
+
+    /// Never opens the app. With an owner on the socket its status names the
+    /// engine's port, left out, and the rules already sending to each port.
+    private static func ports(all: Bool, json: Bool, _ environment: CLIEnvironment) -> Int32 {
+        let sockets: [ListeningSocket]
+        switch environment.listeningPorts.scan() {
+        case .success(let found): sockets = found
+        case .failure(.processListFailed(let code)):
+            return fail(ControlError(.internalFailure, "the listening ports did not read", detail: .string("proc_listpids: \(String(cString: strerror(code)))")),
+                        json: json, environment)
+        }
+        var status: JSONValue?
+        var ownerSilent = false
+        if environment.ownerIsListening() {
+            if case .success(.success(let answer)) = environment.send(ControlRequest(command: "status")) { status = answer } else { ownerSilent = true }
+        }
+        let rules = (status.map { ($0["rules"]?.array ?? []) + ($0["projectRules"]?["rules"]?.array ?? []) } ?? []).compactMap { $0.decoded(as: Rule.self) }
+        let enginePort = status?["engine"]?["port"]?.int
+        let found = PortSuggestions.rank(sockets, enginePort: enginePort, rules: rules, scope: all ? .all : .suggested)
+        if json {
+            environment.out(JSONValue.object(["ports": .array(found.map(portJSON)), "rulesChecked": .bool(status != nil)]).pretty())
+            return CLIExitCode.ok.rawValue
+        }
+        if ownerSilent { environment.err("pxs: the app did not answer; ports already in a rule are not marked") }
+        if found.isEmpty {
+            let hidden = all ? 0 : PortSuggestions.rank(sockets, enginePort: enginePort, rules: rules, scope: .all).count
+            environment.out(hidden == 0 ? "no listening ports" : "no listening ports in a project folder; pxs ports --all lists \(hidden) more")
+        } else {
+            environment.out(found.map(portLine).joined(separator: "\n"))
+        }
+        return CLIExitCode.ok.rawValue
+    }
+
+    static func portJSON(_ port: PortSuggestion) -> JSONValue {
+        .object([
+            "port": .int(port.port), "pid": .int(Int(port.pid)), "process": .string(port.process),
+            "folder": port.folder.map(JSONValue.string) ?? .null, "directory": port.directory.map(JSONValue.string) ?? .null,
+            "localhost": .bool(port.reachableAsLocalhost), "rules": .array(port.ruleIDs.map(JSONValue.string)),
+        ])
+    }
+
+    static func portLine(_ port: PortSuggestion) -> String {
+        var line = "\(port.port) · \(port.process)"
+        if let folder = port.folder { line += " · \(folder)" }
+        if !port.ruleIDs.isEmpty { line += " · in rule " + port.ruleIDs.joined(separator: ", ") }
+        if !port.reachableAsLocalhost { line += " · not reachable at localhost" }
+        return line
     }
 
     private static func ensureOwner(_ environment: CLIEnvironment) async -> Result<Void, ControlError> {
