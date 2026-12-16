@@ -267,6 +267,19 @@ func allCases() -> [RenderCase] { [
         })
         return panel(Fake.status(.on, rules: rules))
     },
+    // The phone line and the timer line together: their icons share one
+    // column, so both texts start at the same x.
+    RenderCase(name: "04l-on-phone-auto-off", height: .underCap) {
+        panel(Fake.phone(Fake.status(.on), devices: ["192.168.0.31"])) { store in
+            store.autoOffEndsAt = Date().addingTimeInterval(30 * 60)
+        }
+    },
+    // The same two lines under the problem box, against its triangle.
+    RenderCase(name: "04m-on-phone-auto-off-problem", height: .underCap) {
+        panel(Fake.phone(Fake.status(.on), devices: ["192.168.0.31"]), certificate: .incomplete([.sslTrustMissing])) { store in
+            store.autoOffEndsAt = Date().addingTimeInterval(30 * 60)
+        }
+    },
     RenderCase(name: "04f-off-turned-off-by-timer") {
         panel(Fake.status(.off, rules: Array(Fake.rules.prefix(3)))) { store in store.autoOffEndedAt = Date() }
     },

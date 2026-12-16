@@ -37,6 +37,14 @@ public enum PanelLook {
     public static let groupBadgeMaxWidth: CGFloat = 90
     /// The bottom bar's group menu, its summary cut past this.
     public static let groupMenuMaxWidth: CGFloat = 150
+    /// The leading column of the main screen: each notice line's icon is
+    /// centred in it, as is each rule's drag handle, so every notice and
+    /// rule text starts one gap after it, whichever icon sits there.
+    static let iconColumnWidth: CGFloat = 18
+    static let iconColumnGap: CGFloat = 8
+    /// How far the problem box's icon sits in from the box's edge. Its column
+    /// is narrower by as much, so the cause starts with the texts below.
+    static let problemBoxInset: CGFloat = 6
 }
 
 /// The panel's surface: the shown screen on glass, as tall as the screen's
@@ -418,12 +426,28 @@ struct NoticesView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .labelStyle(NoticeLabelStyle())
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: PanelLook.noticesMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// A notice line's icon centred in the main screen's icon column, so the
+/// texts of lines with icons of different widths start at the same x.
+struct NoticeLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: PanelLook.iconColumnGap) {
+            configuration.icon
+                .imageScale(.medium)
+                .frame(width: PanelLook.iconColumnWidth)
+                .accessibilityHidden(true)
+            configuration.title
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -477,10 +501,12 @@ struct ProblemBox: View {
     let fixCertificate: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: PanelLook.iconColumnGap) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption)
+                .imageScale(.medium)
                 .foregroundStyle(.orange)
+                .frame(width: PanelLook.iconColumnWidth - PanelLook.problemBoxInset)
             VStack(alignment: .leading, spacing: 1) {
                 Text(problem.cause)
                     .font(.caption.weight(.semibold))
@@ -498,7 +524,8 @@ struct ProblemBox: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, PanelLook.problemBoxInset)
+        .padding(.trailing, 10)
         .padding(.vertical, 7)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
     }
@@ -585,7 +612,7 @@ struct RuleListView: View {
         Image(systemName: "line.3.horizontal")
             .font(.system(size: 11))
             .foregroundStyle(.tertiary)
-            .frame(width: 18, height: PanelLook.ruleRowHeight)
+            .frame(width: PanelLook.iconColumnWidth, height: PanelLook.ruleRowHeight)
             .contentShape(Rectangle())
             .help(Copy.dragToReorder)
             .pointerStyle(drag?.id == row.id ? .grabActive : .grabIdle)
@@ -630,7 +657,7 @@ struct RuleRowView<Handle: View>: View {
     @State private var noteShownWidth: CGFloat = 0
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: PanelLook.iconColumnGap) {
             handle
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
