@@ -131,6 +131,110 @@ import Testing
         #expect(!failed.isDone)
     }
 
+    /// The open block an id or attribute starts, up to its first "</div>";
+    /// nil when it is missing or carries hidden.
+    static func shown(_ opening: String, in html: String) -> String? {
+        guard let start = html.range(of: opening + ">") else { return nil }
+        let rest = html[start.upperBound...]
+        return String(rest[..<(rest.range(of: "</div>")?.lowerBound ?? rest.endIndex)])
+    }
+
+    static let pac = "http://192.168.0.10:9117/proxy.pac"
+
+    static func setup(_ language: Language, _ facts: [PhoneProgress.Fact], platform: PhonePlatform = .iOS) -> String {
+        var progress = PhoneProgress()
+        for fact in facts { progress.note(fact) }
+        return Language.$bound.withValue(language) {
+            PhonePage.setup(pacURL: pac, platform: platform, progress: progress, nonce: "ab").html
+        }
+    }
+
+    /// Where an iPhone keeps the profile and the trust switch, and how to get
+    /// the certificate again, as the page must say them.
+    static let iPhoneChecks: [(Language, profile: String, trust: String, again: String)] = [
+        (.korean, "VPN 및 기기 관리", "설정 → 일반 → 정보 → 인증서 신뢰 설정", "Safari 에서 아래 ‘인증서 받기’를 눌러 내려받기를 허용"),
+        (.english, "VPN &amp; Device Management", "Settings → General → About → Certificate Trust Settings", "in Safari, tap Get the Certificate below and allow the download"),
+    ]
+
+    @Test func anIPhoneThatDownloadedTheCertificateButFailedHTTPSSeesBothPlacesAndTheWayBack() throws {
+        for (language, profile, trust, again) in Self.iPhoneChecks {
+            let html = Self.setup(language, [.certificate, .pac, .tlsFailed])
+            #expect(html.contains("<div id=\"tls-failed\" class=\"trouble\">"))
+            let steps = try #require(Self.shown("<div data-certificate=\"seen\"", in: html))
+            #expect(steps.contains(profile))
+            #expect(steps.contains(trust))
+            #expect(steps.localizedCaseInsensitiveContains(again))
+            #expect(html.contains("<div data-certificate=\"unseen\" hidden>"))
+            // A download is not an install: the line is no longer marked done.
+            #expect(html.contains("<li data-step=\"certificate\" class=\"warn\">"))
+            #expect(!html.contains("<div id=\"finished\" class=\"finished\">"))
+        }
+    }
+
+    /// A phone that installed the certificate once, removed it, and paired
+    /// again without downloading it: the engine saw no download.
+    @Test func anIPhoneThatNeverDownloadedTheCertificateIsSentToGetItThenTrustIt() throws {
+        for (language, _, trust, again) in Self.iPhoneChecks {
+            let html = Self.setup(language, [.pac, .tlsFailed])
+            let steps = try #require(Self.shown("<div data-certificate=\"unseen\"", in: html))
+            let get = try #require(steps.range(of: again, options: .caseInsensitive))
+            let trustAt = try #require(steps.range(of: trust))
+            #expect(get.lowerBound < trustAt.lowerBound)
+            #expect(html.contains("<div data-certificate=\"seen\" hidden>"))
+            #expect(html.contains("<li data-step=\"certificate\" class=\"todo\">"))
+            // The certificate is one tap away, inside the warning itself.
+            let warning = try #require(html.range(of: "<div id=\"tls-failed\" class=\"trouble\">"))
+            let end = try #require(html.range(of: "</section>", range: warning.upperBound..<html.endIndex))
+            #expect(html[warning.upperBound..<end.lowerBound].contains("href=\"/proxy-switch-ca.cer\""))
+        }
+    }
+
+    @Test func anAndroidThatFailedHTTPSIsToldWhereUserCertificatesAreAndToInstallAgain() throws {
+        for (language, place, install) in [
+            (Language.korean, "‘사용자 인증서’를 검색", "CA 인증서로 설치"),
+            (Language.english, "search for “user certificates”", "install it as a CA certificate"),
+        ] {
+            let html = Self.setup(language, [.certificate, .tlsFailed], platform: .android)
+            let steps = try #require(Self.shown("<div data-certificate=\"seen\"", in: html))
+            #expect(steps.contains(place))
+            #expect(steps.contains(install))
+            #expect(!html.contains("VPN"))
+        }
+    }
+
+    @Test func aLaterHTTPSSuccessClearsTheWarningAndShowsDone() {
+        for language in Language.allCases {
+            let html = Self.setup(language, [.certificate, .pac, .tlsFailed, .tlsSucceeded])
+            #expect(html.contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
+            #expect(html.contains("<div id=\"finished\" class=\"finished\">"))
+            #expect(html.contains("<li data-step=\"certificate\" class=\"done\">"))
+        }
+    }
+
+    @Test func noWarningShowsBeforeAnyHTTPSWasTried() {
+        let html = Self.setup(.korean, [.certificate, .pac])
+        #expect(html.contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
+        #expect(html.contains("<li data-step=\"certificate\" class=\"done\">"))
+    }
+
+    @Test func anIPhoneOutsideSafariIsAskedToOpenThePageInSafari() throws {
+        let address = "http://192.168.0.10:9117/setup"
+        var failed = PhoneProgress()
+        failed.note(.tlsFailed)
+        for (language, ask) in [(Language.korean, "Safari 로 다시 열어 주세요."), (Language.english, "Open this page in Safari.")] {
+            let outside = Language.$bound.withValue(language) {
+                PhonePage.setup(pacURL: Self.pac, platform: .iOS, progress: failed, nonce: "ab", safariAddress: address).html
+            }
+            let steps = try #require(outside.range(of: "<details open><summary>iPhone"))
+            let firstAsk = try #require(outside.range(of: ask, range: steps.lowerBound..<outside.endIndex))
+            let button = try #require(outside.range(of: "href=\"/proxy-switch-ca.cer\"", range: steps.lowerBound..<outside.endIndex))
+            #expect(button.lowerBound < firstAsk.lowerBound)
+            #expect(outside.contains(">\(address)</code>"))
+            let inSafari = Self.setup(language, [.tlsFailed])
+            #expect(!inSafari.contains(ask))
+        }
+    }
+
     @Test func valuesAreEscapedWhereverTheyGo() {
         let pages = [
             ErrorPage.cannotConnect(to: Self.payload, tried: [Self.payload], local: true),
@@ -140,7 +244,7 @@ import Testing
             ErrorPage.regexTimedOut(rule: Self.payload),
             ErrorPage.noResponse(Self.payload, waitedMilliseconds: 1),
             ErrorPage.tlsTimedOut(Self.payload),
-            PhonePage.setup(pacURL: Self.payload, platform: .iOS, progress: PhoneProgress(), nonce: "ab"),
+            PhonePage.setup(pacURL: Self.payload, platform: .iOS, progress: PhoneProgress(), nonce: "ab", safariAddress: Self.payload),
         ]
         for page in pages {
             #expect(page.html.contains(Self.escapedPayload))

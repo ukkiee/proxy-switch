@@ -132,6 +132,7 @@ import Testing
         try await Harness.with([rule("a", "secure.test", .local(port: 3000))]) { harness in
             _ = try await PhoneTests.open(harness, devices: ["127.0.0.1"], token: nil)
             let port = try await PhoneTests.phonePort(harness)
+            _ = try await Self.get(port, PhoneLink.pacPath)
 
             // A phone that does not trust the engine's CA rejects its certificate.
             let stranger = try TestCA.make()
@@ -143,6 +144,11 @@ import Testing
             try await refused.waitClosed()
             try await Self.waitFor(port) { $0["tls"] == "failed" }
             #expect(try await Self.status(port)["proxied"] == "0")
+            // No download seen: the page sends this iPhone to get the certificate, then trust it.
+            let failing = try Self.body(try await Self.get(port, PhoneLink.setupPath, agent: Self.iPhoneAgent))
+            #expect(failing.contains("<div id=\"tls-failed\" class=\"trouble\">"))
+            let order = try #require(PageTests.shown("<div data-certificate=\"unseen\"", in: failing))
+            #expect(order.contains("Certificate Trust Settings") || order.contains("인증서 신뢰 설정"))
 
             let trusted = try await TestClient.connect(port: port)
             try await trusted.send("CONNECT secure.test:443 HTTP/1.1\r\nHost: secure.test:443\r\n\r\n")
@@ -153,7 +159,46 @@ import Testing
             try await trusted.waitFor("HTTP/1.1 ")
             await trusted.close()
             try await Self.waitFor(port) { $0["tls"] == "ok" && $0["proxied"] == "1" }
+            let fixed = try Self.body(try await Self.get(port, PhoneLink.setupPath, agent: Self.iPhoneAgent))
+            #expect(fixed.contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
+            #expect(fixed.contains("<div id=\"finished\" class=\"finished\">"))
         }
+    }
+
+    @Test func anotherDevicesHTTPSFailureStaysOffThisDevicesPage() {
+        let access = PhoneAccess()
+        access.reset(devices: ["192.168.0.20", "192.168.0.21"], token: nil, lifetime: nil)
+        access.note(.tlsFailed, from: "192.168.0.21")
+        func page(_ device: String) -> String {
+            PhonePage.setup(pacURL: PageTests.pac, platform: .iOS, progress: access.progress(of: device), nonce: "ab").html
+        }
+        #expect(page("192.168.0.20").contains("<div id=\"tls-failed\" class=\"trouble\" hidden>"))
+        #expect(page("192.168.0.21").contains("<div id=\"tls-failed\" class=\"trouble\">"))
+    }
+
+    @Test func anIPhoneOpeningTheSetupPageOutsideSafariGetsTheAddressToOpenInSafari() async throws {
+        let chrome = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
+        try await Harness.with([]) { harness in
+            _ = try await PhoneTests.open(harness, devices: ["127.0.0.1"], token: nil)
+            let port = try await PhoneTests.phonePort(harness)
+            let outside = try Self.body(try await Self.get(port, PhoneLink.setupPath, agent: chrome))
+            #expect(outside.contains(">http://127.0.0.1:\(port)/setup</code>"))
+            let inSafari = try Self.body(try await Self.get(port, PhoneLink.setupPath, agent: Self.iPhoneAgent))
+            #expect(!inSafari.contains("/setup</code>"))
+            #expect(!outside.contains("CriOS"))
+        }
+    }
+
+    @Test func onlyAnIOSBrowserOtherThanSafariCountsAsOutsideSafari() {
+        let iOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+        #expect(PhonePlatform.isOutsideSafari(userAgent: "\(iOS) CriOS/131.0 Mobile/15E148 Safari/604.1"))
+        #expect(PhonePlatform.isOutsideSafari(userAgent: "\(iOS) FxiOS/133.0 Mobile/15E148 Safari/605.1.15"))
+        // An app's built-in web view sends no Safari token at all.
+        #expect(PhonePlatform.isOutsideSafari(userAgent: "\(iOS) Mobile/15E148 SomeApp/1.0"))
+        #expect(!PhonePlatform.isOutsideSafari(userAgent: Self.iPhoneAgent))
+        #expect(!PhonePlatform.isOutsideSafari(userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"))
+        #expect(!PhonePlatform.isOutsideSafari(userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"))
+        #expect(!PhonePlatform.isOutsideSafari(userAgent: nil))
     }
 
     static func waitFor(_ port: Int, _ condition: ([String: String]) -> Bool) async throws {

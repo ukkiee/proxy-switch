@@ -660,8 +660,12 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             case (.GET, PhoneLink.setupPath) where allowed, (.HEAD, PhoneLink.setupPath) where allowed:
                 let local = self.context?.channel.localAddress
                 let pac = PhoneLink.pacURL(address: local?.ipAddress ?? "", port: local?.port ?? 0)
-                let page = PhonePage.setup(pacURL: pac, platform: PhonePlatform(userAgent: head.headers["user-agent"].first),
-                                           progress: self.proxy.phone.access.progress(of: device), nonce: PageFrame.nonce())
+                let agent = head.headers["user-agent"].first
+                let safari = PhonePlatform.isOutsideSafari(userAgent: agent)
+                    ? PhoneLink.setupURL(address: local?.ipAddress ?? "", port: local?.port ?? 0) : nil
+                let page = PhonePage.setup(pacURL: pac, platform: PhonePlatform(userAgent: agent),
+                                           progress: self.proxy.phone.access.progress(of: device), nonce: PageFrame.nonce(),
+                                           safariAddress: safari)
                 self.sendPage(status: .ok, page, keepAlive: keepAlive)
             case (.GET, PhoneLink.setupStatusPath) where allowed:
                 let progress = self.proxy.phone.access.progress(of: device)

@@ -25,6 +25,11 @@ public enum PageCatalog {
         halfway.note(.certificate)
         halfway.note(.pac)
         halfway.note(.tlsFailed)
+        var httpsFailed = PhoneProgress()
+        for fact: PhoneProgress.Fact in [.certificate, .pac, .tlsFailed] { httpsFailed.note(fact) }
+        // Paired again after removing an earlier profile: no download this time.
+        var neverDownloaded = PhoneProgress()
+        for fact: PhoneProgress.Fact in [.pac, .tlsFailed] { neverDownloaded.note(fact) }
         var finished = PhoneProgress()
         for fact: PhoneProgress.Fact in [.certificate, .pac, .tlsSucceeded] { finished.note(fact) }
         return [
@@ -40,6 +45,15 @@ public enum PageCatalog {
             sample("phone-setup-ios", PhonePage.setup(pacURL: samplePAC, platform: .iOS, progress: PhoneProgress(), nonce: "00000000000000000000000000000000"),
                    forbidsScript: false),
             sample("phone-setup-android-halfway", PhonePage.setup(pacURL: samplePAC, platform: .android, progress: halfway, nonce: "00000000000000000000000000000000"),
+                   forbidsScript: false),
+            sample("phone-setup-ios-https-failed", PhonePage.setup(pacURL: samplePAC, platform: .iOS, progress: httpsFailed, nonce: "00000000000000000000000000000000"),
+                   forbidsScript: false),
+            sample("phone-setup-ios-https-failed-not-downloaded", PhonePage.setup(pacURL: samplePAC, platform: .iOS, progress: neverDownloaded, nonce: "00000000000000000000000000000000"),
+                   forbidsScript: false),
+            sample("phone-setup-ios-outside-safari", PhonePage.setup(pacURL: samplePAC, platform: .iOS, progress: neverDownloaded, nonce: "00000000000000000000000000000000",
+                                                                     safariAddress: PhoneLink.setupURL(address: "192.168.0.10", port: PhoneLink.defaultPort)),
+                   forbidsScript: false),
+            sample("phone-setup-android-https-failed-not-downloaded", PhonePage.setup(pacURL: samplePAC, platform: .android, progress: neverDownloaded, nonce: "00000000000000000000000000000000"),
                    forbidsScript: false),
             sample("phone-setup-other-finished", PhonePage.setup(pacURL: samplePAC, platform: .other, progress: finished, nonce: "00000000000000000000000000000000"),
                    forbidsScript: false),

@@ -91,8 +91,11 @@ enum PageFrame {
         .checks{list-style:none;padding:0}.checks li{display:flex;gap:.5rem}\
         .checks .mark{flex:none;width:1.25rem;text-align:center;font-weight:700}\
         .checks .done .mark::before{content:"\u{2713}";color:var(--ok)}.checks .todo .mark::before{content:"\u{25CB}";color:var(--muted)}\
-        .checks .done .no,.checks .todo .yes{display:none}.checks .todo{color:var(--muted)}\
+        .checks .warn .mark::before{content:"!";color:var(--warn)}\
+        .checks .done .no,.checks .done .fix,.checks .todo .yes,.checks .todo .fix,.checks .warn .yes,.checks .warn .no{display:none}.checks .todo{color:var(--muted)}\
         .alert{color:var(--warn);font-weight:600}\
+        .trouble{background:var(--inner);border-radius:\(SurfaceLook.innerCornerRadius)px;padding:4px 12px 12px;margin:.75rem 0}\
+        .trouble .alert{margin-top:.5rem}\
         .finished{margin:.75rem 0}\
         .finished .status{display:flex;gap:.5rem;align-items:center;margin:0;color:var(--ok)}\
         .finished .status::before{content:"\u{2713}";flex:none;width:1.25rem;height:1.25rem;border-radius:50%;background:var(--ok);color:var(--card);font-size:.8125rem;font-weight:700;line-height:1.25rem;text-align:center}\

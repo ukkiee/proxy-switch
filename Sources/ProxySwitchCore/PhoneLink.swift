@@ -68,6 +68,8 @@ public enum PhoneLink {
 
     public static func certificateURL(address: String, port: Int) -> String { url(address: address, port: port, path: certificatePath) }
 
+    public static func setupURL(address: String, port: Int) -> String { url(address: address, port: port, path: setupPath) }
+
     public static func pairURL(address: String, port: Int, token: String) -> String {
         url(address: address, port: port, path: pairPrefix + token)
     }

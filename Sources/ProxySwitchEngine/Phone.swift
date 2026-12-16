@@ -391,22 +391,34 @@ enum PhonePlatform: CaseIterable {
             self = .other
         }
     }
+
+    /// An iOS browser other than Safari: another maker's browser (CriOS,
+    /// FxiOS, ...) or an app's built-in web view, which leaves out Safari's
+    /// own "Safari/" token. Its setup page asks for Safari, where the
+    /// certificate's download leads on to installing it.
+    static func isOutsideSafari(userAgent: String?) -> Bool {
+        guard let agent = userAgent, PhonePlatform(userAgent: agent) == .iOS else { return false }
+        guard agent.contains("Safari/") else { return true }
+        return ["CriOS/", "FxiOS/", "EdgiOS/", "OPiOS/", "OPT/", "GSA/", "DuckDuckGo/", "Whale/", "Chrome/", "Edg/"].contains(where: agent.contains)
+    }
 }
 
 /// The pages a phone sees on the phone listener, in `Language.current`.
 /// Only the setup page runs a script, and the steps read whole without it.
 enum PhonePage {
     /// For a device let in: what to set up, what the engine has seen so far,
-    /// and how to undo it later.
-    static func setup(pacURL: String, platform: PhonePlatform, progress: PhoneProgress, nonce: String) -> Page {
+    /// and how to undo it later. `safariAddress` is this page's own address,
+    /// given when an iPhone opened it outside Safari, to open it there.
+    static func setup(pacURL: String, platform: PhonePlatform, progress: PhoneProgress, nonce: String,
+                      safariAddress: String? = nil) -> Page {
         let order: [PhonePlatform] = platform == .android ? [.android, .iOS] : [.iOS, .android]
-        let steps = HTML.joined(order.map { steps(for: $0, open: $0 == platform, pacURL: pacURL) })
+        let steps = HTML.joined(order.map { steps(for: $0, open: $0 == platform, pacURL: pacURL, safariAddress: safariAddress) })
         let pick: HTML = platform == .other ? "<p class=\"muted\">\(t("쓰는 휴대폰을 골라 펼쳐 주세요.", "Open the steps for your phone."))</p>" : .empty
         let body: HTML = """
         <p class="eyebrow">Proxy Switch · \(t("이 Mac", "this Mac"))</p>
         <h1>\(t("이 휴대폰을 연결했어요", "This phone is connected"))</h1>
         <p>\(t("아래 두 단계를 마치면 이 Mac 의 규칙이 이 휴대폰 브라우저에도 적용돼요.", "Finish the two steps below and this Mac’s rules apply in this phone’s browser too."))</p>
-        \(progressSection(progress))
+        \(progressSection(progress, platform: platform, safariAddress: safariAddress))
         <h2>\(t("설정하기", "Set Up"))</h2>
         \(pick)\(steps)
         <h2>\(t("다 쓴 뒤 되돌리기", "When You’re Done"))</h2>
@@ -441,49 +453,137 @@ enum PhonePage {
         """)
     }
 
-    private static func progressSection(_ progress: PhoneProgress) -> HTML {
-        func check(_ key: String, _ done: Bool, yes: String, no: String) -> HTML {
-            "<li data-step=\"\(key)\" class=\"\(done ? "done" : "todo")\"><span class=\"mark\" aria-hidden=\"true\"></span><span class=\"yes\">\(yes)</span><span class=\"no\">\(no)</span></li>"
+    private static func progressSection(_ progress: PhoneProgress, platform: PhonePlatform, safariAddress: String?) -> HTML {
+        func check(_ key: String, _ state: CheckState, yes: String, no: String, fix: String? = nil) -> HTML {
+            let fixText: HTML = fix.map { "<span class=\"fix\">\($0)</span>" } ?? .empty
+            return "<li data-step=\"\(key)\" class=\"\(state.rawValue)\"><span class=\"mark\" aria-hidden=\"true\"></span><span class=\"yes\">\(yes)</span><span class=\"no\">\(no)</span>\(fixText)</li>"
         }
         return """
         <section id="progress" aria-live="polite">
         <h2>\(t("진행 상황", "Progress"))</h2>
         <div id="finished" class="finished"\(progress.isDone ? HTML.empty : " hidden")><p class="status">\(t("다 됐어요", "All set"))</p><p>\(t("규칙에 넣은 사이트를 이 휴대폰 브라우저로 열어 보세요. Mac 의 최근 요청 기록에도 보여요.", "Open a site from your rules in this phone’s browser. It also shows in Recent Requests on the Mac."))</p></div>
         <ul class="checks">
-        \(check("certificate", progress.certificate, yes: t("인증서를 받았어요", "Certificate downloaded"), no: t("인증서를 아직 받지 않았어요", "Certificate not downloaded yet")))
-        \(check("pac", progress.pac, yes: t("휴대폰이 프록시 설정을 읽었어요", "The phone read the proxy settings"), no: t("휴대폰이 아직 프록시 설정을 읽지 않았어요", "The phone hasn’t read the proxy settings yet")))
-        \(check("proxied", progress.proxied, yes: t("규칙에 넣은 주소로 간 요청이 이 Mac 을 거쳤어요", "A request to a rule’s address went through this Mac"), no: t("규칙에 넣은 주소로 간 요청이 아직 없어요", "No request to a rule’s address yet")))
+        \(check("certificate", CheckState.certificate(progress), yes: t("인증서를 내려받았어요", "Certificate downloaded"), no: t("인증서를 아직 내려받지 않았어요", "Certificate not downloaded yet"),
+                fix: t("인증서는 내려받았어요. 설치와 신뢰는 아래에서 확인해요", "Certificate downloaded. Check below that it’s installed and trusted")))
+        \(check("pac", progress.pac ? .done : .todo, yes: t("휴대폰이 프록시 설정을 읽었어요", "The phone read the proxy settings"), no: t("휴대폰이 아직 프록시 설정을 읽지 않았어요", "The phone hasn’t read the proxy settings yet")))
+        \(check("proxied", progress.proxied ? .done : .todo, yes: t("규칙에 넣은 주소로 간 요청이 이 Mac 을 거쳤어요", "A request to a rule’s address went through this Mac"), no: t("규칙에 넣은 주소로 간 요청이 아직 없어요", "No request to a rule’s address yet")))
         </ul>
-        <p id="tls-failed" class="alert"\(progress.tls == .failed ? HTML.empty : " hidden")>\(t("https 연결에 실패했어요. 인증서를 설치하고 신뢰를 켰는지 확인해 주세요.", "An https connection failed. Check that the certificate is installed and trusted."))</p>
+        \(httpsTrouble(progress, platform: platform, safariAddress: safariAddress))
         <p class="muted small"><span id="live" hidden>\(t("이 페이지를 열어 두면 저절로 바뀌어요.", "This updates on its own while the page is open."))</span><noscript>\(t("새로고침하면 지금 상태가 보여요.", "Reload to see the latest."))</noscript></p>
         </section>
         """
     }
 
+    /// A progress line's mark. The script sets the same names.
+    private enum CheckState: String {
+        case done
+        case todo
+        /// Done, yet not enough: shown with a warning mark.
+        case warn
+
+        /// A download says nothing of installing or trusting, so after a
+        /// failed https handshake it no longer reads as done.
+        static func certificate(_ progress: PhoneProgress) -> CheckState {
+            guard progress.certificate else { return .todo }
+            return progress.tls == .failed ? .warn : .done
+        }
+    }
+
+    /// What to check after an https handshake failed, in place on the
+    /// progress list: where the profile and its trust switch are, and how to
+    /// get the certificate again. The engine cannot tell a missing profile
+    /// from trust left off, but it does know whether this device downloaded
+    /// the certificate since it was let in; that picks one of two orders, and
+    /// the script switches between them as it changes.
+    private static func httpsTrouble(_ progress: PhoneProgress, platform: PhonePlatform, safariAddress: String?) -> HTML {
+        func variant(seen: Bool, _ content: HTML) -> HTML {
+            "<div data-certificate=\"\(seen ? "seen" : "unseen")\"\(progress.certificate == seen ? HTML.empty : " hidden")>\(content)</div>"
+        }
+        let notSeen: HTML = "<p>\(t("이 Mac 은 이 휴대폰이 인증서를 내려받는 걸 아직 보지 못했어요. 예전에 설치했다가 지웠다면 다시 설치해야 해요.", "This Mac hasn’t seen this phone download the certificate yet. If you installed it before and removed it, install it again."))</p>"
+        func orders(for platform: PhonePlatform) -> HTML {
+            switch platform {
+            case .iOS, .other:
+                let seenOrder: HTML = """
+                <p>\(t("인증서는 내려받았지만, 설치나 신뢰 켜기가 남아 있을 수 있어요. 아래 순서로 확인해 주세요.", "The certificate was downloaded, but it may not be installed or trusted yet. Check in this order."))</p>
+                <ol>
+                <li>\(t("설정 → 일반에서 프로필을 모아 둔 항목(예: VPN 및 기기 관리)을 열어 Proxy Switch 프로필이 설치돼 있는지 봐요.", "In Settings → General, open the item that lists profiles (such as VPN & Device Management) and check that the Proxy Switch profile is installed."))</li>
+                <li>\(t("설정 → 일반 → 정보 → 인증서 신뢰 설정에서 Proxy Switch 인증서의 스위치가 켜져 있는지 봐요. 꺼져 있으면 켜요.", "In Settings → General → About → Certificate Trust Settings, check that the switch for the Proxy Switch certificate is on. If it’s off, turn it on."))</li>
+                <li>\(t("1번에서 프로필이 없으면 다시 받아요. Safari 에서 아래 ‘인증서 받기’를 눌러 내려받기를 허용하고, 설정 앱 위쪽에 보이는 내려받은 프로필을 눌러 설치한 뒤 2번의 스위치를 켜요.", "If step 1 shows no profile, get it again: in Safari, tap Get the Certificate below and allow the download, tap the downloaded profile near the top of Settings to install it, then turn on the switch from step 2."))</li>
+                </ol>
+                """
+                let unseenOrder: HTML = """
+                \(notSeen)
+                <ol>
+                <li>\(t("Safari 에서 아래 ‘인증서 받기’를 눌러 내려받기를 허용해요.", "In Safari, tap Get the Certificate below and allow the download."))</li>
+                <li>\(t("설정 앱을 열고, 위쪽에 보이는 내려받은 프로필을 눌러 설치해요.", "Open Settings, tap the downloaded profile near the top, and install it."))</li>
+                <li>\(t("설정 → 일반 → 정보 → 인증서 신뢰 설정에서 Proxy Switch 인증서의 스위치를 켜요.", "Go to Settings → General → About → Certificate Trust Settings and turn on the switch for the Proxy Switch certificate."))</li>
+                </ol>
+                <p class="muted small">\(t("프로필이 이미 설치돼 있다면 3번만 하면 돼요.", "If the profile is already installed, step 3 is all you need."))</p>
+                """
+                return "\(variant(seen: true, seenOrder))\(variant(seen: false, unseenOrder))"
+            case .android:
+                let steps: HTML = """
+                <ol>
+                <li>\(t("설정에서 ‘사용자 인증서’를 검색해 Proxy Switch 인증서가 있는지 봐요.", "In Settings, search for “user certificates” and check that the Proxy Switch certificate is there."))</li>
+                <li>\(t("없으면 아래 ‘인증서 받기’로 다시 받고, 설정에서 ‘인증서’를 검색해 CA 인증서로 설치해요.", "If it isn’t, get it again with Get the Certificate below, then in Settings search for “certificate” and install it as a CA certificate."))</li>
+                </ol>
+                """
+                let seenLead: HTML = "<p>\(t("인증서는 내려받았지만, 아직 설치되지 않았을 수 있어요. 아래 순서로 확인해 주세요.", "The certificate was downloaded, but it may not be installed yet. Check in this order."))</p>"
+                return "\(variant(seen: true, "\(seenLead)\(steps)"))\(variant(seen: false, "\(notSeen)\(steps)"))"
+            }
+        }
+        let content: HTML = switch platform {
+        case .iOS: orders(for: .iOS)
+        case .android: orders(for: .android)
+        case .other: "<h3>iPhone · iPad</h3>\(orders(for: .iOS))<h3>Android</h3>\(orders(for: .android))"
+        }
+        let safari: HTML = safariAddress.map { safariHint(id: "setup-trouble", address: $0) } ?? .empty
+        return """
+        <div id="tls-failed" class="trouble"\(progress.tls == .failed ? HTML.empty : " hidden")>
+        <p class="alert">\(t("https 연결이 실패했어요", "An https connection failed"))</p>
+        \(content)
+        \(certificateButton)\(safari)
+        </div>
+        """
+    }
+
+    private static var certificateButton: HTML {
+        "<p><a class=\"button\" href=\"\(PhoneLink.certificatePath)\">\(t("인증서 받기", "Get the Certificate"))</a></p>"
+    }
+
+    /// For an iPhone that opened this page outside Safari: the page's own
+    /// address, to paste into Safari.
+    private static func safariHint(id: String, address: String) -> HTML {
+        """
+        <p><strong>\(t("Safari 로 다시 열어 주세요.", "Open this page in Safari."))</strong> \(t("iPhone 은 Safari 에서 받아야 인증서를 설치할 수 있어요. 아래 주소를 복사해 Safari 주소창에 붙여 넣어요.", "On iPhone, the certificate installs only when downloaded in Safari. Copy the address below and paste it into Safari’s address bar."))</p>
+        \(copyBox(id: id, address: address))
+        """
+    }
+
     /// The address wraps rather than scrolls, so the whole of it shows on a
     /// narrow phone; a tap selects all of it for a long-press copy.
-    private static func copyBox(id: String, pacURL: String) -> HTML {
+    private static func copyBox(id: String, address: String) -> HTML {
         """
-        <div class="copy"><code id="\(id)" class="address">\(pacURL)</code>\
+        <div class="copy"><code id="\(id)" class="address">\(address)</code>\
         <button class="button quiet" type="button" data-copy="\(id)" data-done="\(t("복사했어요", "Copied"))" data-fail="\(t("길게 눌러 복사해요", "Press and hold to copy"))" hidden>\(t("복사", "Copy"))</button></div>
         <p class="muted small">\(t("버튼이 안 되면 주소를 길게 눌러 복사해요.", "If the button doesn’t work, press and hold the address to copy it."))</p>
         """
     }
 
-    private static func steps(for platform: PhonePlatform, open: Bool, pacURL: String) -> HTML {
-        let certificate: HTML = "<p><a class=\"button\" href=\"\(PhoneLink.certificatePath)\">\(t("인증서 받기", "Get the Certificate"))</a></p>"
+    private static func steps(for platform: PhonePlatform, open: Bool, pacURL: String, safariAddress: String?) -> HTML {
+        let certificate = certificateButton
         let content: HTML
         switch platform {
         case .iOS, .other:
             content = """
             <h3>\(t("1. 인증서를 설치하고 신뢰 켜기", "1. Install the certificate and trust it"))</h3>
-            \(certificate)
+            \(certificate)\(safariAddress.map { safariHint(id: "setup-steps", address: $0) } ?? .empty)
             <ol>
             <li>\(t("설정 앱을 열고, 위쪽에 보이는 내려받은 프로필을 눌러 설치해요.", "Open Settings, tap the downloaded profile near the top, and install it."))</li>
             <li>\(t("설정 → 일반 → 정보 → 인증서 신뢰 설정에서 Proxy Switch 인증서의 신뢰를 켜요.", "Go to Settings → General → About → Certificate Trust Settings and turn on trust for the Proxy Switch certificate."))</li>
             </ol>
             <h3>\(t("2. Wi-Fi 프록시를 자동으로 두기", "2. Set the Wi-Fi proxy to automatic"))</h3>
-            \(copyBox(id: "pac-ios", pacURL: pacURL))
+            \(copyBox(id: "pac-ios", address: pacURL))
             <ol>
             <li>\(t("설정 → Wi-Fi 에서 연결된 네트워크 옆 ⓘ 를 눌러요.", "Go to Settings → Wi-Fi and tap ⓘ next to the network you’re on."))</li>
             <li>\(t("맨 아래 프록시 항목에서 ‘자동’을 고르고, URL 칸에 주소를 붙여 넣은 뒤 저장해요.", "At the bottom, tap Configure Proxy, choose Automatic, paste the address into URL, and save."))</li>
@@ -499,7 +599,7 @@ enum PhonePage {
             </ol>
             <p class="muted small">\(t("Android 에서는 브라우저로 확인해요. 앱은 사용자 인증서를 받아들이는 앱만 돼요.", "On Android, check in the browser. Apps work only if they accept user certificates."))</p>
             <h3>\(t("2. Wi-Fi 프록시를 자동으로 두기", "2. Set the Wi-Fi proxy to automatic"))</h3>
-            \(copyBox(id: "pac-android", pacURL: pacURL))
+            \(copyBox(id: "pac-android", address: pacURL))
             <ol>
             <li>\(t("Pixel 기준: 설정 → 네트워크 및 인터넷 → 인터넷에서 연결된 네트워크를 고르고 수정(연필)을 눌러요.", "On a Pixel: go to Settings → Network & internet → Internet, pick the network you’re on, and tap Edit (the pencil)."))</li>
             <li>\(t("고급 옵션을 펼쳐 프록시 유형에서 자동 설정(PAC)을 고르고, 주소를 붙여 넣은 뒤 저장해요.", "Open Advanced options, set the proxy to automatic configuration (PAC), paste the address, and save."))</li>
@@ -523,12 +623,14 @@ enum PhonePage {
     var s=window.getSelection();var r=d.createRange();r.selectNodeContents(f);s.removeAllRanges();s.addRange(r);\
     try{ok=d.execCommand('copy');}catch(e){}\
     b.textContent=b.getAttribute(ok?'data-done':'data-fail');});});\
-    function set(k,v){var e=d.querySelector('[data-step="'+k+'"]');if(e){e.className=v?'done':'todo';}}\
+    function set(k,v){var e=d.querySelector('[data-step="'+k+'"]');if(e){e.className=v;}}\
     function poll(){if(d.hidden){return;}\
     fetch('\(PhoneLink.setupStatusPath)',{cache:'no-store',credentials:'omit'}).then(function(r){return r.ok?r.json():null;}).then(function(s){if(!s){return;}\
-    set('certificate',s.certificate);set('pac',s.pac);set('proxied',s.proxied);\
-    d.getElementById('tls-failed').hidden=s.tls!=='failed';\
-    d.getElementById('finished').hidden=!(s.pac&&s.proxied&&s.tls!=='failed');}).catch(function(){});}\
+    var f=s.tls==='failed';\
+    set('certificate',s.certificate?(f?'warn':'done'):'todo');set('pac',s.pac?'done':'todo');set('proxied',s.proxied?'done':'todo');\
+    d.getElementById('tls-failed').hidden=!f;\
+    Array.prototype.forEach.call(d.querySelectorAll('[data-certificate]'),function(e){e.hidden=(e.getAttribute('data-certificate')==='seen')!==!!s.certificate;});\
+    d.getElementById('finished').hidden=!(s.pac&&s.proxied&&!f);}).catch(function(){});}\
     setInterval(poll,3000);d.addEventListener('visibilitychange',poll);})();
     """
 
