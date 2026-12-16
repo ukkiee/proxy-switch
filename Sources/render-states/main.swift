@@ -565,6 +565,19 @@ func allCases() -> [RenderCase] { [
             store.navigation.push(.phone)
         }
     },
+    RenderCase(name: "19e-phone-closed-router-unreadable", height: .underCap) {
+        panel({ var status = Fake.status(.on); status.phoneEnded = .routerUnreadable; return status }()) { store in
+            store.navigation.push(.settings)
+            store.navigation.push(.phone)
+        }
+    },
+    RenderCase(name: "19f-phone-off-router-unreadable", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.navigation.push(.settings)
+            store.navigation.push(.phone)
+            store.phoneFailure = Copy.failure(.phoneRouterUnreadable)
+        }
+    },
     RenderCase(name: "14-onboarding-intro") { onboarding(.intro) },
     RenderCase(name: "15-onboarding-certificate") { onboarding(.certificate) },
     RenderCase(name: "16-onboarding-certificate-denied") { onboarding(.certificate, certificate: .failed(Copy.certificateDenied)) },

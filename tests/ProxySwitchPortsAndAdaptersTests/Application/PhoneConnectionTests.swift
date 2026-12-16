@@ -223,7 +223,6 @@ import Testing
     @Test(arguments: [
         RouterReading.found(LANRouter(address: FakeLAN.homeRouter.address, hardwareAddress: "02:00:00:00:00:02")),
         RouterReading.found(LANRouter(address: "192.168.1.254", hardwareAddress: FakeLAN.homeRouter.hardwareAddress)),
-        RouterReading.unreadable("no ARP entry for the router"),
     ])
     func aNetworkChangeToAnotherRouterOnTheSameAddressClosesIt(router: RouterReading) async throws {
         let rig = Rig()
@@ -239,13 +238,38 @@ import Testing
         #expect(await rig.controller.recheck().phone == nil)
     }
 
+    /// Its own kind, apart from `phoneNoNetwork`: the network is private,
+    /// and trying again a moment later may read the router.
     @Test func aRouterThatCannotBeReadDoesNotOpen() async throws {
         let rig = Rig()
         rig.lan.setRouter(.unreadable("no IPv4 router in the default route"))
         try await Self.on(rig)
-        #expect(await rig.controller.phoneOn(port: nil).failureKind == .phoneNoNetwork)
+        #expect(await rig.controller.phoneOn(port: nil).failureKind == .phoneRouterUnreadable)
         #expect(Self.phoneRequests(rig).isEmpty)
         #expect(await rig.controller.status().phone == nil)
+    }
+
+    @Test func aRouterThatCannotBeReadOnTheSameAddressClosesItAndSaysSo() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        rig.lan.setRouter(.unreadable("no ARP entry for the router"))
+        let status = await rig.controller.recheck()
+        #expect(status.phone == nil)
+        #expect(status.phoneEnded == .routerUnreadable)
+        #expect(Self.phoneRequests(rig).last?.method == "DELETE")
+        // The same router back: it stays closed until turned on by hand.
+        rig.lan.setRouter(.found(FakeLAN.homeRouter))
+        #expect(await rig.controller.recheck().phone == nil)
+    }
+
+    @Test func aNewAddressWithARouterThatCannotBeReadIsANetworkChange() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        rig.lan.set("192.168.7.40")
+        rig.lan.setRouter(.unreadable("no ARP entry for the router"))
+        #expect(await rig.controller.recheck().phoneEnded == .networkChanged)
     }
 
     /// A code used between reading the old engine's state and stopping it

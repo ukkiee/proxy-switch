@@ -35,8 +35,8 @@ extension CLIParserTests {
     }
 
     @Test func phoneFailuresHaveTheirOwnExitCodes() {
-        let codes = [ControlErrorKind.phoneNeedsRouting, .phoneNoNetwork, .phonePortInUse].map { CLIExitCode.of($0).rawValue }
-        #expect(codes == [46, 50, 51])
+        let codes = [ControlErrorKind.phoneNeedsRouting, .phoneNoNetwork, .phonePortInUse, .phoneRouterUnreadable].map { CLIExitCode.of($0).rawValue }
+        #expect(codes == [46, 50, 51, 52])
     }
 }
 
@@ -89,6 +89,25 @@ extension CLIRunTests {
                                            "model": .string("Pixel\n8")])) == "Android · 192.168.1.30")
         #expect(PXSCLI.deviceText(.object(["address": .string("192.168.1.30"), "kind": .string("other")])) == "192.168.1.30")
         #expect(PXSCLI.deviceText(.object(["address": .string("192.168.1.30"), "kind": .string("toaster")])) == "192.168.1.30")
+    }
+
+    @Test func phoneOnBeforeTheRouterCanBeReadExitsWithItsOwnCodeAndKind() async throws {
+        let rig = Rig()
+        rig.lan.setRouter(.unreadable("the router's hardware address is not resolved"))
+        _ = await rig.controller.start()
+        _ = try await rig.controller.map(mapRequest("app.example.com", "3000")).get()
+        let output = Output()
+        #expect(await PXSCLI.run(["phone", "on"], environment: environment(rig, output: output)) == 52)
+        #expect(output.err.get.joined().contains("try again in a moment"))
+        let json = Output()
+        #expect(await PXSCLI.run(["phone", "on", "--json"], environment: environment(rig, output: json)) == 52)
+        #expect(json.out.get.joined().contains("\"kind\" : \"phoneRouterUnreadable\""))
+    }
+
+    @Test func phoneOffSaysWhyItClosedOnItsOwn() {
+        let ended = { (end: PhoneEnd) in PXSCLI.phoneLines(.object(["phone": .null, "phoneEnded": .string(end.rawValue)])) }
+        #expect(ended(.networkChanged) == "phone off: the network changed; pxs phone on opens it again")
+        #expect(ended(.routerUnreadable) == "phone off: this network's router could not be read; pxs phone on again in a moment")
     }
 
     @Test func phoneOnWhileOffExitsWithItsOwnCode() async throws {

@@ -195,6 +195,8 @@ public enum Copy {
         case .certificateChanging: t("인증서를 바꾸는 중이라 지금은 켤 수 없어요", "The certificate is being changed, so the proxy can’t turn on right now")
         case .phoneNeedsRouting: t("휴대폰은 Proxy Switch 를 켠 동안에만 연결돼요", "Phones can connect only while Proxy Switch is on")
         case .phoneNoNetwork: t("집이나 사무실 같은 사설 네트워크에 연결되어 있지 않아요", "This Mac isn’t on a private network, like one at home or the office")
+        case .phoneRouterUnreadable: t("이 네트워크의 라우터를 아직 확인하지 못했어요. 잠시 뒤 다시 켜 보세요",
+                                       "Couldn’t identify this network’s router yet. Try turning it on again in a moment")
         case .phonePortInUse: t("다른 앱이 이 포트를 쓰고 있어요. pxs phone on --port 로 다른 포트를 골라 주세요",
                                 "Another app is using this port. Choose another with pxs phone on --port")
         case .protocolError, .internalFailure: t("알 수 없는 문제가 생겼어요", "Something went wrong")
@@ -803,6 +805,8 @@ public enum Copy {
     public static func phoneEnded(_ end: PhoneEnd) -> String {
         switch end {
         case .networkChanged: t("네트워크가 바뀌어 휴대폰 연결을 닫았어요", "The network changed, so the phone connection closed")
+        case .routerUnreadable: t("네트워크의 라우터를 확인하지 못해 휴대폰 연결을 닫았어요. 잠시 뒤 다시 켜 보세요",
+                                  "Couldn’t identify the network’s router, so the phone connection closed. Turn it on again in a moment")
         case .reopenFailed: t("규칙을 바꾼 뒤 포트를 다시 열지 못해 휴대폰 연결을 닫았어요", "After the rule change the port couldn’t be opened again, so the phone connection closed")
         }
     }

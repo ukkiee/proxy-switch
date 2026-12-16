@@ -100,6 +100,9 @@ public enum ControlErrorKind: String, Codable, CaseIterable, Sendable {
     case phoneNeedsRouting
     /// No private IPv4 address to listen on: no network, or a public address.
     case phoneNoNetwork
+    /// On a private network whose router could not be read yet: just joined,
+    /// or the router does not answer. Trying again a moment later may work.
+    case phoneRouterUnreadable
     /// Another process listens on the phone port; nothing was swapped.
     case phonePortInUse
     case ownerAlreadyRunning

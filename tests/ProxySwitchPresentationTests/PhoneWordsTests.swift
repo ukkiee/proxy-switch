@@ -24,6 +24,11 @@ import Testing
         #expect(Language.$bound.withValue(.english) { header(status).phoneLine } == "The network changed, so the phone connection closed")
         status.phoneEnded = .reopenFailed
         #expect(Language.$bound.withValue(.english) { header(status).phoneLine }?.contains("port") == true)
+        status.phoneEnded = .routerUnreadable
+        #expect(Language.$bound.withValue(.english) { header(status).phoneLine }
+            == "Couldn’t identify the network’s router, so the phone connection closed. Turn it on again in a moment")
+        #expect(Language.$bound.withValue(.korean) { header(status).phoneLine }
+            == "네트워크의 라우터를 확인하지 못해 휴대폰 연결을 닫았어요. 잠시 뒤 다시 켜 보세요")
     }
 
     @Test func theScreenNamesOnlyTheWildcardHostsOfPassthroughRulesThatAreOn() {
@@ -46,8 +51,8 @@ import Testing
     }
 
     @Test func eachPhoneFailureHasItsOwnWords() {
-        let words = [ControlErrorKind.phoneNeedsRouting, .phoneNoNetwork, .phonePortInUse].map { Copy.failure($0) }
-        #expect(Set(words).count == 3)
+        let words = [ControlErrorKind.phoneNeedsRouting, .phoneNoNetwork, .phoneRouterUnreadable, .phonePortInUse].map { Copy.failure($0) }
+        #expect(Set(words).count == 4)
         #expect(!words.contains(Copy.failure(.internalFailure)))
     }
 }

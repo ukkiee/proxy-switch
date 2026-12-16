@@ -25,6 +25,8 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
     case phoneNoNetwork = 50
     /// `phone on` on a port another process listens on.
     case phonePortInUse = 51
+    /// `phone on` before the network's router could be read; try again soon.
+    case phoneRouterUnreadable = 52
 
     public static func of(_ kind: ControlErrorKind) -> CLIExitCode {
         switch kind {
@@ -40,6 +42,7 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
         case .phoneNeedsRouting: .phoneNeedsRouting
         case .phoneNoNetwork: .phoneNoNetwork
         case .phonePortInUse: .phonePortInUse
+        case .phoneRouterUnreadable: .phoneRouterUnreadable
         case .engineFailed, .systemProxyFailed, .systemProxyTimedOut, .settingsWriteFailed, .settingsUnavailable, .internalFailure: .failure
         }
     }
@@ -646,6 +649,7 @@ public enum PXSCLI {
         guard let phone = result["phone"], phone != .null else {
             switch result["phoneEnded"]?.string {
             case PhoneEnd.networkChanged.rawValue?: return "phone off: the network changed; pxs phone on opens it again"
+            case PhoneEnd.routerUnreadable.rawValue?: return "phone off: this network's router could not be read; pxs phone on again in a moment"
             case PhoneEnd.reopenFailed.rawValue?: return "phone off: after a rule change the port could not be taken again"
             default: return "phone off"
             }

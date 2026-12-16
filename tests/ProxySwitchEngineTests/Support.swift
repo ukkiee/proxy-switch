@@ -22,6 +22,8 @@ enum TestFailure: Error, CustomStringConvertible {
 struct FailureWithRequests: Error, CustomStringConvertible {
     let error: Error
     let requests: [RequestRecord]
+    /// What answers on [::1] at each local target's port (`loopbackIPv6Probes`).
+    var probes: [String] = []
 
     var description: String {
         let lines = requests.map { record in
@@ -29,7 +31,29 @@ struct FailureWithRequests: Error, CustomStringConvertible {
                 + "failure \(record.failure ?? "-") after \(record.durationMilliseconds)ms"
         }
         return "\(error)\nengine requests:\n" + (lines.isEmpty ? "(none)" : lines.joined(separator: "\n"))
+            + (probes.isEmpty ? "" : "\n[::1] at local target ports:\n" + probes.joined(separator: "\n"))
     }
+}
+
+/// Whether anything accepts on [::1] at each local target's port. The engine
+/// tries ::1 before 127.0.0.1 (`Endpoint.local`) and most fake servers listen
+/// on 127.0.0.1 only, so a listener there that is not the test's own answers
+/// in the fake server's place: a 502 `badResponse` when it closes or does not
+/// speak HTTP.
+func loopbackIPv6Probes(_ requests: [RequestRecord]) async -> [String] {
+    let ports = Set(requests.compactMap { $0.target.flatMap(URLComponents.init(string:)) }
+        .filter { $0.host == "localhost" }.compactMap(\.port))
+    var lines: [String] = []
+    for port in ports.sorted() {
+        do {
+            let channel = try await ClientBootstrap(group: group).connectTimeout(.seconds(1)).connect(host: "::1", port: port).get()
+            try? await channel.close()
+            lines.append("[::1]:\(port) accepts a connection")
+        } catch {
+            lines.append("[::1]:\(port) \(error)")
+        }
+    }
+    return lines
 }
 
 /// A fresh folder under the system temporary directory.
@@ -581,8 +605,9 @@ struct Harness {
             try await body(Harness(engine: engine, configPath: configPath, ca: ca))
         } catch {
             let requests = engine.recentRequests()
+            let probes = await loopbackIPv6Probes(requests)
             await engine.stop()
-            throw FailureWithRequests(error: error, requests: requests)
+            throw FailureWithRequests(error: error, requests: requests, probes: probes)
         }
         await engine.stop()
     }

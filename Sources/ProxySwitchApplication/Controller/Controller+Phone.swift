@@ -59,6 +59,9 @@ public struct PhoneStatus: Equatable, Sendable {
 public enum PhoneEnd: String, Codable, Sendable {
     /// The Mac's address changed or went away; it opens again only by hand.
     case networkChanged
+    /// Same address, but the router could not be read to tell this network
+    /// from another; turning it on again a moment later may read it.
+    case routerUnreadable
     /// After a rule change the new engine could not take the port.
     case reopenFailed
 }
@@ -91,7 +94,7 @@ extension Controller {
                 return .failure(ControlError(.phoneNeedsRouting, "routing is off; the phone connection opens only while it is on"))
             }
             let network: (address: String, router: LANRouter)
-            switch lanNetworkNow() {
+            switch Self.lanNetwork(env.lanAddress?.primaryNetwork()) {
             case .success(let found): network = found
             case .failure(let error): return .failure(error)
             }
@@ -171,11 +174,12 @@ extension Controller {
                            pairingRemaining: pending.map { $0.deadline - now })
     }
 
-    /// The private address and the router now, or why there are none. A
-    /// router that cannot be read fails too: there would be nothing to tell
-    /// this network from the next one by.
-    private func lanNetworkNow() -> Result<(address: String, router: LANRouter), ControlError> {
-        guard let network = env.lanAddress?.primaryNetwork() else {
+    /// The private address and the router in `network`, or why there are
+    /// none. A router that cannot be read fails too, with its own kind: there
+    /// would be nothing to tell this network from the next one by, and unlike
+    /// a missing private network it often reads fine a moment later.
+    private static func lanNetwork(_ network: LANNetwork?) -> Result<(address: String, router: LANRouter), ControlError> {
+        guard let network else {
             return .failure(ControlError(.phoneNoNetwork, "this Mac has no IPv4 network to listen on"))
         }
         guard PhoneLink.isPrivateIPv4(network.address) else {
@@ -186,7 +190,7 @@ extension Controller {
         case .found(let router):
             return .success((network.address, router))
         case .unreadable(let why):
-            return .failure(ControlError(.phoneNoNetwork, "this network's router could not be identified", detail: .string(why)))
+            return .failure(ControlError(.phoneRouterUnreadable, "this network's router could not be read yet; try again in a moment", detail: .string(why)))
         }
     }
 
@@ -252,13 +256,23 @@ extension Controller {
 
     /// On a network change: the address the listener is on has to still be
     /// this Mac's private address, behind the same router, or the session
-    /// closes for good. A router that cannot be read closes it too.
+    /// closes for good. A router that cannot be read closes it too: as
+    /// `routerUnreadable` while the address stays, since it may read again soon.
     func phoneCheckNetwork() async {
         guard let session = phone else { return }
-        if case .success(let now) = lanNetworkNow(), now.address == session.address, now.router == session.router { return }
+        let network = env.lanAddress?.primaryNetwork()
+        let end: PhoneEnd
+        switch Self.lanNetwork(network) {
+        case .success(let now) where now.address == session.address && now.router == session.router:
+            return
+        case .failure(let error) where error.kind == .phoneRouterUnreadable && network?.address == session.address:
+            end = .routerUnreadable
+        default:
+            end = .networkChanged
+        }
         if let run = running { await phoneClose(on: run) }
         phone = nil
-        phoneEnded = .networkChanged
+        phoneEnded = end
     }
 
     private func take(_ state: PhoneState) {
