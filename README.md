@@ -27,6 +27,8 @@ Requires macOS 26 or later. Runs on Apple Silicon and Intel.
 
 The certificate is needed to handle HTTPS requests. It is created on your Mac and never leaves it.
 
+The app sends one request of its own: once a day it reads the latest release number from GitHub, to tell you when a new version is out. The request carries the app's name and version and nothing else. Turn off "Check for new versions" in Settings and it is not sent at all.
+
 ## Usage
 
 Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on. The app is in the language picked in Settings → Language. By default it follows the Mac: Korean when Korean is the first language in your Mac's preferred languages, and English otherwise.

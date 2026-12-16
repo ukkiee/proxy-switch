@@ -26,6 +26,9 @@ struct SettingsScreen: View {
                 }
                 Toggle(Copy.showRuleCount, isOn: Binding(get: { store.settings.showRuleCount }, set: { store.actions?.setShowRuleCount($0) }))
                     .toggleStyle(PanelCheckboxStyle())
+                Toggle(Copy.checkForUpdates, isOn: Binding(get: { store.settings.checksForUpdates }, set: { store.actions?.setUpdateChecks($0) }))
+                    .toggleStyle(PanelCheckboxStyle())
+                Note(Copy.checkForUpdatesNote)
                 HStack {
                     Text(Copy.autoOff)
                     Spacer()

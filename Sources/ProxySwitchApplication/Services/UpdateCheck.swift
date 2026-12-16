@@ -1,0 +1,274 @@
+import Foundation
+
+/// Where the app looks for a newer version of itself, and the limits of that
+/// one request. Owner and repository are the README's Releases link
+/// (a test holds the two together).
+public enum ReleaseSource {
+    public static let owner = "ukkiee"
+    public static let repository = "proxy-switch"
+    public static let apiHost = "api.github.com"
+    public static let pageHost = "github.com"
+    /// Pinned so the reply's shape does not move under the reader. A version
+    /// GitHub closes down answers 410, which reads as a failed check.
+    public static let apiVersion = "2026-03-10"
+    /// The product token in User-Agent: GitHub refuses a request without one.
+    public static let productName = "ProxySwitch"
+    /// A release reply is a few KiB; release notes make it grow.
+    public static let byteLimit = 256 * 1024
+    public static let timeout: Duration = .seconds(15)
+
+    public static var latestURL: URL {
+        url(host: apiHost, path: "/repos/\(owner)/\(repository)/releases/latest")
+    }
+
+    /// Download's address when the reply's own page address is not taken.
+    public static var releasesPage: URL {
+        url(host: pageHost, path: "/\(owner)/\(repository)/releases")
+    }
+
+    private static func url(host: String, path: String) -> URL {
+        var parts = URLComponents()
+        parts.scheme = "https"
+        parts.host = host
+        parts.path = path
+        guard let url = parts.url else { preconditionFailure("fixed address") }
+        return url
+    }
+}
+
+/// A version as dotted numbers: "3", "3.1", "3.1.3". Missing parts count as
+/// zero, so 3.1 and 3.1.0 are the same version and 3.10 comes after 3.9.
+public struct ReleaseVersion: Comparable, Sendable, CustomStringConvertible {
+    public static let maxParts = 3
+    /// Longer parts would not fit an Int on every platform.
+    private static let maxDigits = 9
+
+    public let numbers: [Int]
+
+    /// A release tag: the dotted numbers, optionally after a lowercase "v".
+    /// Anything else (a suffix such as "-beta", a fourth part) is nil.
+    public init?(tag: String) {
+        self.init(numbers: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag)
+    }
+
+    /// CFBundleShortVersionString: the dotted numbers alone.
+    public init?(bundleVersion: String) {
+        self.init(numbers: bundleVersion)
+    }
+
+    private init?(numbers text: String) {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...Self.maxParts).contains(parts.count) else { return nil }
+        var numbers: [Int] = []
+        for part in parts {
+            // ASCII digits only: Int("+3") and other scripts' digits would pass otherwise.
+            guard (1...Self.maxDigits).contains(part.utf8.count), part.utf8.allSatisfy({ (0x30...0x39).contains($0) }),
+                  let number = Int(part) else { return nil }
+            numbers.append(number)
+        }
+        self.numbers = numbers
+    }
+
+    public var description: String { numbers.map(String.init).joined(separator: ".") }
+
+    private func padded(to count: Int) -> [Int] { numbers + Array(repeating: 0, count: count - numbers.count) }
+
+    public static func == (a: ReleaseVersion, b: ReleaseVersion) -> Bool {
+        let count = max(a.numbers.count, b.numbers.count)
+        return a.padded(to: count) == b.padded(to: count)
+    }
+
+    public static func < (a: ReleaseVersion, b: ReleaseVersion) -> Bool {
+        let count = max(a.numbers.count, b.numbers.count)
+        return a.padded(to: count).lexicographicallyPrecedes(b.padded(to: count))
+    }
+}
+
+/// The latest published release as read, with a page address that passed
+/// `UpdateCheck.releasePage(_:)`.
+public struct LatestRelease: Equatable, Sendable {
+    public let version: ReleaseVersion
+    public let page: URL
+
+    public init(version: ReleaseVersion, page: URL) {
+        self.version = version
+        self.page = page
+    }
+}
+
+public enum UpdateCheckFailure: Error, Equatable, Sendable {
+    case transport(String)
+    case tooLarge
+    /// Any answer but 200 and 404: 403 and 429 for GitHub's rate limits, a
+    /// refused redirect's 3xx, 410 for a closed API version, 5xx.
+    case status(Int)
+    case malformed
+}
+
+/// What one check found. Only `newer` can lead to a notice.
+public enum UpdateCheckOutcome: Equatable, Sendable {
+    case newer(LatestRelease)
+    /// The latest release is this version or an older one.
+    case current(LatestRelease)
+    /// The tag is not a version this app reads: it says nothing either way.
+    case unknownVersion(tag: String)
+    /// The repository has no published release (404).
+    case noRelease
+    case failed(UpdateCheckFailure)
+}
+
+public enum UpdateCheck {
+    /// The request as sent. User-Agent names the app and its version and no
+    /// more; Accept-Language is sent empty because URLSession would fill it
+    /// with the Mac's preferred languages.
+    public static func request(appVersion: ReleaseVersion) -> ReleaseRequest {
+        ReleaseRequest(url: ReleaseSource.latestURL,
+                       headers: [
+                           ReleaseRequestHeader("Accept", "application/vnd.github+json"),
+                           ReleaseRequestHeader("X-GitHub-Api-Version", ReleaseSource.apiVersion),
+                           ReleaseRequestHeader("User-Agent", "\(ReleaseSource.productName)/\(appVersion)"),
+                           ReleaseRequestHeader("Accept-Language", ""),
+                       ],
+                       byteLimit: ReleaseSource.byteLimit, timeout: ReleaseSource.timeout)
+    }
+
+    /// GitHub may redirect (a renamed repository); only to its API host over https.
+    public static func followsRedirect(to url: URL?) -> Bool {
+        guard let url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        return parts.scheme?.lowercased() == "https" && parts.host?.lowercased() == ReleaseSource.apiHost
+            && parts.user == nil && parts.password == nil && (parts.port == nil || parts.port == 443)
+    }
+
+    /// The reply's html_url when it is this repository's release page on
+    /// github.com over https, else nil: the app never opens an address a
+    /// reply picked elsewhere.
+    public static func releasePage(_ text: String) -> URL? {
+        guard let parts = URLComponents(string: text), parts.scheme?.lowercased() == "https", parts.host?.lowercased() == ReleaseSource.pageHost,
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.query == nil, parts.fragment == nil
+        else { return nil }
+        // Owner and repository names are case-insensitive on GitHub; the path is decoded, so "%2e%2e" is caught too.
+        let segments = parts.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard segments.count > 4, segments[0].isEmpty, segments[1].lowercased() == ReleaseSource.owner,
+              segments[2].lowercased() == ReleaseSource.repository, segments[3] == "releases",
+              segments.dropFirst(4).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
+        else { return nil }
+        return parts.url
+    }
+
+    public static func outcome(of fetched: Result<HTTPReply, ReleaseFetchFailure>, current: ReleaseVersion) -> UpdateCheckOutcome {
+        let reply: HTTPReply
+        switch fetched {
+        case .failure(.transport(let reason)): return .failed(.transport(reason))
+        case .failure(.tooLarge): return .failed(.tooLarge)
+        case .success(let got): reply = got
+        }
+        switch reply.status {
+        case 200: break
+        case 404: return .noRelease
+        default: return .failed(.status(reply.status))
+        }
+        guard reply.body.count <= ReleaseSource.byteLimit else { return .failed(.tooLarge) }
+        guard let body = try? JSONDecoder().decode(ReleaseBody.self, from: reply.body) else { return .failed(.malformed) }
+        guard let version = ReleaseVersion(tag: body.tagName) else { return .unknownVersion(tag: body.tagName) }
+        let release = LatestRelease(version: version, page: releasePage(body.htmlURL) ?? ReleaseSource.releasesPage)
+        return version > current ? .newer(release) : .current(release)
+    }
+
+    /// The two fields read; the rest of the reply is ignored.
+    private struct ReleaseBody: Decodable {
+        let tagName: String
+        let htmlURL: String
+
+        enum CodingKeys: String, CodingKey {
+            case tagName = "tag_name"
+            case htmlURL = "html_url"
+        }
+    }
+}
+
+/// What the app keeps between checks, in its own settings (not the rules file).
+public struct UpdateCheckRecord: Equatable, Sendable {
+    public var enabled = true
+    /// The last check that got an answer.
+    public var lastChecked: Date?
+    /// A failed attempt since `lastChecked`.
+    public var lastFailed: Date?
+    public var latest: LatestRelease?
+    /// Dismissed with Skip: not told again, while a later version still is.
+    public var skipped: ReleaseVersion?
+
+    public init(enabled: Bool = true, lastChecked: Date? = nil, lastFailed: Date? = nil, latest: LatestRelease? = nil, skipped: ReleaseVersion? = nil) {
+        self.enabled = enabled
+        self.lastChecked = lastChecked
+        self.lastFailed = lastFailed
+        self.latest = latest
+        self.skipped = skipped
+    }
+
+    /// The record once `outcome` arrived at `now`. A failure leaves the last
+    /// answer as it was; a tag that does not read keeps the last version seen.
+    public func after(_ outcome: UpdateCheckOutcome, at now: Date) -> UpdateCheckRecord {
+        var next = self
+        if case .failed = outcome {
+            next.lastFailed = now
+            return next
+        }
+        next.lastChecked = now
+        next.lastFailed = nil
+        switch outcome {
+        case .newer(let release), .current(let release): next.latest = release
+        case .noRelease: next.latest = nil
+        case .unknownVersion, .failed: break
+        }
+        return next
+    }
+
+    /// The release to tell about: newer than this app and than a skipped
+    /// version, while checking is on.
+    public func notice(current: ReleaseVersion) -> LatestRelease? {
+        guard enabled, let latest, latest.version > current else { return nil }
+        if let skipped, latest.version <= skipped { return nil }
+        return latest
+    }
+}
+
+/// When a check may run: only from moments the app already has (start,
+/// opening the panel), never on a timer of its own.
+public enum UpdateSchedule {
+    public static let interval: TimeInterval = 24 * 60 * 60
+    /// Within GitHub's hourly rate-limit window, and soon enough that a Mac
+    /// that was offline at start learns of a release the same day.
+    public static let retryAfterFailure: TimeInterval = 60 * 60
+
+    public static func isDue(_ record: UpdateCheckRecord, now: Date) -> Bool {
+        guard record.enabled else { return false }
+        // A clock set back leaves the stored time in the future: due, rather than silent until then.
+        if let failed = record.lastFailed, (0..<retryAfterFailure).contains(now.timeIntervalSince(failed)) { return false }
+        if let checked = record.lastChecked, (0..<interval).contains(now.timeIntervalSince(checked)) { return false }
+        return true
+    }
+}
+
+public enum UpdateCheckRun: Equatable, Sendable {
+    /// Checking is turned off: nothing was sent.
+    case off
+    case notDue
+    case ran(UpdateCheckOutcome)
+}
+
+/// Sends the check when the record says it is due, and reads the reply.
+public struct UpdateChecker: Sendable {
+    public let feed: any ReleaseFeed
+    public let current: ReleaseVersion
+
+    public init(feed: any ReleaseFeed, current: ReleaseVersion) {
+        self.feed = feed
+        self.current = current
+    }
+
+    public func runIfDue(_ record: UpdateCheckRecord, now: Date) async -> UpdateCheckRun {
+        guard record.enabled else { return .off }
+        guard UpdateSchedule.isDue(record, now: now) else { return .notDue }
+        return .ran(UpdateCheck.outcome(of: await feed.fetch(UpdateCheck.request(appVersion: current)), current: current))
+    }
+}
