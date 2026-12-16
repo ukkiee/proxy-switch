@@ -6,7 +6,7 @@ import ProxySwitchApplication
 public struct GitHubReleaseFeed: ReleaseFeed {
     public init() {}
 
-    public func fetch(_ request: ReleaseRequest) async -> Result<HTTPReply, ReleaseFetchFailure> {
+    public func fetch(_ request: ReleaseRequest) async -> Result<ReleaseReply, ReleaseFetchFailure> {
         let seconds = Double(request.timeout.components.seconds)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -32,7 +32,9 @@ public struct GitHubReleaseFeed: ReleaseFeed {
                 guard body.count < request.byteLimit else { return .failure(.tooLarge) }
                 body.append(byte)
             }
-            return .success(HTTPReply(status: http.statusCode, body: body))
+            var headers: [String: String] = [:]
+            for case (let name as String, let value as String) in http.allHeaderFields { headers[name] = value }
+            return .success(ReleaseReply(status: http.statusCode, body: body, headers: headers))
         } catch {
             return .failure(.transport(error.localizedDescription))
         }
@@ -58,6 +60,8 @@ struct UpdateCheckDefaults {
         static let enabled = "updateCheckEnabled"
         static let lastChecked = "updateCheckLastChecked"
         static let lastFailed = "updateCheckLastFailed"
+        static let failures = "updateCheckFailures"
+        static let notBefore = "updateCheckNotBefore"
         static let latestVersion = "updateCheckLatestVersion"
         static let latestPage = "updateCheckLatestPage"
         static let skipped = "updateCheckSkippedVersion"
@@ -66,9 +70,14 @@ struct UpdateCheckDefaults {
     func load() -> UpdateCheckRecord {
         let version = defaults.string(forKey: Key.latestVersion).flatMap(ReleaseVersion.init(bundleVersion:))
         let page = defaults.string(forKey: Key.latestPage).flatMap(UpdateCheck.releasePage)
+        let lastFailed = defaults.object(forKey: Key.lastFailed) as? Date
+        // A failure time with no readable count was still one failure.
+        let failures = lastFailed == nil ? 0 : max(1, defaults.object(forKey: Key.failures) as? Int ?? 1)
         return UpdateCheckRecord(enabled: defaults.object(forKey: Key.enabled) as? Bool ?? true,
                                  lastChecked: defaults.object(forKey: Key.lastChecked) as? Date,
-                                 lastFailed: defaults.object(forKey: Key.lastFailed) as? Date,
+                                 lastFailed: lastFailed,
+                                 failures: failures,
+                                 notBefore: lastFailed == nil ? nil : defaults.object(forKey: Key.notBefore) as? Date,
                                  latest: version.flatMap { version in page.map { LatestRelease(version: version, page: $0) } },
                                  skipped: defaults.string(forKey: Key.skipped).flatMap(ReleaseVersion.init(bundleVersion:)))
     }
@@ -77,6 +86,8 @@ struct UpdateCheckDefaults {
         set(record.enabled ? nil : false, Key.enabled)
         set(record.lastChecked, Key.lastChecked)
         set(record.lastFailed, Key.lastFailed)
+        set(record.failures > 0 ? record.failures : nil, Key.failures)
+        set(record.notBefore, Key.notBefore)
         set(record.latest.map { $0.version.description }, Key.latestVersion)
         set(record.latest.map { $0.page.absoluteString }, Key.latestPage)
         set(record.skipped.map { $0.description }, Key.skipped)

@@ -6,19 +6,26 @@ import ProxySwitchPresentation
 /// prompt would close a panel.
 public struct OnboardingView: View {
     @Bindable var store: OnboardingStore
+    let purpose: OnboardingPurpose
 
     public static let size = CGSize(width: 520, height: 440)
     /// One height for every step's icon, so the title below does not move between steps.
     private static let iconHeight: CGFloat = 46
 
-    public init(store: OnboardingStore) {
+    public init(store: OnboardingStore, purpose: OnboardingPurpose = .setup) {
         self.store = store
+        self.purpose = purpose
     }
+
+    private var renewing: Bool { purpose == .renewal }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            StepDots(current: store.step)
-                .padding(.bottom, 20)
+            // A renewal is one step, so there is no progress to show.
+            if !renewing {
+                StepDots(current: store.step)
+                    .padding(.bottom, 20)
+            }
             Group {
                 switch store.step {
                 case .intro: intro
@@ -64,9 +71,9 @@ public struct OnboardingView: View {
                 .foregroundStyle(BrandColor.color)
                 .frame(height: Self.iconHeight)
                 .accessibilityHidden(true)
-            Text(Copy.certificateTitle)
+            Text(renewing ? Copy.renewTitle : Copy.certificateTitle)
                 .font(.title2.weight(.semibold))
-            Text(Copy.certificateBody)
+            Text(renewing ? Copy.renewBody : Copy.certificateBody)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -87,15 +94,20 @@ public struct OnboardingView: View {
             case .working:
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(Copy.certificateWorking).foregroundStyle(.secondary)
+                    Text(renewing ? Copy.renewWorking : Copy.certificateWorking).foregroundStyle(.secondary)
                 }
             case .failed(let message):
                 Label(message, systemImage: "xmark.octagon.fill")
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             case .done:
-                Label(Copy.certificateDone, systemImage: "checkmark.circle.fill")
+                Label(renewing ? Copy.renewDone : Copy.certificateDone, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
+                if renewing {
+                    Text(Copy.renewDoneNote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -154,18 +166,18 @@ public struct OnboardingView: View {
             case .certificate:
                 switch store.certificate {
                 case .idle:
-                    Button(Copy.certificateButton) { store.actions?.makeCertificate() }
+                    Button(renewing ? Copy.certificateRenew : Copy.certificateButton) { store.actions?.makeCertificate() }
                         .buttonStyle(PanelButtonStyle(prominent: true))
                         .keyboardShortcut(.defaultAction)
                 case .working:
-                    Button(Copy.certificateButton) {}
+                    Button(renewing ? Copy.certificateRenew : Copy.certificateButton) {}
                         .disabled(true)
                 case .failed:
                     Button(Copy.retry) { store.actions?.makeCertificate() }
                         .buttonStyle(PanelButtonStyle(prominent: true))
                         .keyboardShortcut(.defaultAction)
                 case .done:
-                    Button(Copy.next) { store.actions?.next() }
+                    Button(OnboardingPlan.afterCertificate(purpose) == nil ? Copy.finish : Copy.next) { store.actions?.next() }
                         .buttonStyle(PanelButtonStyle(prominent: true))
                         .keyboardShortcut(.defaultAction)
                 }

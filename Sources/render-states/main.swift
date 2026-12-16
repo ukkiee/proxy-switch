@@ -254,10 +254,11 @@ func panel(_ status: ControllerStatus, certificate: CertificateStatus = .ready, 
 }
 
 @MainActor
-func onboarding(_ step: OnboardingStep, certificate: OnboardingCertificatePhase = .idle, cli: OnboardingCLIPhase = .idle) -> AnyView {
+func onboarding(_ step: OnboardingStep, certificate: OnboardingCertificatePhase = .idle, cli: OnboardingCLIPhase = .idle,
+                purpose: OnboardingPurpose = .setup) -> AnyView {
     let store = OnboardingStore(step: step, certificate: certificate)
     store.cli = cli
-    return AnyView(OnboardingView(store: store).tint(BrandColor.color).background(Color(nsColor: .windowBackgroundColor)))
+    return AnyView(OnboardingView(store: store, purpose: purpose).tint(BrandColor.color).background(Color(nsColor: .windowBackgroundColor)))
 }
 
 @MainActor
@@ -751,6 +752,12 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "14-onboarding-intro") { onboarding(.intro) },
     RenderCase(name: "15-onboarding-certificate") { onboarding(.certificate) },
     RenderCase(name: "16-onboarding-certificate-denied") { onboarding(.certificate, certificate: .failed(Copy.certificateDenied)) },
+    // "Renew" from the expiry notice: its own words, and it ends on this step.
+    RenderCase(name: "16a-onboarding-renew-working") { onboarding(.certificate, certificate: .working, purpose: .renewal) },
+    RenderCase(name: "16b-onboarding-renew-denied") {
+        onboarding(.certificate, certificate: .failed(Copy.renewDenied), purpose: .renewal)
+    },
+    RenderCase(name: "16c-onboarding-renew-done") { onboarding(.certificate, certificate: .done, purpose: .renewal) },
     RenderCase(name: "17-onboarding-cli") { onboarding(.cli, certificate: .done) },
     RenderCase(name: "18-onboarding-cli-no-folder") {
         onboarding(.cli, certificate: .done, cli: .noFolder("export PATH=\"/Applications/Proxy Switch.app/Contents/Resources/bin:$PATH\""))

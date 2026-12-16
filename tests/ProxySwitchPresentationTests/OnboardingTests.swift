@@ -27,6 +27,24 @@ import Testing
         #expect(OnboardingPlan.reopen(onboardingVisible: true, certificate: .ready, finishedBefore: true) == .raiseOnboarding)
     }
 
+    @Test func aRenewalEndsOnTheCertificateStepAndTheSetupMovesOn() {
+        #expect(OnboardingPlan.afterCertificate(.setup) == .cli)
+        #expect(OnboardingPlan.afterCertificate(.renewal) == nil)
+    }
+
+    @Test func tryingARenewalAgainRemovesTheOldCertificateOnlyWhileItIsStillThere() {
+        let all: [CertificateSetupOutcome] = [.ready, .createFailed("x"), .trustDenied, .trustFailed("x"), .stillIncomplete([.sslTrustMissing]),
+                                              .unreadable("x"), .oldCertificateNotRemoved("x")]
+        for outcome in [nil] + all.map(Optional.some) {
+            #expect(OnboardingPlan.certificateWork(.setup, after: outcome) == .make)
+        }
+        #expect(OnboardingPlan.certificateWork(.renewal, after: nil) == .renew)
+        #expect(OnboardingPlan.certificateWork(.renewal, after: .oldCertificateNotRemoved("denied")) == .renew)
+        for outcome in all where outcome != .oldCertificateNotRemoved("x") {
+            #expect(OnboardingPlan.certificateWork(.renewal, after: outcome) == .make, "\(outcome)")
+        }
+    }
+
     @Test func onlyAReadyCertificateMovesOn() {
         #expect(OnboardingPlan.canLeaveCertificate(.ready))
         #expect(!OnboardingPlan.canLeaveCertificate(.incomplete([.sslTrustMissing])))
@@ -37,6 +55,8 @@ import Testing
 @Suite struct CertificateSetupWordsTests {
     @Test func aRefusedPromptHasItsWords() {
         #expect(CertificateSetupOutcome.trustDenied.message == Copy.certificateDenied)
+        // In a renewal the old certificate is already gone by then.
+        #expect(CertificateSetupOutcome.trustDenied.message(for: .renewal) == Copy.renewDenied)
     }
 }
 

@@ -103,7 +103,7 @@ struct AlwaysTrusted: TrustReader {
 
 /// The smoke run sends nothing to GitHub.
 struct NoReleaseFeed: ReleaseFeed {
-    func fetch(_ request: ReleaseRequest) async -> Result<HTTPReply, ReleaseFetchFailure> { .failure(.transport("smoke run")) }
+    func fetch(_ request: ReleaseRequest) async -> Result<ReleaseReply, ReleaseFetchFailure> { .failure(.transport("smoke run")) }
 }
 
 /// Trust is never written here.

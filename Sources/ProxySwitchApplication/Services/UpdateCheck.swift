@@ -105,6 +105,14 @@ public enum UpdateCheckFailure: Error, Equatable, Sendable {
     case malformed
 }
 
+/// When GitHub said to ask again, as the reply put it. Resolved against the
+/// time the reply came in `UpdateSchedule.notBefore(_:at:)`.
+public enum RetryHint: Equatable, Sendable {
+    /// Seconds from the reply.
+    case after(TimeInterval)
+    case at(Date)
+}
+
 /// What one check found. Only `newer` can lead to a notice.
 public enum UpdateCheckOutcome: Equatable, Sendable {
     case newer(LatestRelease)
@@ -114,7 +122,8 @@ public enum UpdateCheckOutcome: Equatable, Sendable {
     case unknownVersion(tag: String)
     /// The repository has no published release (404).
     case noRelease
-    case failed(UpdateCheckFailure)
+    /// `retry`: the reply's own word on when to ask again, if it gave one.
+    case failed(UpdateCheckFailure, retry: RetryHint? = nil)
 }
 
 public enum UpdateCheck {
@@ -155,8 +164,8 @@ public enum UpdateCheck {
         return parts.url
     }
 
-    public static func outcome(of fetched: Result<HTTPReply, ReleaseFetchFailure>, current: ReleaseVersion) -> UpdateCheckOutcome {
-        let reply: HTTPReply
+    public static func outcome(of fetched: Result<ReleaseReply, ReleaseFetchFailure>, current: ReleaseVersion) -> UpdateCheckOutcome {
+        let reply: ReleaseReply
         switch fetched {
         case .failure(.transport(let reason)): return .failed(.transport(reason))
         case .failure(.tooLarge): return .failed(.tooLarge)
@@ -165,13 +174,44 @@ public enum UpdateCheck {
         switch reply.status {
         case 200: break
         case 404: return .noRelease
-        default: return .failed(.status(reply.status))
+        default: return .failed(.status(reply.status), retry: retryHint(reply))
         }
         guard reply.body.count <= ReleaseSource.byteLimit else { return .failed(.tooLarge) }
         guard let body = try? JSONDecoder().decode(ReleaseBody.self, from: reply.body) else { return .failed(.malformed) }
         guard let version = ReleaseVersion(tag: body.tagName) else { return .unknownVersion(tag: body.tagName) }
         let release = LatestRelease(version: version, page: releasePage(body.htmlURL) ?? ReleaseSource.releasesPage)
         return version > current ? .newer(release) : .current(release)
+    }
+
+    /// GitHub's rate-limit guidance: wait retry-after seconds when it is sent;
+    /// otherwise, when no requests remain, wait until x-ratelimit-reset (that
+    /// header comes on every reply, so alone it says nothing).
+    static func retryHint(_ reply: ReleaseReply) -> RetryHint? {
+        if let text = reply.header("retry-after") {
+            if let seconds = digits(text) { return .after(TimeInterval(seconds)) }
+            if let date = httpDate(text) { return .at(date) }
+            return nil
+        }
+        guard reply.header("x-ratelimit-remaining").flatMap(digits) == 0,
+              let reset = reply.header("x-ratelimit-reset").flatMap(digits) else { return nil }
+        return .at(Date(timeIntervalSince1970: TimeInterval(reset)))
+    }
+
+    /// ASCII digits only, short enough for an Int everywhere: Int("+3") and
+    /// other scripts' digits would pass otherwise.
+    private static func digits(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard (1...10).contains(trimmed.utf8.count), trimmed.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
+        return Int(trimmed)
+    }
+
+    /// The IMF-fixdate form of an HTTP date, the one senders must use.
+    private static func httpDate(_ text: String) -> Date? {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(identifier: "GMT")
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return format.date(from: text.trimmingCharacters(in: .whitespaces))
     }
 
     /// The two fields read; the rest of the reply is ignored.
@@ -191,16 +231,23 @@ public struct UpdateCheckRecord: Equatable, Sendable {
     public var enabled = true
     /// The last check that got an answer.
     public var lastChecked: Date?
-    /// A failed attempt since `lastChecked`.
+    /// The latest failed attempt since `lastChecked`.
     public var lastFailed: Date?
+    /// Failed attempts in a row since `lastChecked`.
+    public var failures: Int
+    /// GitHub's own wait after the latest failure, already capped.
+    public var notBefore: Date?
     public var latest: LatestRelease?
     /// Dismissed with Skip: not told again, while a later version still is.
     public var skipped: ReleaseVersion?
 
-    public init(enabled: Bool = true, lastChecked: Date? = nil, lastFailed: Date? = nil, latest: LatestRelease? = nil, skipped: ReleaseVersion? = nil) {
+    public init(enabled: Bool = true, lastChecked: Date? = nil, lastFailed: Date? = nil, failures: Int = 0, notBefore: Date? = nil,
+                latest: LatestRelease? = nil, skipped: ReleaseVersion? = nil) {
         self.enabled = enabled
         self.lastChecked = lastChecked
         self.lastFailed = lastFailed
+        self.failures = failures
+        self.notBefore = notBefore
         self.latest = latest
         self.skipped = skipped
     }
@@ -209,12 +256,16 @@ public struct UpdateCheckRecord: Equatable, Sendable {
     /// answer as it was; a tag that does not read keeps the last version seen.
     public func after(_ outcome: UpdateCheckOutcome, at now: Date) -> UpdateCheckRecord {
         var next = self
-        if case .failed = outcome {
+        if case .failed(_, let retry) = outcome {
             next.lastFailed = now
+            next.failures += 1
+            next.notBefore = UpdateSchedule.notBefore(retry, at: now)
             return next
         }
         next.lastChecked = now
         next.lastFailed = nil
+        next.failures = 0
+        next.notBefore = nil
         switch outcome {
         case .newer(let release), .current(let release): next.latest = release
         case .noRelease: next.latest = nil
@@ -236,14 +287,39 @@ public struct UpdateCheckRecord: Equatable, Sendable {
 /// opening the panel), never on a timer of its own.
 public enum UpdateSchedule {
     public static let interval: TimeInterval = 24 * 60 * 60
-    /// Within GitHub's hourly rate-limit window, and soon enough that a Mac
-    /// that was offline at start learns of a release the same day.
+    /// After the first failure in a row: within GitHub's hourly rate-limit
+    /// window, and soon enough that a Mac that was offline at start learns of
+    /// a release the same day.
     public static let retryAfterFailure: TimeInterval = 60 * 60
+
+    /// The wait after `failures` failed attempts in a row. One quick retry,
+    /// then once a day: a closed API version or a moved repository fails
+    /// every time, and should not be asked about every hour for good.
+    public static func retryDelay(afterFailures failures: Int) -> TimeInterval {
+        failures <= 1 ? retryAfterFailure : interval
+    }
+
+    /// GitHub's hint as a time, or nil when it names a moment already past.
+    /// Never later than `interval` on: a far-off value would silence the
+    /// check longer than the daily retry it backs off to.
+    public static func notBefore(_ hint: RetryHint?, at now: Date) -> Date? {
+        let date: Date
+        switch hint {
+        case nil: return nil
+        case .after(let seconds): date = now.addingTimeInterval(seconds)
+        case .at(let moment): date = moment
+        }
+        guard date > now else { return nil }
+        return min(date, now.addingTimeInterval(interval))
+    }
 
     public static func isDue(_ record: UpdateCheckRecord, now: Date) -> Bool {
         guard record.enabled else { return false }
         // A clock set back leaves the stored time in the future: due, rather than silent until then.
-        if let failed = record.lastFailed, (0..<retryAfterFailure).contains(now.timeIntervalSince(failed)) { return false }
+        if let failed = record.lastFailed {
+            let wait = max(retryDelay(afterFailures: record.failures), record.notBefore.map { $0.timeIntervalSince(failed) } ?? 0)
+            if (0..<wait).contains(now.timeIntervalSince(failed)) { return false }
+        }
         if let checked = record.lastChecked, (0..<interval).contains(now.timeIntervalSince(checked)) { return false }
         return true
     }

@@ -846,6 +846,21 @@ public enum Copy {
         t("암호 창에서 승인하지 않아 인증서를 설치하지 못했어요. 다시 시도해 주세요.", "The password prompt wasn’t approved, so the certificate wasn’t installed. Try again.")
     }
     public static func certificateCreateFailed(_ detail: String) -> String { t("인증서를 만들지 못했어요: \(detail)", "Couldn’t create the certificate: \(detail)") }
+    public static var renewTitle: String { t("인증서 새로 만들기", "Renew the certificate") }
+    public static var renewBody: String {
+        t("지금 인증서를 지우고 이 Mac 전용 인증서를 새로 만들어요. 중간에 암호 창이 뜨면 승인해 주세요. 바꾸는 동안 프록시는 꺼져요.",
+          "This deletes the current certificate and makes a new one for this Mac. Approve the password prompt when it appears. The proxy is off while it changes.")
+    }
+    public static var renewWorking: String { t("새로 만드는 중이에요. 암호 창이 뜨면 승인해 주세요", "Renewing. Approve the password prompt when it appears") }
+    public static var renewDone: String { t("새 인증서를 만들었어요", "New certificate made") }
+    public static var renewDoneNote: String {
+        t("휴대폰에는 새 인증서를 다시 설치해 주세요. 프록시는 꺼져 있으니 쓸 때 다시 켜 주세요.",
+          "Install the new certificate on your phones again. The proxy is off, so turn it on when you need it.")
+    }
+    public static var renewDenied: String {
+        t("암호 창에서 승인하지 않아 새 인증서를 아직 쓸 수 없어요. 이전 인증서는 이미 지웠어요. 다시 시도해 주세요.",
+          "The password prompt wasn’t approved, so the new certificate can’t be used yet. The previous one is already deleted. Try again.")
+    }
     public static func certificateTrustFailed(_ detail: String) -> String { t("인증서를 신뢰 목록에 넣지 못했어요: \(detail)", "Couldn’t add the certificate to the trust settings: \(detail)") }
     public static func certificateStillIncomplete(_ gaps: String) -> String { t("설치했지만 아직 쓸 수 없어요: \(gaps)", "Installed, but not usable yet: \(gaps)") }
     public static func gap(_ gap: OnboardingGap) -> String {

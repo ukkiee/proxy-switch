@@ -727,11 +727,9 @@ final class AppModel: PanelActions {
 
     func renewCertificate() {
         store.confirmingCertificateRenewal = false
-        // The old CA's trust goes before the new one's arrives: no news.
-        removingCertificate = true
         panel?.close()
-        showOnboarding(at: .certificate)
-        onboarding?.renewCertificate { [weak self] in self?.removingCertificate = false }
+        showOnboarding(at: .certificate, purpose: .renewal)
+        onboarding?.renewCertificate()
     }
 
     func openOnboarding() {
@@ -765,13 +763,15 @@ final class AppModel: PanelActions {
 
     // MARK: Onboarding
 
-    private func showOnboarding(at step: OnboardingStep) {
+    private func showOnboarding(at step: OnboardingStep, purpose: OnboardingPurpose = .setup) {
         if onboarding == nil {
             onboarding = OnboardingController(setup: certificateSetup, controller: controller, installer: installer, notifier: notifier, defaults: defaults,
                                               certificateChanged: { [weak self] in self?.refreshCertificate() },
+                                              // The old CA's trust goes before the new one's arrives: no news.
+                                              replacingCertificate: { [weak self] on in self?.removingCertificate = on },
                                               copy: { [weak self] text in self?.copy(text) })
         }
-        onboarding?.show(at: step, certificateReady: inspector.status().isUsable)
+        onboarding?.show(at: step, certificateReady: inspector.status().isUsable, purpose: purpose)
     }
 }
 

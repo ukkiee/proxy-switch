@@ -10,10 +10,10 @@ import Testing
         return version
     }
 
-    private func reply(_ status: Int = 200, tag: String = "v3.2.0", page: String = "https://github.com/ukkiee/proxy-switch/releases/tag/v3.2.0")
-        -> Result<HTTPReply, ReleaseFetchFailure> {
+    private func reply(_ status: Int = 200, tag: String = "v3.2.0", page: String = "https://github.com/ukkiee/proxy-switch/releases/tag/v3.2.0",
+                       headers: [String: String] = [:]) -> Result<ReleaseReply, ReleaseFetchFailure> {
         let body = try! JSONSerialization.data(withJSONObject: ["tag_name": tag, "html_url": page, "name": "Proxy Switch", "draft": false])
-        return .success(HTTPReply(status: status, body: body))
+        return .success(ReleaseReply(status: status, body: body, headers: headers))
     }
 
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -111,16 +111,16 @@ import Testing
 
     @Test func aReplyWithoutItsFieldsOrTooBigIsAFailure() {
         let missing = try! JSONSerialization.data(withJSONObject: ["html_url": "https://github.com/ukkiee/proxy-switch/releases/tag/v3.2.0"])
-        #expect(UpdateCheck.outcome(of: .success(HTTPReply(status: 200, body: missing)), current: version("3.1.3")) == .failed(.malformed))
-        #expect(UpdateCheck.outcome(of: .success(HTTPReply(status: 200, body: Data("[1]".utf8))), current: version("3.1.3")) == .failed(.malformed))
-        #expect(UpdateCheck.outcome(of: .success(HTTPReply(status: 200, body: Data("<html>".utf8))), current: version("3.1.3")) == .failed(.malformed))
+        #expect(UpdateCheck.outcome(of: .success(ReleaseReply(status: 200, body: missing)), current: version("3.1.3")) == .failed(.malformed))
+        #expect(UpdateCheck.outcome(of: .success(ReleaseReply(status: 200, body: Data("[1]".utf8))), current: version("3.1.3")) == .failed(.malformed))
+        #expect(UpdateCheck.outcome(of: .success(ReleaseReply(status: 200, body: Data("<html>".utf8))), current: version("3.1.3")) == .failed(.malformed))
         let wrongType = try! JSONSerialization.data(withJSONObject: ["tag_name": 3, "html_url": "x"])
-        #expect(UpdateCheck.outcome(of: .success(HTTPReply(status: 200, body: wrongType)), current: version("3.1.3")) == .failed(.malformed))
+        #expect(UpdateCheck.outcome(of: .success(ReleaseReply(status: 200, body: wrongType)), current: version("3.1.3")) == .failed(.malformed))
 
         var big = Data("{\"tag_name\":\"v3.2.0\",\"html_url\":\"https://github.com/ukkiee/proxy-switch/releases\",\"body\":\"".utf8)
         big.append(Data(repeating: UInt8(ascii: "a"), count: ReleaseSource.byteLimit))
         big.append(Data("\"}".utf8))
-        #expect(UpdateCheck.outcome(of: .success(HTTPReply(status: 200, body: big)), current: version("3.1.3")) == .failed(.tooLarge))
+        #expect(UpdateCheck.outcome(of: .success(ReleaseReply(status: 200, body: big)), current: version("3.1.3")) == .failed(.tooLarge))
         #expect(UpdateCheck.outcome(of: .failure(.tooLarge), current: version("3.1.3")) == .failed(.tooLarge))
     }
 
@@ -160,9 +160,80 @@ import Testing
         #expect(!UpdateSchedule.isDue(recovered, now: start.addingTimeInterval(3 * hour)))
     }
 
+    @Test func failuresInARowBackOffToOnceADayAndAnAnswerStartsOver() {
+        var record = UpdateCheckRecord().after(.failed(.status(410)), at: start)
+        #expect(record.failures == 1)
+        #expect(UpdateSchedule.isDue(record, now: start.addingTimeInterval(hour)))
+
+        record = record.after(.failed(.status(410)), at: start.addingTimeInterval(hour))
+        #expect(record.failures == 2)
+        #expect(!UpdateSchedule.isDue(record, now: start.addingTimeInterval(24 * hour)))
+        #expect(UpdateSchedule.isDue(record, now: start.addingTimeInterval(25 * hour)))
+
+        record = record.after(.failed(.transport("offline")), at: start.addingTimeInterval(25 * hour))
+        #expect(!UpdateSchedule.isDue(record, now: start.addingTimeInterval(48 * hour)))
+        #expect(UpdateSchedule.isDue(record, now: start.addingTimeInterval(49 * hour)))
+
+        record = record.after(.noRelease, at: start.addingTimeInterval(49 * hour))
+        #expect(record.failures == 0)
+        #expect(record.notBefore == nil)
+        record = record.after(.failed(.status(500)), at: start.addingTimeInterval(73 * hour))
+        #expect(UpdateSchedule.isDue(record, now: start.addingTimeInterval(74 * hour)))
+    }
+
+    @Test func gitHubsRateLimitHeadersAreReadAsItsDocsSay() {
+        let current = version("3.1.3")
+        func hint(_ headers: [String: String], status: Int = 403) -> RetryHint? {
+            guard case .failed(_, let retry) = UpdateCheck.outcome(of: reply(status, headers: headers), current: current) else { return nil }
+            return retry
+        }
+        #expect(hint(["Retry-After": "120"], status: 429) == .after(120))
+        #expect(hint(["retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"]) == .at(Date(timeIntervalSince1970: 1_792_567_680)))
+        // retry-after comes first; the reset counts only once nothing remains.
+        #expect(hint(["retry-after": "60", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800010000"]) == .after(60))
+        #expect(hint(["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800010000"]) == .at(Date(timeIntervalSince1970: 1_800_010_000)))
+        #expect(hint(["x-ratelimit-remaining": "12", "x-ratelimit-reset": "1800010000"]) == nil)
+        for bad in ["soon", "-5", "+60", "1e3", "٣", "", "99999999999"] {
+            #expect(hint(["retry-after": bad]) == nil, "\(bad)")
+            #expect(hint(["x-ratelimit-remaining": "0", "x-ratelimit-reset": bad]) == nil, "\(bad)")
+        }
+        // Only a failure waits: an answer's headers say nothing about the next day's check.
+        #expect(UpdateCheck.outcome(of: reply(headers: ["retry-after": "600"]), current: current) == .newer(LatestRelease(
+            version: version("3.2.0"), page: URL(string: "https://github.com/ukkiee/proxy-switch/releases/tag/v3.2.0")!)))
+    }
+
+    @Test func gitHubsWaitIsKeptButNeverPastADayOrInThePast() {
+        func record(_ hint: RetryHint, failures: Int = 0) -> UpdateCheckRecord {
+            UpdateCheckRecord(lastChecked: start.addingTimeInterval(-48 * hour), failures: failures).after(.failed(.status(429), retry: hint), at: start)
+        }
+        let longer = record(.after(3 * hour))
+        #expect(!UpdateSchedule.isDue(longer, now: start.addingTimeInterval(2.9 * hour)))
+        #expect(UpdateSchedule.isDue(longer, now: start.addingTimeInterval(3 * hour)))
+        // A shorter wait does not cut the backoff.
+        #expect(!UpdateSchedule.isDue(record(.after(60)), now: start.addingTimeInterval(0.9 * hour)))
+        #expect(!UpdateSchedule.isDue(record(.after(60), failures: 1), now: start.addingTimeInterval(23 * hour)))
+
+        let reset = record(.at(start.addingTimeInterval(2 * hour)))
+        #expect(!UpdateSchedule.isDue(reset, now: start.addingTimeInterval(1.5 * hour)))
+        #expect(UpdateSchedule.isDue(reset, now: start.addingTimeInterval(2 * hour)))
+
+        let past = record(.at(start.addingTimeInterval(-hour)))
+        #expect(past.notBefore == nil)
+        #expect(UpdateSchedule.isDue(past, now: start.addingTimeInterval(hour)))
+
+        for far in [RetryHint.after(5 * 24 * hour), .at(start.addingTimeInterval(400 * 24 * hour))] {
+            let capped = record(far)
+            #expect(capped.notBefore == start.addingTimeInterval(UpdateSchedule.interval))
+            #expect(!UpdateSchedule.isDue(capped, now: start.addingTimeInterval(23 * hour)))
+            #expect(UpdateSchedule.isDue(capped, now: start.addingTimeInterval(24 * hour)))
+        }
+    }
+
     @Test func aClockSetBackDoesNotSilenceTheCheck() {
         let answered = UpdateCheckRecord().after(.noRelease, at: start)
         #expect(UpdateSchedule.isDue(answered, now: start.addingTimeInterval(-hour)))
+        let waiting = answered.after(.failed(.status(429), retry: .after(3 * hour)), at: start.addingTimeInterval(30 * hour))
+        #expect(UpdateSchedule.isDue(waiting, now: start.addingTimeInterval(29 * hour)))
     }
 
     // MARK: What the panel is told
@@ -211,14 +282,14 @@ import Testing
 }
 
 private actor CountingFeed: ReleaseFeed {
-    let answer: Result<HTTPReply, ReleaseFetchFailure>
+    let answer: Result<ReleaseReply, ReleaseFetchFailure>
     private(set) var sent: [ReleaseRequest] = []
 
-    init(answer: Result<HTTPReply, ReleaseFetchFailure>) {
+    init(answer: Result<ReleaseReply, ReleaseFetchFailure>) {
         self.answer = answer
     }
 
-    func fetch(_ request: ReleaseRequest) async -> Result<HTTPReply, ReleaseFetchFailure> {
+    func fetch(_ request: ReleaseRequest) async -> Result<ReleaseReply, ReleaseFetchFailure> {
         sent.append(request)
         return answer
     }

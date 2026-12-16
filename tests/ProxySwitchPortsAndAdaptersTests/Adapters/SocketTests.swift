@@ -60,7 +60,10 @@ func shortTemporaryFolder() -> String {
         #expect(access(paths.socket, F_OK) == 0)
         await #expect(throws: ControlClient.Failure.noOwner) { _ = try await send(ControlRequest(command: "status"), to: paths) }
 
-        let second = try ControlSocketServer.start(paths: paths) { _ in .success(.string("second")) }
+        // A process another test is spawning at this instant still shares the
+        // first owner's lock file until its exec closes it, so the lock is
+        // asked for with a short wait rather than once.
+        let second = try ControlSocketServer.start(paths: paths, lockWait: .seconds(2)) { _ in .success(.string("second")) }
         defer { second.stop() }
         #expect(try await send(ControlRequest(command: "status"), to: paths) == .success(.string("second")))
     }
