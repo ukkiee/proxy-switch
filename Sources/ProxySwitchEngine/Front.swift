@@ -19,10 +19,11 @@ enum FrontMode {
     /// limit, which serves one request to the engine's own paths only.
     case listener(reserved: Bool)
     /// Inside a CONNECT to a rule host; origin-form requests for that host.
-    case tunnel(host: String, port: Int, secure: Bool)
+    /// `fromPhone`: the CONNECT came in on the phone listener.
+    case tunnel(host: String, port: Int, secure: Bool, fromPhone: Bool)
     /// The phone listener, from `device`. A device not let in gets one
-    /// request, to the pairing path or the public certificate only; any
-    /// other request closes the connection unanswered.
+    /// request, to the pairing path only, without a body; any other request
+    /// closes the connection unanswered.
     case phone(device: String)
 }
 
@@ -35,7 +36,7 @@ final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
 
     enum Mode {
         case listener(reserved: Bool)
-        case tunnel(host: String, port: Int, tls: NIOSSLContext)
+        case tunnel(host: String, port: Int, tls: NIOSSLContext, fromPhone: Bool)
         case phone(device: String)
     }
 
@@ -73,9 +74,9 @@ final class FirstByteRouter: ChannelInboundHandler, RemovableChannelHandler {
                 return
             }
             frontMode = .listener(reserved: reserved)
-        case .tunnel(let host, let port, let tls):
+        case .tunnel(let host, let port, let tls, let fromPhone):
             if startsTLS { handlers.append(NIOSSLServerHandler(context: tls)) }
-            frontMode = .tunnel(host: host, port: port, secure: startsTLS)
+            frontMode = .tunnel(host: host, port: port, secure: startsTLS, fromPhone: fromPhone)
         case .phone(let device):
             guard !startsTLS else {
                 context.close(promise: nil)
@@ -495,8 +496,10 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         case .phone(let device):
             guard proxy.phone.access.isAllowed(device) else {
                 let path = splitOriginForm(head.uri).path
-                guard head.method == .GET || head.method == .HEAD, head.uri.hasPrefix("/"),
-                      path == PhoneLink.certificatePath || path.hasPrefix(PhoneLink.pairPrefix)
+                // No body is read: it would hold the connection while the
+                // engine waits for its end.
+                guard head.method == .GET || head.method == .HEAD, head.uri.hasPrefix("/"), path.hasPrefix(PhoneLink.pairPrefix),
+                      !carriesBody(head.headers), namesThisListener(head)
                 else {
                     closing = true
                     queue.removeAll()
@@ -510,11 +513,17 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             if head.method == .CONNECT {
                 beginConnect(head)
             } else if head.uri.hasPrefix("/") {
+                guard namesThisListener(head) else {
+                    closing = true
+                    queue.removeAll()
+                    context?.close(promise: nil)
+                    return
+                }
                 beginPhoneRequest(head, device: device, allowed: true)
             } else {
                 beginAbsolute(head)
             }
-        case .tunnel(let host, let port, let secure):
+        case .tunnel(let host, let port, let secure, _):
             let (path, query) = splitOriginForm(head.uri)
             let scheme: Scheme = isWebSocketUpgrade(head) ? (secure ? .wss : .ws) : (secure ? .https : .http)
             guard head.method != .CONNECT, head.uri.hasPrefix("/"),
@@ -549,6 +558,29 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         return false
     }
 
+    /// The phone listener, or a CONNECT tunnel opened through it.
+    private var fromPhone: Bool {
+        switch mode {
+        case .phone: true
+        case .tunnel(_, _, _, let fromPhone): fromPhone
+        case .listener: false
+        }
+    }
+
+    /// The request's one Host is this listener's address:port, as the
+    /// phone's own URLs write it. A page whose name was pointed at the Mac
+    /// (DNS rebinding) sends its own name and gets nothing.
+    private func namesThisListener(_ head: HTTPRequestHead) -> Bool {
+        guard let local = context?.channel.localAddress, let address = local.ipAddress, let port = local.port else { return false }
+        let hosts = head.headers["host"]
+        return hosts.count == 1 && hosts[0] == "\(address):\(port)"
+    }
+
+    /// A Transfer-Encoding, or a Content-Length other than 0.
+    private func carriesBody(_ headers: HTTPHeaders) -> Bool {
+        headers.contains(name: "transfer-encoding") || headers["content-length"].contains { $0 != "0" }
+    }
+
     /// The phone listener's own paths. The admin paths are not among them,
     /// with or without their token.
     private func beginPhoneRequest(_ head: HTTPRequestHead, device: String, allowed: Bool) {
@@ -556,7 +588,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         let keepAlive = head.isKeepAlive && allowed
         exchange = LocalExchange { [unowned self] in
             switch (head.method, path) {
-            case (.GET, PhoneLink.certificatePath), (.HEAD, PhoneLink.certificatePath):
+            case (.GET, PhoneLink.certificatePath) where allowed, (.HEAD, PhoneLink.certificatePath) where allowed:
                 self.sendBytes(status: .ok, body: self.proxy.certificateDER, contentType: "application/x-x509-ca-cert",
                                extra: [("Content-Disposition", "attachment; filename=\"proxy-switch-ca.cer\"")], keepAlive: keepAlive)
             case (.GET, let path) where path.hasPrefix(PhoneLink.pairPrefix):
@@ -729,7 +761,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         }
         guard let context else { return }
         let plan: UpstreamPlan
-        switch UpstreamPlan.route(head, url: url, rules: proxy.rules, options: proxy.options, upstreamTLS: proxy.upstreamTLS) {
+        switch UpstreamPlan.route(head, url: url, rules: proxy.rules, options: proxy.options, upstreamTLS: proxy.upstreamTLS, fromPhone: fromPhone) {
         case .upstream(let routed):
             plan = routed
         case .undecidable(let ref, let why):
@@ -822,7 +854,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             sendSimple(status: .badGateway, body: "could not make a certificate for \(host)\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
             return
         }
-        switchToBytes(adding: FirstByteRouter(proxy: proxy, mode: .tunnel(host: host, port: port, tls: tls)))
+        switchToBytes(adding: FirstByteRouter(proxy: proxy, mode: .tunnel(host: host, port: port, tls: tls, fromPhone: fromPhone)))
     }
 
     /// Takes the HTTP handlers off this connection, puts `handler` in their

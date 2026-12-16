@@ -52,9 +52,11 @@ public enum PhoneEnd: String, Codable, Sendable {
 }
 
 /// The phone connection of this on period, kept by the Controller in memory
-/// only: never saved, so the app always starts with it off.
+/// only: never saved, so the app always starts with it off. `router` is the
+/// network it was opened on: another LAN can give the Mac the same address.
 struct PhoneSession {
     let address: String
+    let router: LANRouter
     let port: Int
     var devices: [String] = []
     var pairing: (token: String, deadline: Duration)?
@@ -75,18 +77,18 @@ extension Controller {
             guard power == .on else {
                 return .failure(ControlError(.phoneNeedsRouting, "routing is off; the phone connection opens only while it is on"))
             }
-            let address: String
-            switch lanAddressNow() {
-            case .success(let found): address = found
+            let network: (address: String, router: LANRouter)
+            switch lanNetworkNow() {
+            case .success(let found): network = found
             case .failure(let error): return .failure(error)
             }
-            if let phone, phone.address == address, phone.port == port {
+            if let phone, phone.address == network.address, phone.router == network.router, phone.port == port {
                 return .success(phoneStatus()!)
             }
             if let error = portTakenByOther(port) { return .failure(error) }
             if let run = running, phone != nil { await phoneClose(on: run) }
             phoneEnded = nil
-            phone = PhoneSession(address: address, port: port)
+            phone = PhoneSession(address: network.address, router: network.router, port: port)
             if let run = running {
                 if case .failure(let error) = await phoneOpen(on: run) {
                     phone = nil
@@ -156,16 +158,23 @@ extension Controller {
                            pairingRemaining: pending.map { $0.deadline - now })
     }
 
-    /// The private address now, or why there is none.
-    private func lanAddressNow() -> Result<String, ControlError> {
-        guard let address = env.lanAddress?.primaryIPv4() else {
+    /// The private address and the router now, or why there are none. A
+    /// router that cannot be read fails too: there would be nothing to tell
+    /// this network from the next one by.
+    private func lanNetworkNow() -> Result<(address: String, router: LANRouter), ControlError> {
+        guard let network = env.lanAddress?.primaryNetwork() else {
             return .failure(ControlError(.phoneNoNetwork, "this Mac has no IPv4 network to listen on"))
         }
-        guard PhoneLink.isPrivateIPv4(address) else {
+        guard PhoneLink.isPrivateIPv4(network.address) else {
             return .failure(ControlError(.phoneNoNetwork, "this Mac's address is not a private one; the phone connection opens only on a home or office LAN",
-                                         detail: .string(address)))
+                                         detail: .string(network.address)))
         }
-        return .success(address)
+        switch network.router {
+        case .found(let router):
+            return .success((network.address, router))
+        case .unreadable(let why):
+            return .failure(ControlError(.phoneNoNetwork, "this network's router could not be identified", detail: .string(why)))
+        }
     }
 
     /// Another process on the port, by this user's listening sockets. One on
@@ -178,15 +187,12 @@ extension Controller {
                             detail: .object(["port": .int(port), "process": .string(other.process), "pid": .int(Int(other.pid))]))
     }
 
-    /// Opens the session on `run`, with the devices and the unused token it had.
+    /// Opens the session on `run` with the devices it had. Never with a
+    /// pairing code: one the Controller still counts as unused may have been
+    /// used on the engine before, so it is never handed on.
     func phoneOpen(on run: EngineRun) async -> Result<Void, ControlError> {
         guard let session = phone else { return .success(()) }
-        let now = env.clock.now()
-        let pending = session.pairing.flatMap { $0.deadline > now ? $0 : nil }
-        let seconds = pending.map { Int(($0.deadline - now).components.seconds) }
-        let body = PhoneOpenRequest(address: session.address, port: session.port, devices: session.devices,
-                                    pairingToken: seconds.flatMap { $0 > 0 ? pending?.token : nil },
-                                    pairingSeconds: seconds.flatMap { $0 > 0 ? $0 : nil })
+        let body = PhoneOpenRequest(address: session.address, port: session.port, devices: session.devices)
         switch await phoneAdmin(run, "PUT", nil, body: body) {
         case .success(let reply) where reply.status == 200:
             if let state = Self.phoneState(reply) { take(state) }
@@ -220,8 +226,11 @@ extension Controller {
 
     /// After a new engine took over: the phone listener opens on it, or the
     /// session ends and says why.
+    /// The pairing code stays behind: a phone could use it on the old engine
+    /// after its devices were read, and the screen asks for a new one.
     func phoneMoved(to run: EngineRun) async {
         guard phone != nil else { return }
+        phone?.pairing = nil
         if case .failure = await phoneOpen(on: run) {
             phone = nil
             phoneEnded = .reopenFailed
@@ -229,10 +238,11 @@ extension Controller {
     }
 
     /// On a network change: the address the listener is on has to still be
-    /// this Mac's private address, or the session closes for good.
+    /// this Mac's private address, behind the same router, or the session
+    /// closes for good. A router that cannot be read closes it too.
     func phoneCheckNetwork() async {
         guard let session = phone else { return }
-        if case .success(let address) = lanAddressNow(), address == session.address { return }
+        if case .success(let now) = lanNetworkNow(), now.address == session.address, now.router == session.router { return }
         if let run = running { await phoneClose(on: run) }
         phone = nil
         phoneEnded = .networkChanged

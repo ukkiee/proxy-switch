@@ -581,6 +581,7 @@ public enum Copy {
         case "regexTimedOut": t("정규식 판정이 너무 오래 걸려 멈췄어요", "Checking the regex took too long, so it was stopped")
         case "unsupportedTransferCoding": t("요청 본문의 전송 방식(압축 등)을 처리할 수 없어 보내지 않았어요",
                                             "The request body’s transfer coding, such as compression, isn’t supported, so it wasn’t sent")
+        case "targetOnThisMac": t("휴대폰 요청이 이 Mac 자신을 가리켜서 보내지 않았어요", "The phone’s request pointed at this Mac itself, so it wasn’t sent")
         default: code
         }
     }
@@ -700,6 +701,11 @@ public enum Copy {
     public static var phoneFirewall: String {
         t("Mac에서 방화벽 확인 창이 뜨면 허용해요. 다 쓰면 휴대폰에서 인증서 프로필을 지워 주세요.",
           "If the Mac asks about the firewall, allow it. When you’re done, remove the certificate profile from the phone.")
+    }
+    public static func phoneWildcardPassthrough(_ hosts: [String]) -> String {
+        let list = hosts.joined(separator: ", ")
+        return t("‘실서버 유지’ 와일드카드 규칙(\(list)) 때문에 휴대폰도 이 Mac을 거쳐 그 아래 모든 호스트에 닿아요",
+                 "The ‘Original server’ wildcard rule (\(list)) lets the phone reach every host under it through this Mac")
     }
     public static var phoneDevices: String { t("연결된 기기", "Connected Devices") }
     public static var phoneNoDevices: String { t("아직 없어요", "None yet") }

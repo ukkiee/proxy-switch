@@ -13,8 +13,16 @@ public enum PhoneLink {
     public static let tokenBytes = 16
     /// Devices let in at once; pairing past it is refused.
     public static let deviceLimit = 8
-    /// Connections from the LAN open at once, counted apart from the Mac's own.
+    /// Connections from devices let in, open at once; counted apart from the
+    /// Mac's own and from addresses not let in, so neither can take this share.
     public static let connectionLimit = 32
+    /// Connections from addresses not let in, open at once, all together.
+    public static let unpairedConnectionLimit = 8
+    /// Connections from one address not let in, open at once.
+    public static let unpairedConnectionsPerAddress = 2
+    /// How long a connection from an address not let in may stay open,
+    /// counted from its accept. Nothing it sends moves this deadline.
+    public static let unpairedConnectionLifetime: Duration = .seconds(5)
 
     public static let pacPath = "/proxy.pac"
     public static let certificatePath = "/proxy-switch-ca.cer"

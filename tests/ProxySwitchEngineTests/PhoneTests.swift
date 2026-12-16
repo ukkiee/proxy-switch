@@ -42,6 +42,21 @@ import Testing
         try #require(try await state(harness).port)
     }
 
+    /// The Host header a phone sends to the listener's own paths.
+    static func own(_ port: Int) -> String { "Host: 127.0.0.1:\(port)\r\n" }
+
+    /// Pairs from 127.0.0.1, retrying while slots that closed connections held are let go.
+    static func pairs(port: Int, token: String = Self.token) async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            let answer = try await exchange(port: port, "GET /pair/\(token) HTTP/1.1\r\n\(own(port))\r\n")
+            if answer.hasPrefix("HTTP/1.1 200") { return true }
+            if !answer.isEmpty { return false }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
     @Test func aDeviceNotLetInGetsNoProxyNoPACAndNoAdminPath() async throws {
         let target = try await FakeServer.start(reply: .text("local"))
         try await Harness.with([rule("a", "plain.test", .local(port: target.port))]) { harness in
@@ -51,15 +66,16 @@ import Testing
             // Closed without an answer: nothing tells it this is a proxy.
             #expect(try await Self.exchange(port: port, "GET http://plain.test/ HTTP/1.1\r\nHost: plain.test\r\n\r\n") == "")
             #expect(try await Self.exchange(port: port, "CONNECT plain.test:443 HTTP/1.1\r\nHost: plain.test:443\r\n\r\n") == "")
-            #expect(try await Self.exchange(port: port, "POST /x HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\n\r\n") == "")
-            for path in [PhoneLink.pacPath, identity.pacPath, identity.requestsPath, identity.phonePath, "/", "/pair"] {
-                let answer = try await Self.exchange(port: port, "GET \(path) HTTP/1.1\r\nHost: a\r\n\r\n")
+            #expect(try await Self.exchange(port: port, "POST /x HTTP/1.1\r\n\(Self.own(port))Content-Length: 0\r\n\r\n") == "")
+            for path in [PhoneLink.pacPath, PhoneLink.certificatePath, identity.pacPath, identity.requestsPath, identity.phonePath, "/", "/pair"] {
+                let answer = try await Self.exchange(port: port, "GET \(path) HTTP/1.1\r\n\(Self.own(port))\r\n")
                 #expect(answer == "", "\(path)")
             }
-            // The two paths it may use, one request each.
-            #expect(try await Self.exchange(port: port, "GET \(PhoneLink.certificatePath) HTTP/1.1\r\nHost: a\r\n\r\n").hasPrefix("HTTP/1.1 200"))
-            let pipelined = try await Self.exchange(port: port, "GET \(PhoneLink.certificatePath) HTTP/1.1\r\nHost: a\r\n\r\n"
+            // The one path it may use, one request a connection.
+            let wrong = String(repeating: "cd", count: PhoneLink.tokenBytes)
+            let pipelined = try await Self.exchange(port: port, "GET /pair/\(wrong) HTTP/1.1\r\n\(Self.own(port))\r\n"
                 + "GET http://plain.test/ HTTP/1.1\r\nHost: plain.test\r\n\r\n")
+            #expect(pipelined.hasPrefix("HTTP/1.1 404"))
             #expect(pipelined.components(separatedBy: "HTTP/1.1 ").count == 2)
             #expect(target.requests.isEmpty)
         }
@@ -72,18 +88,18 @@ import Testing
             _ = try await Self.open(harness)
             let port = try await Self.phonePort(harness)
             let wrong = String(repeating: "cd", count: PhoneLink.tokenBytes)
-            #expect(try await Self.exchange(port: port, "GET /pair/\(wrong) HTTP/1.1\r\nHost: a\r\n\r\n").hasPrefix("HTTP/1.1 404"))
-            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token.prefix(8)) HTTP/1.1\r\nHost: a\r\n\r\n").hasPrefix("HTTP/1.1 404"))
+            #expect(try await Self.exchange(port: port, "GET /pair/\(wrong) HTTP/1.1\r\n\(Self.own(port))\r\n").hasPrefix("HTTP/1.1 404"))
+            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token.prefix(8)) HTTP/1.1\r\n\(Self.own(port))\r\n").hasPrefix("HTTP/1.1 404"))
             #expect(try await Self.state(harness).devices.isEmpty)
             #expect(try await Self.state(harness).pairingPending)
 
-            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\nHost: a\r\n\r\n").hasPrefix("HTTP/1.1 200"))
+            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))\r\n").hasPrefix("HTTP/1.1 200"))
             let after = try await Self.state(harness)
             #expect(after.devices == ["127.0.0.1"])
             #expect(!after.pairingPending)
             // Used up: a second device with the same QR code gets nothing.
             _ = try await Self.admin(harness, "POST", harness.engine.identity.phoneRevokePath, body: #"{"device":"127.0.0.1"}"#)
-            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\nHost: a\r\n\r\n").hasPrefix("HTTP/1.1 404"))
+            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))\r\n").hasPrefix("HTTP/1.1 404"))
             #expect(try await Self.state(harness).devices.isEmpty)
         }
         await target.stop()
@@ -93,7 +109,7 @@ import Testing
         try await Harness.with([]) { harness in
             _ = try await Self.open(harness, seconds: 0)
             let port = try await Self.phonePort(harness)
-            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\nHost: a\r\n\r\n").hasPrefix("HTTP/1.1 404"))
+            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))\r\n").hasPrefix("HTTP/1.1 404"))
             #expect(try await Self.state(harness).devices.isEmpty)
         }
     }
@@ -113,7 +129,7 @@ import Testing
             #expect(try await Self.exchange(port: port, "CONNECT elsewhere.test:443 HTTP/1.1\r\nHost: elsewhere.test:443\r\n\r\n").hasPrefix("HTTP/1.1 403"))
             for (method, path) in [("GET", identity.requestsPath), ("POST", identity.reloadPath), ("GET", identity.phonePath),
                                    ("DELETE", identity.phonePath), ("GET", identity.pacPath)] {
-                let answer = try await Self.exchange(port: port, "\(method) \(path) HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                let answer = try await Self.exchange(port: port, "\(method) \(path) HTTP/1.1\r\n\(Self.own(port))Content-Length: 0\r\nConnection: close\r\n\r\n")
                 #expect(answer.hasPrefix("HTTP/1.1 404"), "\(method) \(path)")
             }
             #expect(try await Self.state(harness).open)
@@ -125,7 +141,7 @@ import Testing
         try await Harness.with([rule("a", "plain.test", .local(port: 3000))]) { harness in
             _ = try await Self.open(harness, devices: ["127.0.0.1"], token: nil)
             let port = try await Self.phonePort(harness)
-            let lan = try await Self.exchange(port: port, "GET \(PhoneLink.pacPath) HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+            let lan = try await Self.exchange(port: port, "GET \(PhoneLink.pacPath) HTTP/1.1\r\n\(Self.own(port))Connection: close\r\n\r\n")
             #expect(lan.contains("PROXY 127.0.0.1:\(port)"))
             #expect(lan.contains("plain.test"))
             let own = try await Self.admin(harness, "GET", harness.engine.identity.pacPath)
@@ -135,10 +151,9 @@ import Testing
 
     @Test func theCertificateIsTheCAFileAndCarriesNoKey() async throws {
         try await Harness.with([]) { harness in
-            _ = try await Self.open(harness)
+            _ = try await Self.open(harness, devices: ["127.0.0.1"], token: nil)
             let port = try await Self.phonePort(harness)
-            // Asked by a device not let in: the certificate is public.
-            let answer = try await rawExchange(port: port, "GET \(PhoneLink.certificatePath) HTTP/1.1\r\nHost: a\r\n\r\n")
+            let answer = try await rawExchange(port: port, "GET \(PhoneLink.certificatePath) HTTP/1.1\r\n\(Self.own(port))Connection: close\r\n\r\n")
             let end = try #require(indexAfterHead(answer))
             let head = String(decoding: answer[..<end], as: UTF8.self)
             let body = Array(answer[end...])
@@ -218,6 +233,207 @@ import Testing
             port = try await Self.phonePort(harness)
         }
         await #expect(throws: (any Error).self) { _ = try await TestClient.connect(port: port) }
+    }
+
+    @Test func aDeviceNotLetInGetsNoCertificateUntilItPairs() async throws {
+        try await Harness.with([]) { harness in
+            _ = try await Self.open(harness)
+            let port = try await Self.phonePort(harness)
+            for method in ["GET", "HEAD"] {
+                #expect(try await Self.exchange(port: port, "\(method) \(PhoneLink.certificatePath) HTTP/1.1\r\n\(Self.own(port))\r\n") == "", "\(method)")
+            }
+            let paired = try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))\r\n")
+            #expect(paired.hasPrefix("HTTP/1.1 200"))
+            #expect(paired.contains("href=\"\(PhoneLink.certificatePath)\""))
+            let certificate = try await Self.exchange(port: port, "GET \(PhoneLink.certificatePath) HTTP/1.1\r\n\(Self.own(port))Connection: close\r\n\r\n")
+            #expect(certificate.hasPrefix("HTTP/1.1 200"))
+        }
+    }
+
+    /// A page the phone opened can point its own name at the Mac's address;
+    /// its requests then carry that name as Host.
+    @Test func thePhonePathsAnswerOnlyToThisListenersAddressAndPort() async throws {
+        try await Harness.with([rule("a", "internal.acme.test", .local(port: 3000))]) { harness in
+            _ = try await Self.open(harness, devices: ["127.0.0.1"], token: nil)
+            let port = try await Self.phonePort(harness)
+            for host in ["rebind.acme.test:\(port)", "127.0.0.1", "127.0.0.1:\(port + 1)", "localhost:\(port)", "127.0.0.1.:\(port)"] {
+                for path in [PhoneLink.pacPath, PhoneLink.certificatePath, "/pair/\(Self.token)"] {
+                    let answer = try await Self.exchange(port: port, "GET \(path) HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n")
+                    #expect(answer == "", "\(host) \(path)")
+                }
+            }
+            let pac = try await Self.exchange(port: port, "GET \(PhoneLink.pacPath) HTTP/1.1\r\n\(Self.own(port))Connection: close\r\n\r\n")
+            #expect(pac.hasPrefix("HTTP/1.1 200"))
+        }
+        try await Harness.with([]) { harness in
+            _ = try await Self.open(harness)
+            let port = try await Self.phonePort(harness)
+            #expect(try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\nHost: rebind.acme.test:\(port)\r\n\r\n") == "")
+            #expect(try await Self.state(harness).pairingPending)
+        }
+    }
+
+    @Test func anUnpairedRequestWithABodyIsClosedUnanswered() async throws {
+        try await Harness.with([]) { harness in
+            _ = try await Self.open(harness)
+            let port = try await Self.phonePort(harness)
+            for framing in ["Content-Length: 1\r\n\r\nx", "Transfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n"] {
+                let answer = try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))\(framing)")
+                #expect(answer == "", "\(framing)")
+            }
+            #expect(try await Self.state(harness).pairingPending)
+            // An empty body says none follows; the code still works.
+            let empty = try await Self.exchange(port: port, "GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))Content-Length: 0\r\n\r\n")
+            #expect(empty.hasPrefix("HTTP/1.1 200"))
+        }
+    }
+
+    @Test func anUnpairedConnectionEndsAtItsDeadlineWhateverItSends() async throws {
+        var options = EngineOptions()
+        options.unpairedPhoneConnectionLifetime = .milliseconds(500)
+        try await Harness.with([], options: options) { harness in
+            _ = try await Self.open(harness)
+            let port = try await Self.phonePort(harness)
+            let client = try await TestClient.connect(port: port)
+            let started = ContinuousClock.now
+            // A head that never ends, a line at a time, well inside every idle timeout.
+            try await client.send("GET /pair/\(Self.token) HTTP/1.1\r\n\(Self.own(port))")
+            while !client.isClosed, ContinuousClock.now - started < .seconds(4) {
+                try? await client.send("X-Slow: 1\r\n")
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            #expect(client.isClosed)
+            #expect(ContinuousClock.now - started < .seconds(2))
+            // The deadline is for the connection, not the device.
+            #expect(try await Self.pairs(port: port))
+        }
+    }
+
+    @Test func anAddressNotLetInHoldsOnlyItsFewConnections() async throws {
+        try await Harness.with([]) { harness in
+            _ = try await Self.open(harness)
+            let port = try await Self.phonePort(harness)
+            var held: [TestClient] = []
+            for _ in 0..<PhoneLink.unpairedConnectionsPerAddress { held.append(try await TestClient.connect(port: port)) }
+            let extra = try await TestClient.connect(port: port)
+            try await extra.waitClosed(timeout: .seconds(1))
+            for client in held { #expect(!client.isClosed) }
+            for client in held { await client.close() }
+            #expect(try await Self.pairs(port: port))
+        }
+    }
+
+    @Test func aDeviceLetInHasTheConnectionLimitAndNoMore() async throws {
+        try await Harness.with([rule("a", "plain.test", .local(port: 3000))]) { harness in
+            _ = try await Self.open(harness, devices: ["127.0.0.1"], token: nil)
+            let port = try await Self.phonePort(harness)
+            var held: [TestClient] = []
+            for _ in 0..<PhoneLink.connectionLimit { held.append(try await TestClient.connect(port: port)) }
+            let extra = try await TestClient.connect(port: port)
+            try await extra.waitClosed(timeout: .seconds(1))
+            try await held[0].send("GET \(PhoneLink.pacPath) HTTP/1.1\r\n\(Self.own(port))\r\n")
+            try await held[0].waitFor("FindProxyForURL")
+            for client in held { await client.close() }
+        }
+    }
+
+    /// "Keep the real server" and a rule's unmatched paths go where the
+    /// request names; from the phone that is never this Mac itself.
+    @Test func aPhoneNeverReachesThisMacThroughTheRequestsOwnHost() async throws {
+        let secret = try await FakeServer.start(reply: .text("loopback-only service"))
+        var options = EngineOptions()
+        options.realServerAddresses = addresses(["rebind.acme.test:80": secret.port, "app.acme.test:80": secret.port])
+        let rules = [
+            rule("a", "127.0.0.1", .passthrough, headers: [HeaderSetting(name: "X-Dev", value: "1")]),
+            rule("b", "rebind.acme.test", .passthrough, headers: [HeaderSetting(name: "X-Dev", value: "1")]),
+            rule("c", "app.acme.test/api", .local(port: secret.port)),
+        ]
+        try await Harness.with(rules, options: options) { harness in
+            _ = try await Self.open(harness, devices: ["127.0.0.1"], token: nil)
+            let port = try await Self.phonePort(harness)
+            for request in ["GET http://rebind.acme.test/ HTTP/1.1\r\nHost: rebind.acme.test\r\n",
+                            "GET http://app.acme.test/other HTTP/1.1\r\nHost: app.acme.test\r\n"] {
+                let answer = try await Self.exchange(port: port, request + "Connection: close\r\n\r\n")
+                #expect(answer.hasPrefix("HTTP/1.1 403"), "\(request)")
+            }
+            let tunnel = try await TestClient.connect(port: port)
+            try await tunnel.send("CONNECT rebind.acme.test:80 HTTP/1.1\r\nHost: rebind.acme.test:80\r\n\r\n")
+            try await tunnel.waitFor("200 Connection Established\r\n\r\n")
+            tunnel.clear()
+            try await tunnel.send("GET / HTTP/1.1\r\nHost: rebind.acme.test\r\nConnection: close\r\n\r\n")
+            try await tunnel.waitClosed()
+            #expect(tunnel.text.hasPrefix("HTTP/1.1 403"))
+            #expect(secret.requests.isEmpty)
+
+            // A rule that sends to this Mac on purpose still does.
+            let forwarded = try await Self.exchange(port: port, "GET http://app.acme.test/api HTTP/1.1\r\nHost: app.acme.test\r\nConnection: close\r\n\r\n")
+            #expect(forwarded.contains("hello from loopback-only service"))
+            // The Mac's own browsers keep reaching it through the same rule.
+            let mac = try await harness.client()
+            try await mac.send("GET http://rebind.acme.test/ HTTP/1.1\r\nHost: rebind.acme.test\r\nConnection: close\r\n\r\n")
+            #expect(try await mac.waitFor("hello from loopback-only service").hasPrefix("HTTP/1.1 200"))
+            #expect(secret.requests.count == 2)
+        }
+        // An address in the URL, connected to as written: no resolver in between.
+        // A name the system resolver turns into loopback.
+        let byName = rule("d", "localhost", .passthrough, headers: [HeaderSetting(name: "X-Dev", value: "1")])
+        try await Harness.with([rules[0], byName]) { harness in
+            _ = try await Self.open(harness, devices: ["127.0.0.1"], token: nil)
+            let port = try await Self.phonePort(harness)
+            for host in ["127.0.0.1", "localhost"] {
+                let answer = try await Self.exchange(port: port, "GET http://\(host):\(secret.port)/admin HTTP/1.1\r\nHost: \(host):\(secret.port)\r\nConnection: close\r\n\r\n")
+                #expect(answer.hasPrefix("HTTP/1.1 403"), "\(host)")
+            }
+        }
+        #expect(secret.requests.count == 2)
+        await secret.stop()
+    }
+
+    /// Bound with SO_REUSEADDR, the listener would take a socket on every
+    /// address's connections to this one.
+    @Test func aPortAnotherSocketHoldsOnEveryAddressIsReportedNotTaken() async throws {
+        let other = try await FakeServer.start(host: "0.0.0.0", reply: .text("other"))
+        try await Harness.with([]) { harness in
+            let answer = try await Self.open(harness, port: other.port)
+            #expect(answer.hasPrefix("HTTP/1.1 409"))
+            #expect(answer.contains("portInUse"))
+            #expect(try await Self.state(harness).open == false)
+        }
+        await other.stop()
+    }
+
+    @Test func theSharesAreCountedApart() {
+        let slots = PhoneSlots()
+        let first = (0..<PhoneLink.unpairedConnectionsPerAddress).compactMap { _ in slots.enter(device: "192.168.1.50", allowed: false) }
+        #expect(first.count == PhoneLink.unpairedConnectionsPerAddress)
+        #expect(slots.enter(device: "192.168.1.50", allowed: false) == nil)
+        // Addresses not let in fill their own share and no more.
+        var others: [PhoneSlots.Slot] = []
+        for index in 0..<(PhoneLink.unpairedConnectionLimit * 2) {
+            if let slot = slots.enter(device: "192.168.2.\(index)", allowed: false) { others.append(slot) }
+        }
+        #expect(first.count + others.count == PhoneLink.unpairedConnectionLimit)
+        // The paired share is whole while theirs is full, and has its limit.
+        let paired = (0..<(PhoneLink.connectionLimit + 1)).compactMap { _ in slots.enter(device: "192.168.1.30", allowed: true) }
+        #expect(paired.count == PhoneLink.connectionLimit)
+        // Leaving gives the slot back to the same address.
+        slots.leave(first[0])
+        #expect(slots.enter(device: "192.168.1.50", allowed: false) == .notAllowed("192.168.1.50"))
+        slots.leave(paired[0])
+        #expect(slots.enter(device: "192.168.1.31", allowed: true) == .allowed)
+    }
+
+    @Test(arguments: ["127.0.0.1", "127.8.9.10", "0.0.0.0", "0.1.2.3", "169.254.10.1", "::1", "::", "::ffff:127.0.0.1",
+                      "::ffff:192.168.1.20", "64:ff9b::7f00:1", "fe80::1", "febf::1", "192.168.1.20", "2001:db8::20"])
+    func addressesOnThisMacAreHeld(text: String) throws {
+        let own = [[192, 168, 1, 20], [0x20, 0x01, 0x0d, 0xb8] + Array(repeating: 0, count: 11) + [0x20]] as [[UInt8]]
+        #expect(ThisMac.holds(try SocketAddress(ipAddress: text, port: 80), own: own))
+    }
+
+    @Test(arguments: ["203.0.113.5", "192.168.1.21", "169.253.1.1", "128.0.0.1", "::ffff:203.0.113.5", "2001:db8::21", "fec0::1"])
+    func otherAddressesAreNot(text: String) throws {
+        let own = [[192, 168, 1, 20], [0x20, 0x01, 0x0d, 0xb8] + Array(repeating: 0, count: 11) + [0x20]] as [[UInt8]]
+        #expect(!ThisMac.holds(try SocketAddress(ipAddress: text, port: 80), own: own))
     }
 
     @Test func tokensAreComparedWholeAndByLength() {

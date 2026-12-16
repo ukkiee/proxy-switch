@@ -79,6 +79,13 @@ struct PhoneScreen: View {
         ShellLineView(line: phone.pacURL) { store.actions?.copy(phone.pacURL) }
             .padding(.leading, 22)
         Note(Copy.phoneFirewall)
+        let wide = PhoneReach.wildcardPassthroughHosts(store.situation.status)
+        if !wide.isEmpty {
+            Label(Copy.phoneWildcardPassthrough(wide), systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder private func devices(_ phone: PhoneStatus) -> some View {

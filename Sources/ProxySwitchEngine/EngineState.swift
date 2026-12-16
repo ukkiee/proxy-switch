@@ -85,6 +85,8 @@ public struct EngineOptions: Sendable {
     /// fill the limit would otherwise block the reach check after a wake, and
     /// a failed check stops the engine with those streams on it.
     public var reservedConnections = 4
+    /// `PhoneLink.unpairedConnectionLifetime`; tests shorten it.
+    public var unpairedPhoneConnectionLifetime: TimeAmount = .seconds(PhoneLink.unpairedConnectionLifetime.components.seconds)
     /// Where a server name resolves, for every host other than a local target.
     /// nil uses the system resolver. Tests point real-server names at fakes.
     public var realServerAddresses: (@Sendable (_ host: String, _ port: Int) -> [SocketAddress])?

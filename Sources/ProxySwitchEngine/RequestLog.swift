@@ -66,6 +66,9 @@ public enum RequestFailure: String, CaseIterable, Sendable {
     /// A Transfer-Encoding other than just "chunked" (say "gzip, chunked"):
     /// answered 501, never relayed.
     case unsupportedTransferCoding
+    /// From the phone, a target the request named was this Mac itself
+    /// (`ThisMac`): answered 403, never connected.
+    case targetOnThisMac
 }
 
 /// The newest `capacity` records, oldest dropped first.

@@ -142,8 +142,40 @@ public protocol FileWatch: Sendable {
     func cancel()
 }
 
-/// The IPv4 address of the interface the Mac reaches the network through.
+/// The router the default route goes through: its IPv4 address and its
+/// hardware address as the Mac's ARP table holds it, lowercase and
+/// colon-separated. Together they tell one LAN from another that hands out
+/// the same addresses.
+public struct LANRouter: Equatable, Sendable {
+    public let address: String
+    public let hardwareAddress: String
+
+    public init(address: String, hardwareAddress: String) {
+        self.address = address
+        self.hardwareAddress = hardwareAddress
+    }
+}
+
+/// A router that could not be read is never the same as one that was.
+public enum RouterReading: Equatable, Sendable {
+    case found(LANRouter)
+    /// Why not: no router in the default route, or no ARP entry for it yet.
+    case unreadable(String)
+}
+
+/// Where the Mac is on its LAN: its own IPv4 address and the router.
+public struct LANNetwork: Equatable, Sendable {
+    public let address: String
+    public let router: RouterReading
+
+    public init(address: String, router: RouterReading) {
+        self.address = address
+        self.router = router
+    }
+}
+
+/// The interface the Mac reaches the network through.
 public protocol LANAddressReader: Sendable {
     /// nil when no interface carries the default route over IPv4.
-    func primaryIPv4() -> String?
+    func primaryNetwork() -> LANNetwork?
 }

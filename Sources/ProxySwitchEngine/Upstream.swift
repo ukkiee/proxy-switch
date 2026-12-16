@@ -14,6 +14,8 @@ enum Endpoint {
     case name(host: String, port: Int)
 
     struct NoAddress: Error {}
+    /// Every address the target has is this Mac's own (`ThisMac`).
+    struct OnThisMac: Error {}
     /// The socket connected to itself: nothing listened on the address, and
     /// the kernel picked the target port as the source port (TCP
     /// simultaneous open). Possible on any port in the ephemeral range.
@@ -37,8 +39,58 @@ enum Endpoint {
         }
     }
 
-    func connect(on eventLoop: EventLoop, timeout: TimeAmount, autoRead: Bool = true,
+    /// `offMacOnly`: the addresses that reach this Mac itself are dropped
+    /// before connecting. A name is then looked up here, not by NIO, so the
+    /// addresses checked are the ones connected to, and they are tried in
+    /// order rather than raced.
+    func connect(on eventLoop: EventLoop, timeout: TimeAmount, autoRead: Bool = true, offMacOnly: Bool = false,
                  initializer: @escaping (Channel) -> EventLoopFuture<Void>) -> EventLoopFuture<Channel> {
+        guard offMacOnly else { return connectNow(on: eventLoop, timeout: timeout, autoRead: autoRead, initializer: initializer) }
+        return resolved(on: eventLoop).flatMap { found in
+            guard !found.isEmpty else { return eventLoop.makeFailedFuture(NoAddress()) }
+            let own = ThisMac.ownAddresses()
+            let elsewhere = found.filter { !ThisMac.holds($0, own: own) }
+            guard !elsewhere.isEmpty else { return eventLoop.makeFailedFuture(OnThisMac()) }
+            return Endpoint.addresses(elsewhere).connectNow(on: eventLoop, timeout: timeout, autoRead: autoRead, initializer: initializer)
+        }
+    }
+
+    private func resolved(on eventLoop: EventLoop) -> EventLoopFuture<[SocketAddress]> {
+        switch self {
+        case .addresses(let list):
+            return eventLoop.makeSucceededFuture(list)
+        case .name(let host, let port):
+            if let literal = try? SocketAddress(ipAddress: host, port: port) { return eventLoop.makeSucceededFuture([literal]) }
+            return NIOThreadPool.singleton.runIfActive(eventLoop: eventLoop) { try Self.lookUp(host: host, port: port) }
+        }
+    }
+
+    /// The system resolver's TCP addresses for `host`, in its order. Blocks.
+    static func lookUp(host: String, port: Int) throws -> [SocketAddress] {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        hints.ai_protocol = IPPROTO_TCP
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &result) == 0, let first = result else { throw NoAddress() }
+        defer { freeaddrinfo(result) }
+        var found: [SocketAddress] = []
+        for entry in sequence(first: first, next: { $0.pointee.ai_next }) {
+            guard let address = entry.pointee.ai_addr else { continue }
+            switch Int32(address.pointee.sa_family) {
+            case AF_INET:
+                found.append(SocketAddress(UnsafeRawPointer(address).load(as: sockaddr_in.self), host: host))
+            case AF_INET6:
+                found.append(SocketAddress(UnsafeRawPointer(address).load(as: sockaddr_in6.self), host: host))
+            default:
+                continue
+            }
+        }
+        return found
+    }
+
+    private func connectNow(on eventLoop: EventLoop, timeout: TimeAmount, autoRead: Bool,
+                            initializer: @escaping (Channel) -> EventLoopFuture<Void>) -> EventLoopFuture<Channel> {
         func bootstrap() -> ClientBootstrap {
             ClientBootstrap(group: eventLoop)
                 .connectTimeout(timeout)
@@ -113,9 +165,61 @@ private final class SelfConnectGuard: ChannelInboundHandler, RemovableChannelHan
     }
 }
 
+/// Addresses that reach this Mac itself: loopback, unspecified, link-local,
+/// and those of its own interfaces, also inside an IPv4-mapped or NAT64
+/// IPv6 address.
+enum ThisMac {
+    /// Every interface's address now, as raw bytes (4 or 16).
+    static func ownAddresses() -> [[UInt8]] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
+        defer { freeifaddrs(head) }
+        var found: [[UInt8]] = []
+        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard let address = entry.pointee.ifa_addr else { continue }
+            switch Int32(address.pointee.sa_family) {
+            case AF_INET:
+                let v4 = UnsafeRawPointer(address).load(as: sockaddr_in.self)
+                found.append(withUnsafeBytes(of: v4.sin_addr) { Array($0) })
+            case AF_INET6:
+                let v6 = UnsafeRawPointer(address).load(as: sockaddr_in6.self)
+                found.append(withUnsafeBytes(of: v6.sin6_addr) { Array($0) })
+            default:
+                continue
+            }
+        }
+        return found
+    }
+
+    static func holds(_ address: SocketAddress, own: [[UInt8]]) -> Bool {
+        switch address {
+        case .v4(let v4): return holdsIPv4(withUnsafeBytes(of: v4.address.sin_addr) { Array($0) }, own: own)
+        case .v6(let v6): return holdsIPv6(withUnsafeBytes(of: v6.address.sin6_addr) { Array($0) }, own: own)
+        case .unixDomainSocket: return true
+        }
+    }
+
+    private static func holdsIPv4(_ bytes: [UInt8], own: [[UInt8]]) -> Bool {
+        // 0/8 includes 0.0.0.0, which a connect takes as this host.
+        bytes[0] == 127 || bytes[0] == 0 || (bytes[0] == 169 && bytes[1] == 254) || own.contains(bytes)
+    }
+
+    private static func holdsIPv6(_ bytes: [UInt8], own: [[UInt8]]) -> Bool {
+        let mapped: [UInt8] = Array(repeating: 0, count: 10) + [0xff, 0xff]
+        let nat64: [UInt8] = [0x00, 0x64, 0xff, 0x9b] + Array(repeating: 0, count: 8)
+        if Array(bytes[0..<12]) == mapped || Array(bytes[0..<12]) == nat64 { return holdsIPv4(Array(bytes[12...]), own: own) }
+        // ::/96 holds :: and ::1 and the old IPv4-compatible form.
+        if bytes[0..<12].allSatisfy({ $0 == 0 }) { return true }
+        if bytes[0] == 0xfe, bytes[1] & 0xc0 == 0x80 { return true }
+        return own.contains(bytes)
+    }
+}
+
 /// Everything decided about one proxied request before connecting.
 struct UpstreamPlan {
     let endpoint: Endpoint
+    /// A phone's request to the host it named: `Endpoint.connect`'s `offMacOnly`.
+    let offMacOnly: Bool
     let timeout: TimeAmount
     let tls: (context: NIOSSLContext, serverName: String?)?
     let head: HTTPRequestHead
@@ -150,8 +254,13 @@ struct UpstreamPlan {
         case undecidable(RuleRef, Undecidable)
     }
 
+    /// `fromPhone`: the request came in on the phone listener. Where it goes
+    /// to the host it names (a passthrough rule, or a rule host's path no
+    /// rule matched), that host must not be this Mac: its services that
+    /// listen on loopback only were never open to the LAN. A forward rule's
+    /// target, localhost included, is chosen by the user and stays reachable.
     static func route(_ clientHead: HTTPRequestHead, url: RequestURL, rules: RuleBook, options: EngineOptions,
-                      upstreamTLS: NIOSSLContext) -> Routing {
+                      upstreamTLS: NIOSSLContext, fromPhone: Bool) -> Routing {
         let upgrade = url.scheme.isWebSocket
         var fields = requestFieldsWithoutHopByHop(clientHead.headers, keepUpgrade: upgrade)
         let asSent = fields
@@ -206,6 +315,7 @@ struct UpstreamPlan {
         let isIP = (try? SocketAddress(ipAddress: host, port: port)) != nil
         return .upstream(UpstreamPlan(
             endpoint: endpoint,
+            offMacOnly: fromPhone && (kind == .passthrough || kind == .noMatch),
             timeout: local ? options.localConnectTimeout : options.remoteConnectTimeout,
             tls: scheme.isSecure ? (upstreamTLS, isIP ? nil : host) : nil,
             head: head,
@@ -336,7 +446,7 @@ final class ProxyExchange: Exchange {
 
     private func startConnect(on eventLoop: EventLoop) {
         let tls = plan.tls
-        plan.endpoint.connect(on: eventLoop, timeout: plan.timeout) { [weak self] channel in
+        plan.endpoint.connect(on: eventLoop, timeout: plan.timeout, offMacOnly: plan.offMacOnly) { [weak self] channel in
             let handler = UpstreamHandler(exchange: self)
             do {
                 let operations = channel.pipeline.syncOperations
@@ -522,6 +632,14 @@ final class ProxyExchange: Exchange {
             record(failure: .upstreamClosed)
             upstream?.close(promise: nil)
             front.closeAfterWrites()
+            return
+        }
+        if connecting, error is Endpoint.OnThisMac {
+            done = true
+            status = Int(HTTPResponseStatus.forbidden.code)
+            record(failure: .targetOnThisMac)
+            front.sendSimple(status: .forbidden, body: "this proxy does not reach this Mac itself from a phone\n",
+                             contentType: "text/plain; charset=utf-8", keepAlive: keepClient)
             return
         }
         let page: String

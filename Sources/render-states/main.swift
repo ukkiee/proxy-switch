@@ -428,9 +428,11 @@ func allCases() -> [RenderCase] { [
             store.navigation.push(.phone)
         }
     },
-    // The tallest phone screen: a code waiting, two devices in, a failed action above.
+    // The tallest phone screen: a code waiting, two devices in, a failed
+    // action above, and the warning a wildcard passthrough rule adds.
     RenderCase(name: "19a-phone-on", height: .underCap) {
-        panel(Fake.phone(Fake.status(.on), devices: ["192.168.0.31", "192.168.0.47"], pairing: true)) { store in
+        let wide = Rule(id: "r-5", match: .pattern("*.internal.example.com", stripPath: false), target: .passthrough)
+        return panel(Fake.phone(Fake.status(.on, rules: Fake.rules + [wide]), devices: ["192.168.0.31", "192.168.0.47"], pairing: true)) { store in
             store.navigation.push(.settings)
             store.navigation.push(.phone)
             store.phoneFailure = Copy.failure(.engineFailed)

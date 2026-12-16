@@ -168,11 +168,65 @@ import Testing
         #expect(await rig.controller.recheck().phone == nil)
     }
 
-    @Test func aNetworkChangeOnTheSameAddressKeepsIt() async throws {
+    @Test func aNetworkChangeOnTheSameAddressAndRouterKeepsIt() async throws {
         let rig = Rig()
         try await Self.on(rig)
         _ = try await rig.controller.phoneOn(port: nil).get()
         #expect(await rig.controller.recheck().phone?.state == .open)
+        #expect(Self.phoneRequests(rig).last?.method != "DELETE")
+    }
+
+    /// Another LAN that hands out the same addresses: the Mac gets its
+    /// address back, the router is another one.
+    @Test(arguments: [
+        RouterReading.found(LANRouter(address: FakeLAN.homeRouter.address, hardwareAddress: "02:00:00:00:00:02")),
+        RouterReading.found(LANRouter(address: "192.168.1.254", hardwareAddress: FakeLAN.homeRouter.hardwareAddress)),
+        RouterReading.unreadable("no ARP entry for the router"),
+    ])
+    func aNetworkChangeToAnotherRouterOnTheSameAddressClosesIt(router: RouterReading) async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        rig.lan.setRouter(router)
+        let status = await rig.controller.recheck()
+        #expect(status.phone == nil)
+        #expect(status.phoneEnded == .networkChanged)
+        #expect(Self.phoneRequests(rig).last?.method == "DELETE")
+        // The first router back: it stays closed until turned on by hand.
+        rig.lan.setRouter(.found(FakeLAN.homeRouter))
+        #expect(await rig.controller.recheck().phone == nil)
+    }
+
+    @Test func aRouterThatCannotBeReadDoesNotOpen() async throws {
+        let rig = Rig()
+        rig.lan.setRouter(.unreadable("no IPv4 router in the default route"))
+        try await Self.on(rig)
+        #expect(await rig.controller.phoneOn(port: nil).failureKind == .phoneNoNetwork)
+        #expect(Self.phoneRequests(rig).isEmpty)
+        #expect(await rig.controller.status().phone == nil)
+    }
+
+    /// A code used between reading the old engine's state and stopping it
+    /// looked unused to the Controller; it must not work a second time.
+    @Test func aCodeUsedDuringARestartIsNotCarriedToTheNewEngine() async throws {
+        let rig = Rig()
+        try await Self.on(rig)
+        _ = try await rig.controller.phoneOn(port: nil).get()
+        let url = try await rig.controller.phonePairing().get()
+        let token = String(url.split(separator: "/").last!)
+        let first = try #require(rig.launcher.last?.ready?.port)
+        rig.http.afterPhoneRead.with { $0 = { enginePort in
+            if enginePort == first { _ = rig.http.pair(enginePort: first, token: token, device: "192.168.1.30") }
+        } }
+        _ = try await rig.controller.map(mapRequest("api.example.com", "4000")).get()
+        rig.http.afterPhoneRead.with { $0 = nil }
+        let second = try #require(rig.launcher.last?.ready?.port)
+        #expect(second != first)
+        #expect(rig.http.phones.get[second]?.token == nil)
+        #expect(!rig.http.pair(enginePort: second, token: token, device: "192.168.1.31"))
+        let phone = try #require(await rig.controller.status().phone)
+        #expect(phone.state == .open)
+        #expect(phone.pairURL == nil)
     }
 
     @Test func onWithNothingRoutedWaitsAndOpensWhenARuleRoutes() async throws {

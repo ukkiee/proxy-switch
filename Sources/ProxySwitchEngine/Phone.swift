@@ -109,6 +109,55 @@ func constantTimeEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
     return difference == 0
 }
 
+/// Phone connections open at once, in two shares: devices let in, and
+/// addresses not let in, which are also held to a few each. A LAN device
+/// that never paired can then fill only its own share, never a paired
+/// phone's. Which share is decided at accept.
+final class PhoneSlots: Sendable {
+    enum Slot: Equatable, Sendable {
+        case allowed
+        case notAllowed(String)
+    }
+
+    private struct Count {
+        var allowed = 0
+        var notAllowed = 0
+        var byAddress: [String: Int] = [:]
+    }
+
+    private let count = Mutex(Count())
+
+    /// nil when the share is full; the caller then closes the connection.
+    func enter(device: String, allowed: Bool) -> Slot? {
+        count.withLock { count in
+            if allowed {
+                guard count.allowed < PhoneLink.connectionLimit else { return nil }
+                count.allowed += 1
+                return .allowed
+            }
+            guard count.notAllowed < PhoneLink.unpairedConnectionLimit,
+                  count.byAddress[device, default: 0] < PhoneLink.unpairedConnectionsPerAddress
+            else { return nil }
+            count.notAllowed += 1
+            count.byAddress[device, default: 0] += 1
+            return .notAllowed(device)
+        }
+    }
+
+    func leave(_ slot: Slot) {
+        count.withLock { count in
+            switch slot {
+            case .allowed:
+                count.allowed -= 1
+            case .notAllowed(let device):
+                count.notAllowed -= 1
+                let left = count.byAddress[device, default: 1] - 1
+                count.byAddress[device] = left > 0 ? left : nil
+            }
+        }
+    }
+}
+
 /// The second listener, on one LAN address and a fixed port, opened and closed
 /// by the owner through the loopback admin path. Not a start argument: on a
 /// rule change the new engine starts before the old one stops, so the old one
@@ -161,19 +210,29 @@ final class PhoneListener: @unchecked Sendable {
         access.clear()
         let closed = old?.close() ?? loop.makeSucceededVoidFuture()
         let access = self.access
-        let open = ConnectionCount(limit: PhoneLink.connectionLimit, reserve: 0)
+        let slots = PhoneSlots()
+        let unpairedLifetime = proxy.options.unpairedPhoneConnectionLifetime
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 64)
             // The old engine's closed connections can leave this port in
-            // TIME_WAIT; the owner checks that no other process listens on it.
+            // TIME_WAIT. With this option a bind also succeeds next to
+            // another socket on 0.0.0.0 and takes its connections to this
+            // address, so `nobodyListens` runs first.
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelOption(ChannelOptions.socketOption(.tcp_nodelay), value: 1)
             .childChannelInitializer { channel in
-                guard let device = channel.remoteAddress?.ipAddress, let slot = open.enter() else {
+                let device = channel.remoteAddress?.ipAddress
+                let allowed = device.map(access.isAllowed) ?? false
+                guard let device, let slot = slots.enter(device: device, allowed: allowed) else {
                     channel.close(promise: nil)
                     return channel.eventLoop.makeSucceededVoidFuture()
                 }
-                channel.closeFuture.whenComplete { _ in open.leave(slot) }
+                channel.closeFuture.whenComplete { _ in slots.leave(slot) }
+                if !allowed {
+                    // Fixed from accept: a trickle of bytes must not keep the slot.
+                    let deadline = channel.eventLoop.scheduleTask(in: unpairedLifetime) { channel.close(promise: nil) }
+                    channel.closeFuture.whenComplete { _ in deadline.cancel() }
+                }
                 access.track(channel, device: device)
                 do {
                     try channel.pipeline.syncOperations.addHandler(FirstByteRouter(proxy: proxy, mode: .phone(device: device)))
@@ -182,9 +241,13 @@ final class PhoneListener: @unchecked Sendable {
                     return channel.eventLoop.makeFailedFuture(error)
                 }
             }
+        let group = self.group
         return closed.flatMapErrorThrowing { _ in () }.flatMap {
+            Self.nobodyListens(on: request.address, port: request.port, group: group)
+        }.flatMap {
             bootstrap.bind(host: request.address, port: request.port)
         }.flatMapErrorThrowing { error -> Channel in
+            if let failure = error as? PhoneOpenFailure { throw failure }
             throw Self.failure(error)
         }.map { channel in
             self.lock.lock()
@@ -203,6 +266,38 @@ final class PhoneListener: @unchecked Sendable {
         lock.unlock()
         access.clear()
         return (old?.close() ?? group.next().makeSucceededVoidFuture()).flatMapErrorThrowing { _ in () }
+    }
+
+    /// Fails with `portInUse` when a socket of any process or user takes
+    /// connections to `address`:`port`, on that address or on 0.0.0.0 (a
+    /// bind with SO_REUSEADDR would succeed there and take them over).
+    /// Connecting is the one check that sees other users' sockets; a
+    /// TIME_WAIT left on the port refuses it, as nothing listens. Port 0
+    /// (tests) picks a free port, so there is nothing to check.
+    static func nobodyListens(on address: String, port: Int, group: EventLoopGroup) -> EventLoopFuture<Void> {
+        let loop = group.next()
+        guard port != 0 else { return loop.makeSucceededVoidFuture() }
+        let target: SocketAddress
+        do {
+            target = try SocketAddress(ipAddress: address, port: port)
+        } catch {
+            return loop.makeFailedFuture(PhoneOpenFailure.addressNotAllowed)
+        }
+        return ClientBootstrap(group: loop)
+            .connectTimeout(.seconds(1))
+            .connect(to: target)
+            .flatMap { channel in
+                channel.close().flatMapErrorThrowing { _ in () }.flatMapThrowing { throw PhoneOpenFailure.portInUse }
+            }
+            .flatMapError { error in
+                if let failure = error as? PhoneOpenFailure { return loop.makeFailedFuture(failure) }
+                switch (error as? IOError)?.errnoCode {
+                case ECONNREFUSED: return loop.makeSucceededVoidFuture()
+                case EADDRNOTAVAIL: return loop.makeFailedFuture(PhoneOpenFailure.addressUnavailable)
+                // Unanswered or anything else: not known to be free.
+                default: return loop.makeFailedFuture(PhoneOpenFailure.listenFailed)
+                }
+            }
     }
 
     private static func failure(_ error: Error) -> PhoneOpenFailure {

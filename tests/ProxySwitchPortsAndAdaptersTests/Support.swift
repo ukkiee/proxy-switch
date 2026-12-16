@@ -355,6 +355,9 @@ final class FakeHTTP: HTTPClient, Sendable {
     let phones = Shared<[Int: FakePhone]>([:])
     /// Phone ports some other process holds: opening one fails as portInUse.
     let takenPhonePorts = Shared<Set<Int>>([])
+    /// Runs with the engine port after a phone state read was answered, as
+    /// a phone acting right after it would.
+    let afterPhoneRead = Shared<(@Sendable (Int) -> Void)?>(nil)
 
     struct FakePhone: Equatable {
         var address: String
@@ -391,7 +394,9 @@ final class FakeHTTP: HTTPClient, Sendable {
         }
         switch (request.method, request.url.lastPathComponent) {
         case ("GET", "phone"):
-            return state()
+            let answer = state()
+            afterPhoneRead.get?(enginePort)
+            return answer
         case ("PUT", "phone"):
             let open = try! JSONDecoder().decode(PhoneOpenRequest.self, from: request.body ?? Data())
             let alive = Set(launcher.launched.get.filter { !$0.process.hasEnded }.compactMap { $0.ready?.port })
@@ -544,10 +549,13 @@ final class FakeListeningPorts: ListeningPorts, Sendable {
     }
 }
 
-/// The Mac's primary IPv4 address, changed by the test.
+/// The Mac's primary IPv4 address and its router, changed by the test.
 final class FakeLAN: LANAddressReader, Sendable {
+    static let homeRouter = LANRouter(address: "192.168.1.1", hardwareAddress: "02:00:00:00:00:01")
     let address: Shared<String?>
+    let router = Shared(RouterReading.found(FakeLAN.homeRouter))
     init(_ address: String?) { self.address = Shared(address) }
-    func primaryIPv4() -> String? { address.get }
+    func primaryNetwork() -> LANNetwork? { address.get.map { LANNetwork(address: $0, router: router.get) } }
     func set(_ value: String?) { address.with { $0 = value } }
+    func setRouter(_ value: RouterReading) { router.with { $0 = value } }
 }
