@@ -603,7 +603,8 @@ func allCases() -> [RenderCase] { [
             store.updateCheckShown = .answered(.notChecked)
         }
     },
-    // A newer release found here turns the line's one button into its install, without Skip.
+    // A newer release found here turns the line's one button into its install, without Skip,
+    // and says there is one where "up to date" would be.
     RenderCase(name: "10h-settings-version-newer", height: .underCap) {
         panel(Fake.status(.off)) { store in
             store.openSettings()

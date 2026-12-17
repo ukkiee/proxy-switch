@@ -620,6 +620,9 @@ public enum Copy {
     public static var checkForUpdates: String { t("업데이트 확인", "Check for Updates") }
     public static var updateChecking: String { t("확인하는 중…", "Checking…") }
     public static var updateUpToDate: String { t("최신 버전이에요", "You’re up to date") }
+    /// The settings note beside the install button, which names the version,
+    /// so this one does not.
+    public static var updateAvailable: String { t("새 버전이 나왔어요", "A new version is available") }
     public static var updateNotChecked: String { t("확인하지 못했어요", "Couldn’t check for updates") }
     /// The notice's text while an install runs, in place of `newVersion`.
     public static func updateStage(_ stage: UpdateStage, version: String) -> String {

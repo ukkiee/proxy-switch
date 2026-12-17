@@ -109,7 +109,9 @@ private func words<T>(_ language: Language, _ body: () -> T) -> T {
         #expect(store.settingsVersionButton.action == .install && store.settingsVersionButton.enabled)
         #expect(words(.korean) { store.settingsVersionButton.title } == "3.2.0 업데이트")
         #expect(words(.english) { store.settingsVersionButton.title } == "Update to 3.2.0")
-        #expect(store.settingsVersionNote == nil, "no news line beside the button that says it")
+        // The asked answer gets words where "up to date" would be; the button carries the version.
+        #expect(words(.korean) { store.settingsVersionNote } == .text("새 버전이 나왔어요"))
+        #expect(words(.english) { store.settingsVersionNote } == .text("A new version is available"))
     }
 
     @Test func settingsHoldsTheInstallStillWhileItRunsOrAsks() {
