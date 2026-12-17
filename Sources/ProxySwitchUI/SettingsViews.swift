@@ -182,9 +182,11 @@ struct SettingsScreen: View {
     }
 }
 
-/// This app's version and the button that checks for a newer one now. The
-/// answer stays until settings is opened again; a newer release found here
-/// comes with the main screen's install controls (`PanelStore.settingsShowsUpdate`).
+/// This app's version and one button: Check for Updates, or once a newer
+/// release is shown here, the install it offers (`PanelStore.settingsVersionButton`).
+/// What the check said, an install's step, its question or why it stopped
+/// sits under the line (`settingsVersionNote`) until settings opens again;
+/// an install's outlast that (`PanelStore.settingsShowsUpdate`).
 private struct VersionLine: View {
     @Bindable var store: PanelStore
     let version: ReleaseVersion
@@ -196,21 +198,36 @@ private struct VersionLine: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(Copy.checkForUpdates) { store.actions?.checkForUpdateNow() }
-                    .disabled(store.updateCheckShown == .checking)
+                let button = store.settingsVersionButton
+                Button(button.title) { press(button.action) }
+                    .disabled(!button.enabled)
             }
-            if store.settingsShowsUpdate {
-                UpdateNoticeLines(store: store, offersSkip: false)
-                    .labelStyle(NoticeLabelStyle())
-            } else {
-                switch store.updateCheckShown {
-                case .idle: EmptyView()
-                case .checking: Note(Copy.updateChecking)
-                case .answered(.newer(let newer)): Note(Copy.newVersion(newer.description))
-                case .answered(.upToDate): Note(Copy.updateUpToDate)
-                case .answered(.notChecked): Note(Copy.updateNotChecked)
+            switch store.settingsVersionNote {
+            case nil: EmptyView()
+            case .text(let text): Note(text)
+            case .progress(let text):
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Note(text)
+                    Spacer(minLength: 0)
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityHidden(true)
                 }
+            case .problem(let text):
+                Label(text, systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .confirm: UpdateConfirmBox(store: store)
             }
+        }
+    }
+
+    private func press(_ action: SettingsVersionButton.Action) {
+        switch action {
+        case .check: store.actions?.checkForUpdateNow()
+        case .install: store.actions?.installUpdate()
+        case .download: store.actions?.openReleasePage()
         }
     }
 }

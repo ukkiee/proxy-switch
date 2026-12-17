@@ -168,7 +168,7 @@ let package = Package(
         // The panel's store without drawing: what a screen shows as state changes.
         .testTarget(
             name: "ProxySwitchUITests",
-            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchApplication"],
+            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchApplication", "ProxySwitchCore"],
             path: "tests/ProxySwitchUITests"
         ),
         .testTarget(

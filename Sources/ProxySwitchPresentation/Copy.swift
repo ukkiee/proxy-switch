@@ -164,6 +164,8 @@ public enum Copy {
         case .problem: t("Proxy Switch, 문제 있음", "Proxy Switch, needs attention")
         }
     }
+    /// Added to `iconLabel` while the icon carries the update badge.
+    public static var iconLabelUpdate: String { t("업데이트 있음", "update available") }
 
     public static var trustLost: ProblemText {
         ProblemText(cause: t("인증서 신뢰가 꺼졌어요", "The certificate is no longer trusted"), action: t("인증서를 다시 설치해 주세요", "Reinstall the certificate"))
@@ -609,6 +611,10 @@ public enum Copy {
     /// Says nothing of the relaunch: the confirmation and the restarting
     /// stage are where the panel tells it.
     public static var updateInstall: String { t("업데이트", "Update") }
+    /// The new-version line's install button, which carries the version so
+    /// the line needs no text of its own. No particle after the number: its
+    /// form would depend on the last digit.
+    public static func updateTo(_ version: String) -> String { t("\(version) 업데이트", "Update to \(version)") }
     /// The settings line with this app's version and the button that checks now.
     public static func appVersion(_ version: String) -> String { t("버전 \(version)", "Version \(version)") }
     public static var checkForUpdates: String { t("업데이트 확인", "Check for Updates") }
