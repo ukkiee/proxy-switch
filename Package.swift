@@ -165,6 +165,12 @@ let package = Package(
             dependencies: ["ProxySwitchShell", "ProxySwitchAdapters", "ProxySwitchApplication"],
             path: "tests/ProxySwitchShellTests"
         ),
+        // The panel's store without drawing: what a screen shows as state changes.
+        .testTarget(
+            name: "ProxySwitchUITests",
+            dependencies: ["ProxySwitchUI", "ProxySwitchPresentation", "ProxySwitchApplication"],
+            path: "tests/ProxySwitchUITests"
+        ),
         .testTarget(
             name: "ProxySwitchPresentationTests",
             // The engine is linked only to hold the request log's words against its failure codes.

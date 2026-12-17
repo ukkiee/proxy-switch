@@ -439,68 +439,7 @@ struct NoticesView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     // Last: news about the app itself waits behind anything about routing.
-                    if let release = store.newVersion {
-                        let version = release.version.description
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Label(store.updateStage.map { Copy.updateStage($0, version: version) } ?? Copy.newVersion(version),
-                                  systemImage: "arrow.down.circle")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                            // One set of buttons at a time: the confirmation brings its own,
-                            // and a running install takes none.
-                            if store.updateStage != nil {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .accessibilityHidden(true)
-                            } else if !store.confirmingUpdate {
-                                Button(Copy.newVersionSkip) { store.actions?.skipNewVersion() }
-                                    .font(.caption)
-                                    .controlSize(.small)
-                                if release.package != nil, store.updateProblem == nil {
-                                    Button(Copy.updateInstall) { store.actions?.installUpdate() }
-                                        .font(.caption)
-                                        .controlSize(.small)
-                                } else {
-                                    Button(Copy.newVersionDownload) { store.actions?.openReleasePage() }
-                                        .font(.caption)
-                                        .controlSize(.small)
-                                }
-                            }
-                        }
-                        if store.confirmingUpdate {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(Copy.updateConfirm(proxyOn: header.isOn, phoneOn: store.situation.status.phone != nil))
-                                    .font(.caption)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                HStack {
-                                    Button(Copy.cancel) { store.actions?.cancelUpdate() }
-                                    Button(Copy.updateInstall) { store.actions?.installUpdate() }
-                                        .buttonStyle(PanelButtonStyle(prominent: true))
-                                }
-                                .controlSize(.small)
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                    }
-                    if let problem = store.updateProblem {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Label(Copy.updateProblem(problem), systemImage: "exclamationmark.circle")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                            // With a notice showing, its own Download button is the way on.
-                            if store.newVersion == nil {
-                                Button(Copy.newVersionDownload) { store.actions?.openReleasePage() }
-                                    .font(.caption)
-                                    .controlSize(.small)
-                            }
-                        }
-                    }
+                    UpdateNoticeLines(store: store, offersSkip: true)
                 }
                 .labelStyle(NoticeLabelStyle())
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -508,6 +447,82 @@ struct NoticesView: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: PanelLook.noticesMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The new-version line, its confirmation and a failed install's line. The
+/// main screen's notices and the settings version line draw this one view,
+/// so an install from either asks, shows its progress and fails the same way.
+struct UpdateNoticeLines: View {
+    @Bindable var store: PanelStore
+    /// Skip belongs to the notice that came unasked; settings leaves it out.
+    let offersSkip: Bool
+
+    var body: some View {
+        if let release = store.newVersion {
+            let version = release.version.description
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(store.updateStage.map { Copy.updateStage($0, version: version) } ?? Copy.newVersion(version),
+                      systemImage: "arrow.down.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                // One set of buttons at a time: the confirmation brings its own,
+                // and a running install takes none.
+                if store.updateStage != nil {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityHidden(true)
+                } else if !store.confirmingUpdate {
+                    if offersSkip {
+                        Button(Copy.newVersionSkip) { store.actions?.skipNewVersion() }
+                            .font(.caption)
+                            .controlSize(.small)
+                    }
+                    if release.package != nil, store.updateProblem == nil {
+                        Button(Copy.updateInstall) { store.actions?.installUpdate() }
+                            .font(.caption)
+                            .controlSize(.small)
+                    } else {
+                        Button(Copy.newVersionDownload) { store.actions?.openReleasePage() }
+                            .font(.caption)
+                            .controlSize(.small)
+                    }
+                }
+            }
+            if store.confirmingUpdate {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Copy.updateConfirm(proxyOn: store.header.isOn, phoneOn: store.situation.status.phone != nil))
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button(Copy.cancel) { store.actions?.cancelUpdate() }
+                        Button(Copy.updateInstall) { store.actions?.installUpdate() }
+                            .buttonStyle(PanelButtonStyle(prominent: true))
+                    }
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        if let problem = store.updateProblem {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(Copy.updateProblem(problem), systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                // With a notice showing, its own Download button is the way on.
+                if store.newVersion == nil {
+                    Button(Copy.newVersionDownload) { store.actions?.openReleasePage() }
+                        .font(.caption)
+                        .controlSize(.small)
+                }
+            }
         }
     }
 }

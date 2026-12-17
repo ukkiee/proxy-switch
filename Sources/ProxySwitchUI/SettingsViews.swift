@@ -173,7 +173,7 @@ struct SettingsScreen: View {
                 }
             }
             if let version = store.appVersion {
-                VersionLine(version: version, shown: store.updateCheckShown) { store.actions?.checkForUpdateNow() }
+                VersionLine(store: store, version: version)
             }
         }
     }
@@ -195,11 +195,11 @@ struct SettingsScreen: View {
 }
 
 /// This app's version and the button that checks for a newer one now. The
-/// answer stays until settings is opened again.
+/// answer stays until settings is opened again; a newer release found here
+/// comes with the main screen's install controls (`PanelStore.settingsShowsUpdate`).
 private struct VersionLine: View {
+    @Bindable var store: PanelStore
     let version: ReleaseVersion
-    let shown: UpdateCheckShown
-    let check: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -208,15 +208,20 @@ private struct VersionLine: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(Copy.checkForUpdates, action: check)
-                    .disabled(shown == .checking)
+                Button(Copy.checkForUpdates) { store.actions?.checkForUpdateNow() }
+                    .disabled(store.updateCheckShown == .checking)
             }
-            switch shown {
-            case .idle: EmptyView()
-            case .checking: Note(Copy.updateChecking)
-            case .answered(.newer(let newer)): Note(Copy.newVersion(newer.description))
-            case .answered(.upToDate): Note(Copy.updateUpToDate)
-            case .answered(.notChecked): Note(Copy.updateNotChecked)
+            if store.settingsShowsUpdate {
+                UpdateNoticeLines(store: store, offersSkip: false)
+                    .labelStyle(NoticeLabelStyle())
+            } else {
+                switch store.updateCheckShown {
+                case .idle: EmptyView()
+                case .checking: Note(Copy.updateChecking)
+                case .answered(.newer(let newer)): Note(Copy.newVersion(newer.description))
+                case .answered(.upToDate): Note(Copy.updateUpToDate)
+                case .answered(.notChecked): Note(Copy.updateNotChecked)
+                }
             }
         }
     }

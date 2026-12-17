@@ -168,6 +168,15 @@ public final class PanelStore {
     public var updateProblem: UpdateProblem?
     /// Installing relaunches the app, which ends routing and the phone connection.
     public var updateNeedsConfirm: Bool { header.isOn || situation.status.phone != nil }
+    /// The settings version line carries the install controls: after its
+    /// check found the release, and while an install runs or waits for its
+    /// confirmation, which opening settings again does not clear.
+    public var settingsShowsUpdate: Bool {
+        guard newVersion != nil else { return false }
+        if updateStage != nil || confirmingUpdate { return true }
+        if case .answered(.newer) = updateCheckShown { return true }
+        return false
+    }
     /// When the running auto-off timer ends, on the wall clock.
     public var autoOffEndsAt: Date?
     /// When the timer turned routing off, until the panel has shown it and
