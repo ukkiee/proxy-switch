@@ -639,12 +639,13 @@ func allCases() -> [RenderCase] { [
             store.updateStage = .downloading
         }
     },
+    // Settings opened again mid-install, then the install failed: no answer
+    // is left, yet the reason and Download stay.
     RenderCase(name: "10k-settings-update-failed", height: .underCap) {
         panel(Fake.status(.off)) { store in
             store.openSettings()
             store.settings.cliFolder = "~/.local/bin"
             store.newVersion = Fake.newVersion
-            store.updateCheckShown = .answered(.newer(ReleaseVersion(bundleVersion: "3.2.0")!))
             store.updateProblem = .stopped(.verify(.signatureInvalid))
         }
     },
