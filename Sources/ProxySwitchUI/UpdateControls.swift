@@ -92,9 +92,12 @@ extension PanelStore {
             }
             if confirmingUpdate { return .confirm }
             if let problem = updateProblem { return .problem(Copy.updateProblem(problem)) }
-            // Download does not name the version, so the news keeps its words.
-            if case .download? = updateOffer, let release = newVersion { return .text(Copy.newVersion(release.version.description)) }
-            return nil
+            switch updateOffer {
+            case .install?: return .text(Copy.updateAvailable)
+            // Download does not name the version, so the news keeps it.
+            case .download?: return newVersion.map { .text(Copy.newVersion($0.version.description)) }
+            case nil: return nil
+            }
         }
         switch updateCheckShown {
         case .idle: return nil
