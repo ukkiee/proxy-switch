@@ -37,7 +37,6 @@ public struct ControlService: Sendable {
             let allowRemote = try arguments.bool("allowRemote") ?? false
             let allowHeaders = try arguments.bool("allowHeaders") ?? false
             let allowBody = try arguments.bool("allowBody") ?? false
-            let autoOff = try arguments.string("autoOff").map(Self.autoOff)
             try arguments.finish()
             var project: ProjectRules?
             switch (path, contents) {
@@ -48,7 +47,7 @@ public struct ControlService: Sendable {
                 project = rules
             default: throw ControlError(.usage, "projectPath and projectContents go together")
             }
-            let status = try await controller.turnOn(project: project, autoOff: autoOff).get()
+            let status = try await controller.turnOn(project: project).get()
             var result = status.json
             // The project rules in force, also when an earlier `on --config` set them.
             if let active = status.projectRules, case .object(var object) = result {
@@ -399,14 +398,6 @@ public struct ControlService: Sendable {
             }),
             "projectRules": report.projectPath.map(JSONValue.string) ?? .null,
         ])
-    }
-
-    /// Read as `pxs on --for` reads it, so the socket accepts no other length.
-    static func autoOff(_ text: String) throws(ControlError) -> AutoOffSetting {
-        guard let setting = AutoOffSetting(parsing: text) else {
-            throw ControlError(.usage, "autoOff must be " + AutoOffSetting.grammar, detail: .string(text))
-        }
-        return setting
     }
 
     /// The same "Name=value" form; a response header always has its value.

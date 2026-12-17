@@ -51,8 +51,6 @@ Rules that send to another server point redirects aimed at the target back to yo
 
 When you add a rule, the ports your dev servers are listening on show up under Target. Click one to fill it in.
 
-"Turn off automatically" in Settings turns the proxy off after the time you choose. It is set to Never by default.
-
 The clock button at the bottom of the panel opens Recent requests. Each row shows the request's result, where it was sent, and the rule that took it, and the list updates on its own while the screen is open. Search, filter, and sort the list, and open a row to add a rule for its address or edit the rule that took it.
 
 ![Recent requests](docs/images/log.png)
@@ -87,7 +85,6 @@ pxs map app.example.com/api 3000 --method POST --status 500  # saves fail
 
 ```sh
 pxs ports                                   # ports your dev servers are listening on
-pxs on --for 2h                             # turn on, then off after 2 hours
 pxs map app.example.com 3000 --group local  # add a rule to the "local" group
 pxs group use local                         # turn that group's rules on, other groups' off
 pxs phone on                                # open the phone connection
@@ -95,7 +92,7 @@ pxs log clear                               # clear the recent requests
 pxs test https://app.example.com/api/users  # which rule takes this request, and where it goes
 ```
 
-Without `--for`, `pxs on` uses the auto-off time from Settings. `pxs group use` leaves rules in no group alone, and once you have groups the panel shows a menu to switch between them. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
+`pxs group use` leaves rules in no group alone, and once you have groups the panel shows a menu to switch between them. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
 
 `pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. Settings in the panel has the same test.
 

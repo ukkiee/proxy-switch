@@ -59,9 +59,8 @@ public enum CLICommand: Equatable, Sendable {
     /// `test`, with `--config`'s project rules file read here and sent as text.
     case test(url: String, method: String?, preflight: Bool, projectFile: String?)
     /// `on`, with the project rules file read here and sent as text.
-    /// `autoOff`: `--for`, nil when not given.
     /// `allowBody`: `--allow-body`, for project rules that answer with a set body.
-    case on(projectFile: String?, allowRemote: Bool, allowHeaders: Bool, allowBody: Bool = false, autoOff: AutoOffSetting? = nil)
+    case on(projectFile: String?, allowRemote: Bool, allowHeaders: Bool, allowBody: Bool = false)
     /// `map` or `rules set` with `--response-body-file`: the file is read
     /// here, where its path means what the person typed, and goes to the
     /// owner as the `forcedBody` text.
@@ -89,7 +88,7 @@ public enum CLIParser {
                    [--response-body TEXT | --response-body-file PATH] [--regex --host H ... [--strip-prefix /p]] [--group G]
                    [--method M ...]
            pxs unmap <pattern|name|id>
-           pxs on [--for <length> | --for none] [--config <project rules file> [--allow-remote] [--allow-headers] [--allow-body]]
+           pxs on [--config <project rules file> [--allow-remote] [--allow-headers] [--allow-body]]
            pxs off | pxs status | pxs log [clear] | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
            pxs rules copy <rule> <pattern> [--name N] [--method M ...]
@@ -121,7 +120,6 @@ public enum CLIParser {
     the copy has no name unless --name gives one, and a rule in its group already on that pattern with a method in common is a conflict;
     --method gives the copy its own methods, so it may keep the pattern
     ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
-    on --for takes \(AutoOffSetting.grammar): routing turns off after that long; while on only the timer changes, and none clears it
     group use switches the group's rules on and every other group's rules off in one save; rules in no group stay as they are.
     group off switches only that group's rules off. a group name is up to \(RuleGroups.nameLimit) characters, without control characters
     test says which rule takes a request to <url> (GET unless --method; --preflight for the CORS preflight asking for it), where it goes
@@ -159,16 +157,15 @@ public enum CLIParser {
             _ = try Flags(tail, positional: 0)
             return .restore
         case "on":
-            let flags = try Flags(tail, positional: 0, values: ["--config", "--for"], switches: ["--allow-remote", "--allow-headers", "--allow-body"])
+            let flags = try Flags(tail, positional: 0, values: ["--config"], switches: ["--allow-remote", "--allow-headers", "--allow-body"])
             let file = flags.value("--config")
-            let autoOff = try flags.value("--for").map(autoOffSetting)
             let allowRemote = flags.has("--allow-remote")
             let allowHeaders = flags.has("--allow-headers")
             let allowBody = flags.has("--allow-body")
             if file == nil, allowRemote || allowHeaders || allowBody {
                 throw ControlError(.usage, "--allow-remote, --allow-headers and --allow-body go with --config")
             }
-            return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders, allowBody: allowBody, autoOff: autoOff)
+            return .on(projectFile: file, allowRemote: allowRemote, allowHeaders: allowHeaders, allowBody: allowBody)
         case "map":
             let flags = try Flags(tail, positional: 2, values: ["--name", "--note", "--strip-prefix", "--delay", "--status", "--group",
                                                                 "--response-body", "--response-body-file"],
@@ -282,12 +279,6 @@ public enum CLIParser {
     private static func number(_ flag: String, _ text: String) throws(ControlError) -> Int {
         guard let value = Int(text) else { throw ControlError(.usage, "\(flag) takes a whole number", detail: .string(text)) }
         return value
-    }
-
-    /// Refused here, before the app is asked, by the same reading the socket uses.
-    private static func autoOffSetting(_ text: String) throws(ControlError) -> AutoOffSetting {
-        guard let setting = AutoOffSetting(parsing: text) else { throw ControlError(.usage, "--for takes " + AutoOffSetting.grammar, detail: .string(text)) }
-        return setting
     }
 
     private static func parseRules(_ tail: [String]) throws(ControlError) -> CLICommand {
@@ -498,9 +489,8 @@ public enum PXSCLI {
                     return fail(error, json: json, environment)
                 }
             }
-        case .on(let file, let allowRemote, let allowHeaders, let allowBody, let autoOff):
+        case .on(let file, let allowRemote, let allowHeaders, let allowBody):
             var arguments: [String: JSONValue] = [:]
-            if let autoOff { arguments["autoOff"] = .string(autoOff.text) }
             if let file {
                 switch environment.readFile(file) {
                 case .success(let data):
@@ -895,12 +885,6 @@ public enum PXSCLI {
         } else if power == PowerState.on.rawValue, status["engine"]?.object == nil {
             // On with no engine: no enabled rule sends anywhere yet.
             line += " · nothing routed"
-        }
-        if let seconds = status["autoOff"]?["remainingSeconds"]?.int {
-            // Rounded up, so a running timer never reads 0m.
-            line += " · auto off in " + AutoOffLength.text(minutes: max(1, (seconds + 59) / 60))
-        } else if status["turnedOffByTimer"]?.bool == true {
-            line += " · turned off by the auto-off timer"
         }
         if let project = status["projectRules"], let path = project["path"]?.string {
             let count = project["rules"]?.array?.count ?? 0

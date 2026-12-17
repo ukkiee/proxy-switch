@@ -4,9 +4,7 @@ import ProxySwitchCore
 extension Controller {
     // MARK: On and off
 
-    /// `autoOff`: the timer to run, replacing the current one when already
-    /// on; nil starts the default from off and leaves a running timer alone.
-    public func turnOn(project source: ProjectRules? = nil, autoOff requested: AutoOffSetting? = nil) async -> Result<ControllerStatus, ControlError> {
+    public func turnOn(project source: ProjectRules? = nil) async -> Result<ControllerStatus, ControlError> {
         await change {
             let wanted = source ?? project
             if power == .on {
@@ -19,10 +17,9 @@ extension Controller {
                         return .failure(error)
                     }
                 }
-                if let requested { armAutoOff(requested) }
                 return .success(snapshot())
             }
-            switch await turnOnNow(project: wanted, autoOff: requested) {
+            switch await turnOnNow(project: wanted) {
             case .success: return .success(snapshot())
             case .failure(let error): return .failure(error)
             }
@@ -91,8 +88,7 @@ extension Controller {
     /// On with no rule that sends anywhere is on with nothing routed: no
     /// engine runs and the system settings stay as they are until a rule
     /// that sends somewhere arrives (`rulesChanged`).
-    /// A success starts the timer `requested` names, else the default.
-    func turnOnNow(project wanted: ProjectRules?, autoOff requested: AutoOffSetting? = nil) async -> Result<Void, ControlError> {
+    func turnOnNow(project wanted: ProjectRules?) async -> Result<Void, ControlError> {
         if certificateChanging { return .failure(Self.certificateChangingError) }
         let effective = ProjectRules.effective(config, wanted)
         let book: RuleBook
@@ -107,12 +103,9 @@ extension Controller {
         let hosts = book.routedHostPatterns
         guard !hosts.isEmpty else {
             setPower(.on)
-            armAutoOff(requested ?? autoOffDefault)
             return .success(())
         }
-        let started = await startEngine(effective, hosts: hosts)
-        if case .success = started { armAutoOff(requested ?? autoOffDefault) }
-        return started
+        return await startEngine(effective, hosts: hosts)
     }
 
     private static let certificateChangingError = ControlError(.certificateChanging,

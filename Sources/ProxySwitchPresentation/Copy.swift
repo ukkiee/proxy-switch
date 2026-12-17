@@ -563,39 +563,6 @@ public enum Copy {
         }
     }
 
-    // MARK: Auto-off
-
-    /// The setting's label and the quick menu's submenu.
-    public static var autoOff: String { t("자동으로 끄기", "Turn off automatically") }
-    public static func autoOffChoice(_ setting: AutoOffSetting) -> String {
-        switch setting {
-        case .never: t("끄지 않음", "Never")
-        case .after(let length): t("\(hoursAndMinutes(length.minutes, short: false)) 뒤", "After \(hoursAndMinutes(length.minutes, short: false))")
-        }
-    }
-    /// `time`: when it turns off, as `AutoOffClock.time` writes it.
-    public static func autoOffRemaining(minutes: Int, at time: String) -> String {
-        t("\(hoursAndMinutes(minutes, short: true)) 뒤 꺼져요 · \(time)", "Turns off in \(hoursAndMinutes(minutes, short: true)) · \(time)")
-    }
-    public static func autoOffDone(at time: String) -> String {
-        t("\(time)에 자동으로 꺼졌어요", "Turned off automatically at \(time)")
-    }
-    /// "1시간 30분", "1 hour 30 minutes"; short English is "1 hr 30 min".
-    static func hoursAndMinutes(_ minutes: Int, short: Bool) -> String {
-        let hours = minutes / 60, rest = minutes % 60
-        var korean: [String] = []
-        var english: [String] = []
-        if hours > 0 {
-            korean.append("\(hours)시간")
-            english.append(short ? "\(hours) hr" : (hours == 1 ? "1 hour" : "\(hours) hours"))
-        }
-        if rest > 0 || hours == 0 {
-            korean.append("\(rest)분")
-            english.append(short ? "\(rest) min" : (rest == 1 ? "1 minute" : "\(rest) minutes"))
-        }
-        return t(korean.joined(separator: " "), english.joined(separator: " "))
-    }
-
     // MARK: Settings
 
     public static var launchAtLogin: String { t("로그인할 때 열기", "Open at login") }

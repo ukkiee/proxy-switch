@@ -150,6 +150,19 @@ import Testing
         #expect(json.out.get.joined().contains("\"kind\" : \"notFound\""))
     }
 
+    /// `on` has no `--for`: it goes the way of any unknown option, before the app is asked.
+    @Test func onForIsAnUnknownOption() async {
+        #expect(!CLIParser.usage.contains("--for"))
+        let rig = Rig()
+        _ = await rig.controller.start()
+        for arguments in [["on", "--for", "2h"], ["on", "--for", "none", "--config", "p.json"]] {
+            let output = Output()
+            #expect(await PXSCLI.run(arguments, environment: environment(rig, output: output, files: ["p.json": "{}"])) == 40)
+            #expect(output.err.get.joined().contains("unknown option: --for"))
+        }
+        #expect(await rig.controller.status().power == .off)
+    }
+
     @Test func onboardingGapExits41() async {
         let rig = Rig(caFiles: false)
         _ = await rig.controller.start()

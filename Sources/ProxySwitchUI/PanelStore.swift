@@ -28,7 +28,6 @@ public protocol PanelActions: AnyObject {
     func clearLog()
     func setLaunchAtLogin(_ on: Bool)
     func setShowRuleCount(_ on: Bool)
-    func setAutoOff(_ setting: AutoOffSetting)
     func setLanguage(_ choice: LanguageChoice)
     func chooseImportFile()
     func confirmImport()
@@ -79,7 +78,6 @@ public struct SettingsState: Equatable, Sendable {
     public var launchAtLogin = false
     public var launchNeedsApproval = false
     public var showRuleCount = false
-    public var autoOff: AutoOffSetting = .never
     /// The settings file's pick, as the Controller last reported it.
     public var language: LanguageChoice = .system
     public var languageFailure: String?
@@ -183,11 +181,6 @@ public final class PanelStore {
         if case .answered(.newer) = updateCheckShown { return true }
         return false
     }
-    /// When the running auto-off timer ends, on the wall clock.
-    public var autoOffEndsAt: Date?
-    /// When the timer turned routing off, until the panel has shown it and
-    /// closed, or routing turns on again.
-    public var autoOffEndedAt: Date?
     public let surface: PanelSurface
     public weak var actions: (any PanelActions)?
 

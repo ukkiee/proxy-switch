@@ -190,7 +190,7 @@ import Testing
         _ = try await rig.controller.phoneOn(port: nil).get()
         _ = await rig.controller.turnOff()
         #expect(await rig.controller.status().phone == nil)
-        _ = try await rig.controller.turnOn(project: nil, autoOff: nil).get()
+        _ = try await rig.controller.turnOn(project: nil).get()
         #expect(await rig.controller.status().phone == nil)
         let live = try #require(rig.launcher.last?.ready?.port)
         #expect(rig.http.phones.get[live] == nil)
