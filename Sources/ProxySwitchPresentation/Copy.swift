@@ -639,7 +639,9 @@ public enum Copy {
     }
     public static var newVersionDownload: String { t("내려받기", "Download") }
     public static var newVersionSkip: String { t("건너뛰기", "Skip") }
-    public static var updateInstall: String { t("설치하고 다시 열기", "Install and Relaunch") }
+    /// Says nothing of the relaunch: the confirmation and the restarting
+    /// stage are where the panel tells it.
+    public static var updateInstall: String { t("업데이트", "Update") }
     /// The settings line with this app's version and the button that checks now.
     public static func appVersion(_ version: String) -> String { t("버전 \(version)", "Version \(version)") }
     public static var checkForUpdates: String { t("업데이트 확인", "Check for Updates") }

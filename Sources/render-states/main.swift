@@ -366,7 +366,7 @@ func allCases() -> [RenderCase] { [
     // A CA in its last days: a calm line with the way to renew; the icon stays as it is.
     RenderCase(name: "06a-certificate-expiring") { panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) },
     RenderCase(name: "06b-certificate-expiring-within-a-day") { panel(Fake.status(.off), certificate: .expiringSoon(daysLeft: 0)) },
-    // A newer release: a calm line with Skip and Install and Relaunch, under every other notice.
+    // A newer release: a calm line with Skip and Update, under every other notice.
     RenderCase(name: "06c-new-version", height: .underCap) { panel(Fake.status(.on)) { store in store.newVersion = Fake.newVersion } },
     // Without a signed disk image in the release: Download opens its page.
     RenderCase(name: "06e-new-version-page-only", height: .underCap) {
