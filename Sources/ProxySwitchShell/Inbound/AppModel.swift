@@ -307,24 +307,45 @@ final class AppModel: PanelActions {
 
     private func quickMenu() -> NSMenu {
         let menu = NSMenu()
-        let on = store.situation.status.power == .on || store.situation.status.power == .turningOn
-        menu.addItem(ClosureMenuItem(title: on ? Copy.turnOff : Copy.turnOn) { [weak self] in self?.setPower(!on) })
-        let autoOff = NSMenuItem(title: Copy.autoOff, action: nil, keyEquivalent: "")
-        let choices = NSMenu()
-        for choice in AutoOffSetting.choices {
-            let item = ClosureMenuItem(title: Copy.autoOffChoice(choice)) { [weak self] in self?.setAutoOff(choice) }
-            item.state = choice == store.settings.autoOff ? .on : .off
-            choices.addItem(item)
+        // The same version the settings line is shown for.
+        for item in QuickMenu.items(power: store.situation.status.power, canCheckForUpdates: store.appVersion != nil) {
+            switch item {
+            case .power(let turnOn):
+                menu.addItem(ClosureMenuItem(title: turnOn ? Copy.turnOn : Copy.turnOff) { [weak self] in self?.setPower(turnOn) })
+            case .autoOff:
+                let autoOff = NSMenuItem(title: Copy.autoOff, action: nil, keyEquivalent: "")
+                let choices = NSMenu()
+                for choice in AutoOffSetting.choices {
+                    let item = ClosureMenuItem(title: Copy.autoOffChoice(choice)) { [weak self] in self?.setAutoOff(choice) }
+                    item.state = choice == store.settings.autoOff ? .on : .off
+                    choices.addItem(item)
+                }
+                autoOff.submenu = choices
+                menu.addItem(autoOff)
+            case .settings:
+                menu.addItem(ClosureMenuItem(title: Copy.settings) { [weak self] in self?.openSettingsFromMenu() })
+            case .checkForUpdates:
+                menu.addItem(ClosureMenuItem(title: Copy.checkForUpdates) { [weak self] in
+                    guard let self, self.openSettingsFromMenu() else { return }
+                    // After the opening: its scheduled check, when due, is already
+                    // in flight and this press takes its answer (UpdateCheckFlight).
+                    self.checkForUpdateNow()
+                })
+            case .separator:
+                menu.addItem(.separator())
+            case .quit:
+                menu.addItem(ClosureMenuItem(title: Copy.quit) { NSApp.terminate(nil) })
+            }
         }
-        autoOff.submenu = choices
-        menu.addItem(autoOff)
-        menu.addItem(ClosureMenuItem(title: Copy.settings) { [weak self] in
-            guard let self, let button = self.statusItem?.button else { return }
-            self.panel?.open(from: button, screen: .settings)
-        })
-        menu.addItem(.separator())
-        menu.addItem(ClosureMenuItem(title: Copy.quit) { NSApp.terminate(nil) })
         return menu
+    }
+
+    /// False when there is no menu-bar button to open the panel from.
+    @discardableResult
+    private func openSettingsFromMenu() -> Bool {
+        guard let button = statusItem?.button else { return false }
+        panel?.open(from: button, screen: .settings)
+        return true
     }
 
     // MARK: PanelActions

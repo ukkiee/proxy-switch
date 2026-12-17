@@ -656,14 +656,17 @@ public enum Copy {
         }
     }
     /// Asked first only while routing or the phone connection is on; the
-    /// relaunch ends both.
+    /// relaunch ends both. The phone's allowed devices live in memory only,
+    /// so a phone gets back in by opening a new QR code. The phone connection
+    /// opens only while the proxy is on, hence the order.
     public static func updateConfirm(proxyOn: Bool, phoneOn: Bool) -> String {
         switch (proxyOn, phoneOn) {
         case (true, true):
-            t("업데이트하면 앱이 다시 열리면서 프록시가 꺼지고, 휴대폰은 다시 짝지어야 해요.",
-              "Updating relaunches the app. The proxy turns off, and your phone needs to be paired again.")
+            t("업데이트하면 앱이 다시 열리면서 프록시와 휴대폰 연결이 꺼져요. 끝나면 둘 다 다시 켜고, 휴대폰 카메라로 새 QR 코드를 열어 주세요.",
+              "Updating relaunches the app and turns off the proxy and the phone connection. Afterwards, turn both on again and open the new QR code with your phone’s camera.")
         case (false, true):
-            t("업데이트하면 앱이 다시 열려서 휴대폰을 다시 짝지어야 해요.", "Updating relaunches the app, so your phone needs to be paired again.")
+            t("업데이트하면 앱이 다시 열리면서 휴대폰 연결이 꺼져요. 끝나면 프록시를 켠 뒤 휴대폰 연결을 다시 켜고, 휴대폰 카메라로 새 QR 코드를 열어 주세요.",
+              "Updating relaunches the app and turns off the phone connection. Afterwards, turn on the proxy, then the phone connection, and open the new QR code with your phone’s camera.")
         default:
             t("업데이트하면 앱이 다시 열리면서 프록시가 꺼져요. 끝나면 다시 켜 주세요.",
               "Updating relaunches the app and turns off the proxy. Turn it on again afterwards.")

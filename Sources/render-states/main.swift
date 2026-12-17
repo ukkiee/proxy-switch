@@ -611,12 +611,42 @@ func allCases() -> [RenderCase] { [
             store.updateCheckShown = .answered(.notChecked)
         }
     },
+    // A newer release found here brings the main screen's install button, without Skip.
     RenderCase(name: "10h-settings-version-newer", height: .underCap) {
         panel(Fake.status(.off)) { store in
             store.openSettings()
             store.settings.cliFolder = "~/.local/bin"
             store.newVersion = Fake.newVersion
             store.updateCheckShown = .answered(.newer(ReleaseVersion(bundleVersion: "3.2.0")!))
+        }
+    },
+    // Routing and the phone on: the same confirmation as the main screen, in settings.
+    RenderCase(name: "10i-settings-update-confirm", height: .underCap) {
+        panel(Fake.phone(Fake.status(.on), devices: [])) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+            store.newVersion = Fake.newVersion
+            store.updateCheckShown = .answered(.newer(ReleaseVersion(bundleVersion: "3.2.0")!))
+            store.confirmingUpdate = true
+        }
+    },
+    // Settings opened again mid-install: the answer is gone, the progress is not.
+    RenderCase(name: "10j-settings-update-downloading", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+            store.newVersion = Fake.newVersion
+            store.updateStage = .downloading
+        }
+    },
+    // Settings opened again mid-install, then the install failed: no answer
+    // is left, yet the reason and Download stay.
+    RenderCase(name: "10k-settings-update-failed", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = "~/.local/bin"
+            store.newVersion = Fake.newVersion
+            store.updateProblem = .stopped(.verify(.signatureInvalid))
         }
     },
     RenderCase(name: "11-settings-no-cli-folder") {

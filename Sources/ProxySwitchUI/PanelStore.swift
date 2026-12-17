@@ -168,6 +168,21 @@ public final class PanelStore {
     public var updateProblem: UpdateProblem?
     /// Installing relaunches the app, which ends routing and the phone connection.
     public var updateNeedsConfirm: Bool { header.isOn || situation.status.phone != nil }
+    /// The settings version line carries the install controls: after its
+    /// check found the release, and while an install runs, waits for its
+    /// confirmation or has failed, which opening settings again does not clear.
+    /// A launch's `notInstalled` came unasked, like an unasked notice, so it
+    /// stays on the main screen.
+    public var settingsShowsUpdate: Bool {
+        // `stopped` is an install that ran and failed. Settings opened again
+        // mid-install has no answer to lean on, so without this the line would
+        // vanish with the progress and leave no reason or Download behind.
+        if case .stopped = updateProblem { return true }
+        guard newVersion != nil else { return false }
+        if updateStage != nil || confirmingUpdate { return true }
+        if case .answered(.newer) = updateCheckShown { return true }
+        return false
+    }
     /// When the running auto-off timer ends, on the wall clock.
     public var autoOffEndsAt: Date?
     /// When the timer turned routing off, until the panel has shown it and
