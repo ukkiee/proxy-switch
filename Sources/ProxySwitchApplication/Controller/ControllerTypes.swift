@@ -205,11 +205,6 @@ public struct ControllerStatus: Equatable, Sendable {
     /// true while a change (turning on, a rule edit) is still running, so
     /// the rest is the last known state. nil elsewhere.
     public var changeInProgress: Bool?
-    /// The auto-off timer while one runs.
-    public var autoOff: AutoOffStatus?
-    /// The last change of power was the timer turning routing off; false
-    /// again from the next change of power.
-    public var turnedOffByTimer: Bool
     /// The phone connection while it is on.
     public var phone: PhoneStatus?
     /// Why the phone connection closed on its own, until it is turned on or off again.
@@ -218,8 +213,7 @@ public struct ControllerStatus: Equatable, Sendable {
     public var language: LanguageChoice
 
     public init(power: PowerState, problem: Problem? = nil, engine: EngineInfo? = nil, rules: [Rule], projectRules: ProjectRules? = nil,
-                configIssue: ConfigIssue? = nil, notices: [Notice] = [], revision: Int = 0, autoOff: AutoOffStatus? = nil,
-                turnedOffByTimer: Bool = false, phone: PhoneStatus? = nil, phoneEnded: PhoneEnd? = nil,
+                configIssue: ConfigIssue? = nil, notices: [Notice] = [], revision: Int = 0, phone: PhoneStatus? = nil, phoneEnded: PhoneEnd? = nil,
                 language: LanguageChoice = .system) {
         self.language = language
         self.phone = phone
@@ -232,8 +226,6 @@ public struct ControllerStatus: Equatable, Sendable {
         self.projectRules = projectRules
         self.configIssue = configIssue
         self.notices = notices
-        self.autoOff = autoOff
-        self.turnedOffByTimer = turnedOffByTimer
     }
 
     public var json: JSONValue {
@@ -247,10 +239,6 @@ public struct ControllerStatus: Equatable, Sendable {
         object["engine"] = engine.map { JSONValue(encoding: $0) } ?? .null
         object["configIssue"] = configIssue.map { JSONValue(encoding: $0) } ?? .null
         if let changeInProgress { object["changeInProgress"] = .bool(changeInProgress) }
-        object["autoOff"] = autoOff.map {
-            .object(["lengthMinutes": .int($0.length.minutes), "remainingSeconds": .int($0.remainingSeconds)])
-        } ?? .null
-        object["turnedOffByTimer"] = .bool(turnedOffByTimer)
         object["phone"] = phone?.json ?? .null
         object["phoneEnded"] = phoneEnded.map { .string($0.rawValue) } ?? .null
         object["projectRules"] = projectRules.map {

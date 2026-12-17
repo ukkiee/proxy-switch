@@ -367,17 +367,16 @@ struct MainScreen: View {
     }
 }
 
-/// The problem, the settings file's trouble, project rules, the auto-off
-/// timer, the certificate's coming end, a failed action and a newer release, above the rules. Scrolls past
+/// The problem, the settings file's trouble, project rules, the phone
+/// connection, the certificate's coming end, a failed action and a newer release, above the rules. Scrolls past
 /// `PanelLook.noticesMaxHeight`.
 struct NoticesView: View {
     @Bindable var store: PanelStore
 
     var body: some View {
         let header = store.header
-        let timerEndsAt = header.isOn ? store.autoOffEndsAt : nil
         if header.problem != nil || header.configIssue != nil || header.projectLine != nil || header.phoneLine != nil || store.actionFailure != nil
-            || timerEndsAt != nil || store.autoOffEndedAt != nil || header.certificateExpiryLine != nil || store.newVersion != nil
+            || header.certificateExpiryLine != nil || store.newVersion != nil
             || store.updateProblem != nil {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -400,24 +399,6 @@ struct NoticesView: View {
                         Label(phone, systemImage: store.situation.status.phone == nil ? "iphone.slash" : "iphone.radiowaves.left.and.right")
                             .font(.caption)
                             .foregroundStyle(store.situation.status.phone == nil ? Color.orange : Color.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let endsAt = timerEndsAt {
-                        // Redrawn once a minute while shown, on the second the
-                        // rounded-up count changes: the schedule starts the
-                        // longest timer's whole minutes before the deadline.
-                        TimelineView(.periodic(from: endsAt.addingTimeInterval(-Double(AutoOffLength.range.upperBound * 60)), by: 60)) { context in
-                            Label(Copy.autoOffRemaining(minutes: AutoOffClock.minutesLeft(until: endsAt, now: context.date),
-                                                        at: AutoOffClock.time(endsAt)), systemImage: "timer")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    if let endedAt = store.autoOffEndedAt {
-                        Label(Copy.autoOffDone(at: AutoOffClock.time(endedAt)), systemImage: "timer")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let expiry = header.certificateExpiryLine {

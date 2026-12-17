@@ -33,8 +33,6 @@ final class AppModel: PanelActions {
     private var certificateTimer: Timer?
     private let logFollower = RequestLogFollower()
     private var wakeObserver: NSObjectProtocol?
-    /// The Controller-clock deadline `store.autoOffEndsAt` was worked out from.
-    private var autoOffDeadline: Duration?
     /// Nil when the app has no version to compare (a bare `swift build`): nothing is sent then.
     private let updateCheck: UpdateCheckFlight?
     private let appVersion: ReleaseVersion?
@@ -45,8 +43,6 @@ final class AppModel: PanelActions {
     private var installing: Task<Void, Never>?
 
     private static let showRuleCountKey = "showRuleCount"
-    /// Minutes, absent for never.
-    private static let autoOffMinutesKey = "autoOffMinutes"
     static let onboardingFinishedKey = "onboardingFinished"
     /// How often the keychain is read again, to notice trust going away.
     private static let certificateInterval: TimeInterval = 60
@@ -78,8 +74,6 @@ final class AppModel: PanelActions {
         store.appVersion = version
         updateCheck?.finished = { [weak self] answer in self?.updateCheckFinished(answer) }
         store.settings.showRuleCount = defaults.bool(forKey: Self.showRuleCountKey)
-        // Only the app writes it; a value it would not write reads as never.
-        store.settings.autoOff = (defaults.object(forKey: Self.autoOffMinutesKey) as? Int).flatMap(AutoOffLength.init(minutes:)).map(AutoOffSetting.after) ?? .never
         showNewVersion()
         if case .notInstalled(let pending) = UpdateAftermath.after(pending: updateInstall.load(), current: version) {
             store.updateProblem = .notInstalled(pending)
@@ -106,10 +100,7 @@ final class AppModel: PanelActions {
         self.panel = panel
         render()
 
-        let autoOff = store.settings.autoOff
         Task {
-            // Before start(), so a `pxs on` waiting for the start finds it.
-            await controller.setAutoOffDefault(autoOff)
             _ = await controller.start()
             refreshCertificate()
             for await status in await controller.updates() {
@@ -172,32 +163,12 @@ final class AppModel: PanelActions {
         let current = AppSituation(status: status, certificate: certificate, localServersDown: localWatch.down(rules: rules))
         // Counts end with the on period; a later one must not show them.
         if status.power != .on { store.ruleHits = nil }
-        noteAutoOff(status, previous: previous.status)
         followLanguage(status.language)
         for alert in AlertPicker.alerts(from: previous, to: current, removingCertificate: removingCertificate) {
             notifier.post(alert)
         }
         store.situation = current
         render()
-    }
-
-    /// The timer on the wall clock. Statuses arrive as they are made, so the
-    /// time left in one, added to now, is the deadline; it is worked out once per timer.
-    private func noteAutoOff(_ status: ControllerStatus, previous: ControllerStatus) {
-        if let timer = status.autoOff {
-            if timer.deadline != autoOffDeadline {
-                autoOffDeadline = timer.deadline
-                store.autoOffEndsAt = Date().addingTimeInterval(Double(timer.remainingSeconds))
-            }
-        } else {
-            autoOffDeadline = nil
-            store.autoOffEndsAt = nil
-        }
-        if !status.turnedOffByTimer {
-            store.autoOffEndedAt = nil
-        } else if !previous.turnedOffByTimer {
-            store.autoOffEndedAt = Date()
-        }
     }
 
     /// Before anything is worded for this status: its notifications included.
@@ -247,8 +218,6 @@ final class AppModel: PanelActions {
         }
         store.reachAnswers = [:]
         store.actionFailure = nil
-        // Shown while the panel was open: told once.
-        store.autoOffEndedAt = nil
         store.navigation.panelClosed()
         store.confirmingExport = false
         store.confirmingCertificateRemoval = false
@@ -312,16 +281,6 @@ final class AppModel: PanelActions {
             switch item {
             case .power(let turnOn):
                 menu.addItem(ClosureMenuItem(title: turnOn ? Copy.turnOn : Copy.turnOff) { [weak self] in self?.setPower(turnOn) })
-            case .autoOff:
-                let autoOff = NSMenuItem(title: Copy.autoOff, action: nil, keyEquivalent: "")
-                let choices = NSMenu()
-                for choice in AutoOffSetting.choices {
-                    let item = ClosureMenuItem(title: Copy.autoOffChoice(choice)) { [weak self] in self?.setAutoOff(choice) }
-                    item.state = choice == store.settings.autoOff ? .on : .off
-                    choices.addItem(item)
-                }
-                autoOff.submenu = choices
-                menu.addItem(autoOff)
             case .settings:
                 menu.addItem(ClosureMenuItem(title: Copy.settings) { [weak self] in self?.openSettingsFromMenu() })
             case .checkForUpdates:
@@ -681,16 +640,6 @@ final class AppModel: PanelActions {
         defaults.set(on, forKey: Self.showRuleCountKey)
         store.settings.showRuleCount = on
         render()
-    }
-
-    /// Kept for the next start too. While on, the running timer is replaced from now.
-    func setAutoOff(_ setting: AutoOffSetting) {
-        switch setting {
-        case .never: defaults.removeObject(forKey: Self.autoOffMinutesKey)
-        case .after(let length): defaults.set(length.minutes, forKey: Self.autoOffMinutesKey)
-        }
-        store.settings.autoOff = setting
-        Task { await controller.setAutoOffDefault(setting) }
     }
 
     func setLanguage(_ choice: LanguageChoice) {
