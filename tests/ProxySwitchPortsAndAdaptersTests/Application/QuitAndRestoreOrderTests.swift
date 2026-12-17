@@ -21,9 +21,7 @@ import Testing
     }
 
     func temporaryPaths() throws -> ControlPaths {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pxs-order-" + UUID().uuidString.prefix(8)).path
-        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-        return ControlPaths(directory: directory)
+        ControlPaths(directory: shortTemporaryFolder(prefix: "pxs-order-"))
     }
 
     static func routes(_ call: [String]) -> Bool {

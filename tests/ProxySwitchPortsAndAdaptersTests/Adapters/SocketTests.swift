@@ -4,12 +4,35 @@ import Testing
 @testable import ProxySwitchAdapters
 @testable import ProxySwitchApplication
 
-/// A fresh short folder: a socket path must fit in 104 bytes.
-func shortTemporaryFolder() -> String {
+/// The folders the tests made under the temporary directory. Nothing that asks
+/// for one says when it is done with it, so they are removed as the test
+/// process exits.
+final class TemporaryFolders: @unchecked Sendable {
+    static let shared = TemporaryFolders()
+    private let lock = NSLock()
+    private var paths: [String] = []
+
+    private init() {
+        atexit { TemporaryFolders.shared.removeAll() }
+    }
+
+    func add(_ path: String) {
+        lock.withLock { paths.append(path) }
+    }
+
+    private func removeAll() {
+        let made = lock.withLock { () -> [String] in defer { paths = [] }; return paths }
+        for path in made { try? FileManager.default.removeItem(atPath: path) }
+    }
+}
+
+/// A fresh short folder, removed when the tests end: a socket path must fit in 104 bytes.
+func shortTemporaryFolder(prefix: String = "pxs-") -> String {
     let base = FileManager.default.temporaryDirectory.path
     let root = base.utf8.count < 60 ? base : "/tmp"
-    let path = root + "/pxs-" + UUID().uuidString.prefix(8)
+    let path = root + "/" + prefix + UUID().uuidString.prefix(8)
     mkdir(path, 0o700)
+    TemporaryFolders.shared.add(path)
     return path
 }
 
