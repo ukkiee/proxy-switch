@@ -9,6 +9,8 @@ final class StatusItemController: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var pulse: Timer?
     private var shown: IconState?
+    /// The look and badge the button's image was last drawn for.
+    private var drawn: (look: IconLook, badge: Bool)?
     var onLeftClick: ((NSStatusBarButton) -> Void)?
     var menu: (() -> NSMenu)?
 
@@ -28,15 +30,18 @@ final class StatusItemController: NSObject {
     var button: NSStatusBarButton? { item.button }
     var window: NSWindow? { item.button?.window }
 
-    func render(state: IconState, title: String?) {
+    func render(state: IconState, updateAvailable: Bool, title: String?) {
         guard let button = item.button else { return }
         let look = IconLooks.look(state)
-        button.image = MenuBarIcon.image(look)
+        if drawn?.look != look || drawn?.badge != updateAvailable {
+            drawn = (look, updateAvailable)
+            button.image = MenuBarIcon.image(look, updateBadge: updateAvailable)
+        }
         button.attributedTitle = NSAttributedString(string: title ?? "", attributes: [
             .font: NSFont.menuBarFont(ofSize: 0),
             .baselineOffset: Self.titleBaselineOffset,
         ])
-        button.setAccessibilityLabel(IconLooks.accessibilityLabel(state))
+        button.setAccessibilityLabel(IconLooks.accessibilityLabel(state, updateAvailable: updateAvailable))
         guard state != shown else { return }
         shown = state
         pulse?.invalidate()

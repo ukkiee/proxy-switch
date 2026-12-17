@@ -38,7 +38,7 @@ import Testing
     }
 
     @Test func theMenuBarIconIsNamedInBothLanguages() {
-        Self.check { IconState.allCases.map(IconLooks.accessibilityLabel) }
+        Self.check { IconState.allCases.flatMap { state in [false, true].map { IconLooks.accessibilityLabel(state, updateAvailable: $0) } } }
     }
 
     @Test func notificationsAreWordedInBothLanguages() {

@@ -39,8 +39,8 @@ public enum IconLooks {
         }
     }
 
-    public static func accessibilityLabel(_ state: IconState) -> String {
-        Copy.iconLabel(state)
+    public static func accessibilityLabel(_ state: IconState, updateAvailable: Bool) -> String {
+        updateAvailable ? Copy.iconLabel(state) + ", " + Copy.iconLabelUpdate : Copy.iconLabel(state)
     }
 
     /// What the menu bar and the panel header show for `state`.

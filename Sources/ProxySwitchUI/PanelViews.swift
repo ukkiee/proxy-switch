@@ -420,7 +420,7 @@ struct NoticesView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     // Last: news about the app itself waits behind anything about routing.
-                    UpdateNoticeLines(store: store, offersSkip: true)
+                    UpdateNoticeLines(store: store)
                 }
                 .labelStyle(NoticeLabelStyle())
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -432,23 +432,23 @@ struct NoticesView: View {
     }
 }
 
-/// The new-version line, its confirmation and a failed install's line. The
-/// main screen's notices and the settings version line draw this one view,
-/// so an install from either asks, shows its progress and fails the same way.
+/// The main screen's new-version line, its confirmation and a failed
+/// install's line. Its words and buttons come from the store
+/// (`updateNoticeText`, `updateOffer`) as the settings version line's do,
+/// and both draw `UpdateConfirmBox`, so an install from either asks, shows
+/// its progress and fails the same way.
 struct UpdateNoticeLines: View {
     @Bindable var store: PanelStore
-    /// Skip belongs to the notice that came unasked; settings leaves it out.
-    let offersSkip: Bool
 
     var body: some View {
-        if let release = store.newVersion {
-            let version = release.version.description
+        if store.newVersion != nil {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Label(store.updateStage.map { Copy.updateStage($0, version: version) } ?? Copy.newVersion(version),
-                      systemImage: "arrow.down.circle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let text = store.updateNoticeText {
+                    Label(text, systemImage: "arrow.down.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 0)
                 // One set of buttons at a time: the confirmation brings its own,
                 // and a running install takes none.
@@ -456,38 +456,17 @@ struct UpdateNoticeLines: View {
                     ProgressView()
                         .controlSize(.mini)
                         .accessibilityHidden(true)
-                } else if !store.confirmingUpdate {
-                    if offersSkip {
-                        Button(Copy.newVersionSkip) { store.actions?.skipNewVersion() }
-                            .font(.caption)
-                            .controlSize(.small)
-                    }
-                    if release.package != nil, store.updateProblem == nil {
-                        Button(Copy.updateInstall) { store.actions?.installUpdate() }
-                            .font(.caption)
-                            .controlSize(.small)
-                    } else {
-                        Button(Copy.newVersionDownload) { store.actions?.openReleasePage() }
-                            .font(.caption)
-                            .controlSize(.small)
-                    }
+                } else if let offer = store.updateOffer {
+                    Button(Copy.newVersionSkip) { store.actions?.skipNewVersion() }
+                        .font(.caption)
+                        .controlSize(.small)
+                    Button(offer.title) { store.take(offer) }
+                        .font(.caption)
+                        .controlSize(.small)
                 }
             }
             if store.confirmingUpdate {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(Copy.updateConfirm(proxyOn: store.header.isOn, phoneOn: store.situation.status.phone != nil))
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Button(Copy.cancel) { store.actions?.cancelUpdate() }
-                        Button(Copy.updateInstall) { store.actions?.installUpdate() }
-                            .buttonStyle(PanelButtonStyle(prominent: true))
-                    }
-                    .controlSize(.small)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                UpdateConfirmBox(store: store)
             }
         }
         if let problem = store.updateProblem {
@@ -504,6 +483,38 @@ struct UpdateNoticeLines: View {
                         .controlSize(.small)
                 }
             }
+        }
+    }
+}
+
+/// The question an install asks first while routing or the phone connection
+/// is on (`PanelStore.updateNeedsConfirm`), the same on both screens.
+struct UpdateConfirmBox: View {
+    @Bindable var store: PanelStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(Copy.updateConfirm(proxyOn: store.header.isOn, phoneOn: store.situation.status.phone != nil))
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(Copy.cancel) { store.actions?.cancelUpdate() }
+                Button(Copy.updateInstall) { store.actions?.installUpdate() }
+                    .buttonStyle(PanelButtonStyle(prominent: true))
+            }
+            .controlSize(.small)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+extension PanelStore {
+    func take(_ offer: UpdateOffer) {
+        switch offer {
+        case .install: actions?.installUpdate()
+        case .download: actions?.openReleasePage()
         }
     }
 }
@@ -538,7 +549,7 @@ struct HeaderView: View {
                 .foregroundStyle(look.tint == .menuBar ? iconColor(look) : .white, iconColor(look))
                 .symbolEffect(.pulse, isActive: look.animates)
                 .frame(width: 24)
-                .accessibilityLabel(Text(IconLooks.accessibilityLabel(icon)))
+                .accessibilityLabel(Text(IconLooks.accessibilityLabel(icon, updateAvailable: false)))
             Text(Copy.appName)
                 .font(.system(size: 15, weight: .semibold))
             Spacer()

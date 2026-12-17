@@ -359,7 +359,7 @@ func allCases() -> [RenderCase] { [
     // A CA in its last days: a calm line with the way to renew; the icon stays as it is.
     RenderCase(name: "06a-certificate-expiring") { panel(Fake.status(.on), certificate: .expiringSoon(daysLeft: 12)) },
     RenderCase(name: "06b-certificate-expiring-within-a-day") { panel(Fake.status(.off), certificate: .expiringSoon(daysLeft: 0)) },
-    // A newer release: a calm line with Skip and Update, under every other notice.
+    // A newer release: Skip and the Update button that names the version, under every other notice.
     RenderCase(name: "06c-new-version", height: .underCap) { panel(Fake.status(.on)) { store in store.newVersion = Fake.newVersion } },
     // Without a signed disk image in the release: Download opens its page.
     RenderCase(name: "06e-new-version-page-only", height: .underCap) {
@@ -603,7 +603,7 @@ func allCases() -> [RenderCase] { [
             store.updateCheckShown = .answered(.notChecked)
         }
     },
-    // A newer release found here brings the main screen's install button, without Skip.
+    // A newer release found here turns the line's one button into its install, without Skip.
     RenderCase(name: "10h-settings-version-newer", height: .underCap) {
         panel(Fake.status(.off)) { store in
             store.openSettings()
@@ -912,13 +912,16 @@ final class FixedScaleWindow: NSWindow {
 /// Every scale a Mac draws the panel at: a height check holds at each.
 let checkedScales: [CGFloat] = [2, 1]
 
-/// Each icon state on a strip in the menu bar's colour. A template image is
-/// tinted here the way the menu bar tints it.
+/// Each icon state on a strip in the menu bar's colour: a row as it is, a
+/// row with the update badge, and the badged row on the pressed item's
+/// highlight. A template image is tinted here the way the menu bar tints it.
+/// `scale` is pixels per point; the large copy is for looking at the badge.
 @MainActor
-func renderIcons(_ scheme: ColorScheme, to path: String) throws {
+func renderIcons(_ scheme: ColorScheme, scale: CGFloat, to path: String) throws {
     let cell = NSSize(width: 44, height: 24)
-    let size = NSSize(width: cell.width * CGFloat(IconState.allCases.count), height: cell.height)
-    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8,
+    let rows: [(badge: Bool, pressed: Bool)] = [(false, false), (true, false), (true, true)]
+    let size = NSSize(width: cell.width * CGFloat(IconState.allCases.count), height: cell.height * CGFloat(rows.count))
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     bitmap.size = size
     NSGraphicsContext.saveGraphicsState()
@@ -926,12 +929,20 @@ func renderIcons(_ scheme: ColorScheme, to path: String) throws {
     NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
         (scheme == .dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.91, alpha: 1)).setFill()
         NSRect(origin: .zero, size: size).fill()
-        for (index, state) in IconState.allCases.enumerated() {
-            let look = IconLooks.look(state)
-            guard let image = MenuBarIcon.image(look) else { continue }
-            let drawn = look.tint == .menuBar ? tinted(image, scheme == .dark ? .white : .black) : image
-            let origin = NSPoint(x: CGFloat(index) * cell.width + (cell.width - image.size.width) / 2, y: (cell.height - image.size.height) / 2)
-            drawn.draw(at: origin, from: .zero, operation: .sourceOver, fraction: look.dimmed ? MenuBarIcon.dimmedAlpha : 1)
+        for (row, kind) in rows.enumerated() {
+            let y = size.height - CGFloat(row + 1) * cell.height
+            for (index, state) in IconState.allCases.enumerated() {
+                let look = IconLooks.look(state)
+                guard let image = MenuBarIcon.image(look, updateBadge: kind.badge) else { continue }
+                let x = CGFloat(index) * cell.width
+                if kind.pressed {
+                    (scheme == .dark ? NSColor(white: 1, alpha: 0.25) : NSColor(white: 0, alpha: 0.12)).setFill()
+                    NSBezierPath(roundedRect: NSRect(x: x + 6, y: y + 1, width: cell.width - 12, height: cell.height - 2), xRadius: 5, yRadius: 5).fill()
+                }
+                let drawn = look.tint == .menuBar ? tinted(image, scheme == .dark ? .white : .black) : image
+                let origin = NSPoint(x: x + (cell.width - image.size.width) / 2, y: y + (cell.height - image.size.height) / 2)
+                drawn.draw(at: origin, from: .zero, operation: .sourceOver, fraction: look.dimmed ? MenuBarIcon.dimmedAlpha : 1)
+            }
         }
     }
     NSGraphicsContext.restoreGraphicsState()
@@ -957,8 +968,10 @@ try Language.$bound.withValue(language) { try MainActor.assumeIsolated {
     NSApp.setActivationPolicy(.prohibited)
     // A misspelt symbol draws nothing at all; the table is checked here.
     let missing = IconState.allCases.map { IconLooks.look($0).symbol }.filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil }
-    guard missing.isEmpty else {
-        FileHandle.standardError.write(Data("render-states: no SF Symbol named \(missing)\n".utf8))
+    // The badge's symbol is inside MenuBarIcon: an image that comes back nil names it.
+    let badgeMissing = IconState.allCases.filter { MenuBarIcon.image(IconLooks.look($0), updateBadge: true) == nil }
+    guard missing.isEmpty, badgeMissing.isEmpty else {
+        FileHandle.standardError.write(Data("render-states: no SF Symbol named \(missing), or no update badge for \(badgeMissing)\n".utf8))
         exit(1)
     }
     for item in allCases() {
@@ -981,8 +994,10 @@ try Language.$bound.withValue(language) { try MainActor.assumeIsolated {
         }
     }
     for (scheme, suffix) in [(ColorScheme.dark, "dark"), (.light, "light")] {
-        let path = (folder as NSString).appendingPathComponent("00-menu-bar-icons-" + suffix + ".png")
-        try renderIcons(scheme, to: path)
-        print(path)
+        for (scale, name) in [(CGFloat(2), "00-menu-bar-icons-"), (8, "00-menu-bar-icons-large-")] {
+            let path = (folder as NSString).appendingPathComponent(name + suffix + ".png")
+            try renderIcons(scheme, scale: scale, to: path)
+            print(path)
+        }
     }
 } }

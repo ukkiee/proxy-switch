@@ -185,7 +185,8 @@ final class AppModel: PanelActions {
     }
 
     private func render() {
-        statusItem?.render(state: IconLooks.shown(store.situation.iconState, pendingPower: store.pendingPower), title: store.situation.menuBarTitle(showRuleCount: store.settings.showRuleCount))
+        statusItem?.render(state: IconLooks.shown(store.situation.iconState, pendingPower: store.pendingPower), updateAvailable: store.showsUpdateBadge,
+                          title: store.situation.menuBarTitle(showRuleCount: store.settings.showRuleCount))
     }
 
     // MARK: Panel
@@ -556,6 +557,8 @@ final class AppModel: PanelActions {
     private func showNewVersion() {
         store.newVersion = appVersion.flatMap { updateRecord.load().notice(current: $0) }
         if store.newVersion == nil { store.confirmingUpdate = false }
+        // The badge follows the notice; nothing else redraws the icon for it.
+        render()
     }
 
     func openReleasePage() {
