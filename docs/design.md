@@ -26,7 +26,7 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
 
 - **PAC로 규칙 호스트만 가로챈다.** 엔진이 자기 포트에서 PAC를 내주고, 켤 때마다 URL을 바꾼다(브라우저의 PAC 캐시를 피하려는 것)
 - **VPN을 포함한 모든 네트워크 서비스에 같은 값을 쓴다.** 이 Mac에서 실측해 보니 VPN 서비스에 쓴 값만 적용됐다
-- **Helper와 관리자 암호가 없다.** `networksetup` 을 사용자 권한으로 쓴다
+- **Helper가 없고, 관리자 암호는 `pxs` 를 `/usr/local/bin` 에 둘 때만 묻는다.** `networksetup` 은 사용자 권한으로 쓴다. 암호를 묻는 조건은 8장의 `pxs` 설치 항목에 있다
 - **"켜짐"은 실제 통과 확인 뒤에만 표시한다.** 설정을 쓴 뒤 확인 요청이 엔진에 도착해야 한다
 - 안전장치: 켜기 전 원래 값을 기록한다. 지금 값이 우리가 쓴 값일 때만 되돌린다. 다음 실행과 `pxs restore` 에서 못 되돌린 설정을 찾는다
 - 네트워크가 바뀌거나 잠자기에서 깨어나면 다시 쓰고 통과 확인을 한 번 더 한다. 이전 앱 수준의 오탐 필터는 넣지 않는다
@@ -282,7 +282,12 @@ https 사이트로 가는 요청을 로컬 dev 서버로 돌려 주는 macOS 메
   - 규칙이 없으면 제목, 예시 규칙 버튼, 추가 버튼을 보여 준다
 - **휴대폰 연결 화면**은 설정의 "휴대폰 연결" 줄(상태와 열기 버튼)에서 들어간다. 머리 오른쪽에 켜기 스위치가 있다. 열린 동안: 1. QR 코드(CoreImage `CIQRCodeGenerator`, 새 의존성 없음)와 "한 번만 쓸 수 있고 10분 뒤 만료돼요"·새 코드 버튼, 2. 인증서 설치·신뢰(iPhone, Android 한 줄씩), 3. Wi-Fi 프록시 자동에 넣을 PAC 주소와 복사, 방화벽·프로필 지우기 한 줄, 켜진 와일드카드 실서버 유지 규칙이 있으면 그 호스트를 적은 주황 경고, 연결된 기기와 끊기(기기 줄은 종류(모델)를 앞에, 주소를 작은 회색 글자로 두고, 긴 모델은 줄 끝에서 잘린다. 아이콘은 iPad 는 `ipad`, Android 는 `smartphone`, 그 밖은 `iphone`. render-states `19d-phone-device-kinds`), 맨 아래 공용 Wi-Fi 경고. 켜면 코드를 바로 만들고, 화면을 열 때 코드가 없으면 새로 만든다. 켜져 있으면 첫 화면 알림 자리에 "휴대폰 연결 켜짐 · 기기 N대" 줄이 보이고, 스스로 닫혔으면 그 이유가 주황색으로 같은 자리에 남는다. 가장 긴 화면(기기 둘, 실패 줄, 와일드카드 경고)이 한국어 618, 영어 631 높이로 최대 높이 안에 든다(render-states `19a-phone-on`)
 - **온보딩은 별도 창이다**(인증 창이 뜨면 패널이 닫히기 때문). 세 단계: 소개, 인증서 생성·승인(필수), `pxs` 설치(건너뛸 수 있음). 끝에서 알림 허용을 묻는다
-- `pxs` 설치는 관리자 암호 없이 PATH에 있는 사용자 폴더에 바로가기를 만든다. 없으면 셸 설정에 넣을 한 줄을 보여 주고, 셸 설정 파일은 고치지 않는다
+- **`pxs` 설치는 보통 암호 없이, 사용자의 PATH 에 있고 쓸 수 있는 폴더에 `pxs`·`proxy-switch` 바로가기를 만든다.** 후보는 이 순서다: `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/bin`(`CLIInstaller.candidateFolders`). 셸 설정 파일은 고치지 않는다. `pxs` 를 쓸 때는 암호가 필요 없다
+  - **PATH 원천:** 앱 프로세스의 PATH 를 먼저 본다. Finder·Dock·로그인 항목으로 연 앱은 launchd 기본값 `/usr/bin:/bin:/usr/sbin:/sbin` 만 받아 후보가 하나도 없다. 그래서 앱 PATH 에 쓸 수 있는 후보가 없을 때만, 설치 버튼을 누른 그때(앱 시작 때가 아니라) 로그인 셸(사용자 DB 의 셸, 없거나 실행할 수 없으면 `/bin/zsh`)을 `-l -i -c` 로 돌려 PATH 를 읽어 더한다. 표준 입력은 `/dev/null`, 마감은 5초다(`LoginShellPATHReader`). 시작 파일이 찍는 잡음은 무시하고 표식 줄 바로 다음 줄을 PATH 로 읽는다. 시간 초과·0 아닌 종료·표식 없음이면 `/etc/paths` 와 `/etc/paths.d` 의 파일들에 적힌 폴더를 대신 더한다
+  - **암호로 설치:** 쓸 수 있는 후보가 없고 `/usr/local/bin` 이 그 PATH 에 있으면 시스템 암호 창을 한 번 띄워 거기에 만든다(폴더가 없으면 만든다). path_helper 는 `/etc/paths` 의 `/usr/local/bin` 을 폴더가 없어도 모든 로그인 셸 PATH 에 넣으므로, 이미 열린 zsh·bash 터미널도 바로 찾는다. `/usr/bin/osascript` 의 `do shell script … with administrator privileges` 로 `/bin/mkdir -p` 와 `/bin/ln -s` 만 돌린다(`PasswordLinkRunner`). 경로는 스크립트 글자에 넣지 않고 인자로 넘겨 `quoted form of` 로 인용한다. 있는 이름은 건드리지 않고, 끝난 뒤 폴더를 다시 읽어 만든 것·남의 것·실패를 가른다. 만들 이름이 없으면 암호 창을 띄우지 않는다. 암호 창을 닫으면(오류 -128) 아무것도 바꾸지 않고 취소했다고 알린다. 암호 입력을 기다리는 마감은 5분이다
+  - **둘 다 없으면** 셸 설정에 넣을 한 줄을 보여 준다
+  - **제거**는 이 앱 번들을 가리키는 바로가기만 지운다. 쓸 수 있는 폴더의 것은 암호 없이, 쓸 수 없는 폴더의 것은 암호 창 한 번으로 지운다. 암호로 지울 때도 스크립트 안에서 심볼릭 링크인지 확인한 뒤 지운다. 취소하면 남겨 두고 그렇다고 알린다
+  - 설치·제거는 기다리는 동안 버튼을 막고 "설치하는 중…"·"제거하는 중…"을 보인다. 암호 창을 누르는 것도 패널 바깥 누름이라, 설정 패널은 설치·제거가 끝날 때까지 바깥을 눌러도 닫히지 않는다(`PanelController.holdOpen`). 장면은 render-states `11a-settings-cli-installing`, `11b-settings-cli-install-canceled`, `11c-settings-cli-password-folder`, `11d-settings-cli-uninstalling`, `11e-settings-cli-uninstall-canceled`, `17a-onboarding-cli-working`, `17b-onboarding-cli-canceled`, `17c-onboarding-cli-password-folder` 이다
 - **알림은 셋뿐이다:** 엔진이 죽어 복원함, 못 되돌린 설정 발견, 인증서 신뢰 소실
 
 ### 새 버전 알림

@@ -14,6 +14,19 @@ public struct LocalLinkFileSystem: LinkFileSystem {
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue && access(path, W_OK) == 0
     }
 
+    public func isExecutableFile(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue && access(path, X_OK) == 0
+    }
+
+    public func text(ofFile path: String) -> String? {
+        try? String(contentsOfFile: path, encoding: .utf8)
+    }
+
+    public func fileNames(inFolder path: String) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
+    }
+
     public func entry(at path: String) -> LinkEntry {
         var info = stat()
         guard lstat(path, &info) == 0 else { return errno == ENOENT ? .absent : .other }
@@ -39,6 +52,16 @@ public struct LocalLinkFileSystem: LinkFileSystem {
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         else { return nil }
         return plist["CFBundleIdentifier"] as? String
+    }
+}
+
+public enum UserDatabase {
+    /// This user's login shell as the user database records it (what Terminal
+    /// starts); nil when it names none.
+    public static func loginShell() -> String? {
+        guard let entry = getpwuid(getuid()), let shell = entry.pointee.pw_shell else { return nil }
+        let path = String(cString: shell)
+        return path.isEmpty ? nil : path
     }
 }
 

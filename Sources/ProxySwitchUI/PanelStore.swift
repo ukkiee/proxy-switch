@@ -82,6 +82,8 @@ public struct SettingsState: Equatable, Sendable {
     public var language: LanguageChoice = .system
     public var languageFailure: String?
     public var cliFolder: String?
+    /// Set while an install or uninstall runs; its buttons wait.
+    public var cliWork: CLIWork?
     public var cliMessage: String?
     public var cliShellLine: String?
     public var exportMessage: String?
@@ -372,8 +374,18 @@ public enum OnboardingCertificatePhase: Equatable, Sendable {
     case done
 }
 
+/// What the settings' pxs line is doing, for its progress words.
+public enum CLIWork: Equatable, Sendable {
+    case installing
+    case uninstalling
+}
+
 public enum OnboardingCLIPhase: Equatable, Sendable {
     case idle
+    /// Running, through a password prompt when one is needed.
+    case working
+    /// The password prompt was closed: nothing was installed.
+    case canceled
     case installed(String)
     /// Some names were left alone or failed; the words say which.
     case partial(String)

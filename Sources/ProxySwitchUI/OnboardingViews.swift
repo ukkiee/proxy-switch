@@ -137,6 +137,16 @@ public struct OnboardingView: View {
             switch store.cli {
             case .idle:
                 EmptyView()
+            case .working:
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(Copy.cliInstalling)
+                        .foregroundStyle(.secondary)
+                }
+            case .canceled:
+                Label(Copy.cliInstallCanceled, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             case .installed(let folder):
                 Label(Copy.cliInstalled(folder), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             case .partial(let message):
@@ -182,12 +192,16 @@ public struct OnboardingView: View {
                         .keyboardShortcut(.defaultAction)
                 }
             case .cli:
-                if store.cli == .idle {
+                switch store.cli {
+                case .idle, .working, .canceled:
+                    let working = store.cli == .working
                     Button(Copy.skip) { store.actions?.skipCLI() }
-                    Button(Copy.cliInstall) { store.actions?.installCLI() }
+                        .disabled(working)
+                    Button(store.cli == .canceled ? Copy.retry : Copy.cliInstall) { store.actions?.installCLI() }
                         .buttonStyle(PanelButtonStyle(prominent: true))
                         .keyboardShortcut(.defaultAction)
-                } else {
+                        .disabled(working)
+                case .installed, .partial, .noFolder:
                     Button(Copy.finish) { store.actions?.finish() }
                         .buttonStyle(PanelButtonStyle(prominent: true))
                         .keyboardShortcut(.defaultAction)

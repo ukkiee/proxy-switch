@@ -117,11 +117,24 @@ final class FakeLinks: LinkFileSystem, @unchecked Sendable {
     var takenAtCreation: Set<String> = []
     /// Bundle path to its CFBundleIdentifier.
     var bundleIDs: [String: String] = [:]
+    var executables: Set<String> = []
+    /// Whole files by path, such as /etc/paths and those in /etc/paths.d.
+    var texts: [String: String] = [:]
 
     func bundleIdentifier(ofBundle bundle: String) -> String? { lock.withLock { bundleIDs[bundle] } }
     private(set) var created: [String] = []
 
     func isWritableDirectory(_ path: String) -> Bool { lock.withLock { writable.contains(path) } }
+    func isExecutableFile(_ path: String) -> Bool { lock.withLock { executables.contains(path) } }
+    func text(ofFile path: String) -> String? { lock.withLock { texts[path] } }
+
+    func fileNames(inFolder path: String) -> [String] {
+        lock.withLock {
+            texts.keys.filter { ($0 as NSString).deletingLastPathComponent == path }.map { ($0 as NSString).lastPathComponent }.sorted()
+        }
+    }
+
+    func set(_ path: String, _ entry: LinkEntry?) { lock.withLock { entries[path] = entry } }
     func entry(at path: String) -> LinkEntry { lock.withLock { entries[path] ?? .absent } }
 
     func createLink(at path: String, to destination: String) -> LinkCreation {

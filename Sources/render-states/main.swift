@@ -649,6 +649,40 @@ func allCases() -> [RenderCase] { [
             store.settings.cliShellLine = "export PATH=\"/Applications/Proxy Switch.app/Contents/Resources/bin:$PATH\""
         }
     },
+    // The pxs line while an install runs: a password prompt may be up, so its button waits.
+    RenderCase(name: "11a-settings-cli-installing", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliWork = .installing
+        }
+    },
+    RenderCase(name: "11b-settings-cli-install-canceled", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliMessage = Copy.cliInstallCanceled
+        }
+    },
+    // Installed with the administrator password, in the one folder that takes it.
+    RenderCase(name: "11c-settings-cli-password-folder", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = CLIInstaller.passwordFolder
+        }
+    },
+    RenderCase(name: "11d-settings-cli-uninstalling", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = CLIInstaller.passwordFolder
+            store.settings.cliWork = .uninstalling
+        }
+    },
+    RenderCase(name: "11e-settings-cli-uninstall-canceled", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openSettings()
+            store.settings.cliFolder = CLIInstaller.passwordFolder
+            store.settings.cliMessage = Copy.cliUninstallCanceled
+        }
+    },
     RenderCase(name: "12-import-preview") {
         panel(Fake.status(.off)) { store in
             store.openSettings()
@@ -850,6 +884,11 @@ func allCases() -> [RenderCase] { [
     },
     RenderCase(name: "16c-onboarding-renew-done") { onboarding(.certificate, certificate: .done, purpose: .renewal) },
     RenderCase(name: "17-onboarding-cli") { onboarding(.cli, certificate: .done) },
+    RenderCase(name: "17a-onboarding-cli-working") { onboarding(.cli, certificate: .done, cli: .working) },
+    RenderCase(name: "17b-onboarding-cli-canceled") { onboarding(.cli, certificate: .done, cli: .canceled) },
+    RenderCase(name: "17c-onboarding-cli-password-folder") {
+        onboarding(.cli, certificate: .done, cli: .installed(CLIInstaller.passwordFolder))
+    },
     RenderCase(name: "18-onboarding-cli-no-folder") {
         onboarding(.cli, certificate: .done, cli: .noFolder("export PATH=\"/Applications/Proxy Switch.app/Contents/Resources/bin:$PATH\""))
     },

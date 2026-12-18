@@ -120,6 +120,9 @@ struct NoTrustChanges: TrustStore {
 /// No PATH folder is writable, so nothing is ever linked.
 struct NoFolders: LinkFileSystem {
     func isWritableDirectory(_ path: String) -> Bool { false }
+    func isExecutableFile(_ path: String) -> Bool { false }
+    func text(ofFile path: String) -> String? { nil }
+    func fileNames(inFolder path: String) -> [String] { [] }
     func entry(at path: String) -> LinkEntry { .absent }
     func createLink(at path: String, to destination: String) -> LinkCreation { .failed("smoke run") }
     func removeLink(at path: String) -> Bool { false }
@@ -187,7 +190,7 @@ MainActor.assumeIsolated {
         engineExecutable: pxs, http: SmokeHTTP(network: network), clock: SystemClock(), trust: AlwaysTrusted(),
         watcher: DispatchFileWatcher(), parentPID: getpid())
     let assembly = AppAssembly(paths: paths, environment: environment, pxs: pxs, bundleBin: directory + "/bin", trustReader: AlwaysTrusted(),
-                               trustStore: NoTrustChanges(), commands: ProcessCommandRunner(), links: NoFolders(), pathVariable: "",
+                               trustStore: NoTrustChanges(), commands: ProcessCommandRunner(), links: NoFolders(), pathVariable: "", userShell: nil,
                                defaults: UserDefaults(suiteName: "proxy-switch-app-smoke") ?? .standard,
                                listeningPorts: LibprocListeningPorts(), releaseFeed: NoReleaseFeed(),
                                updateDownloader: NoUpdateDownloader(), updateFiles: LocalUpdateFiles())

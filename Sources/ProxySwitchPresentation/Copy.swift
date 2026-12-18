@@ -690,6 +690,23 @@ public enum Copy {
     public static var cliNotInstalled: String { t("설치 안 됨", "Not installed") }
     public static var cliInstall: String { t("설치", "Install") }
     public static var cliUninstall: String { t("제거", "Uninstall") }
+    public static var cliInstalling: String { t("설치하는 중…", "Installing…") }
+    public static var cliUninstalling: String { t("제거하는 중…", "Uninstalling…") }
+    public static var cliInstallCanceled: String {
+        t("암호 입력을 취소해서 설치하지 않았어요.", "You canceled the password prompt, so pxs wasn’t installed.")
+    }
+    public static var cliUninstallCanceled: String {
+        t("암호 입력을 취소해서 pxs 를 그대로 두었어요.", "You canceled the password prompt, so pxs is still installed.")
+    }
+    /// The system password prompt's text. osascript asks for it, so the words name Proxy Switch.
+    public static var cliInstallPasswordPrompt: String {
+        t("Proxy Switch 가 pxs 명령을 \(CLIInstaller.passwordFolder) 에 설치하려고 해요.",
+          "Proxy Switch wants to install the pxs command in \(CLIInstaller.passwordFolder).")
+    }
+    public static var cliUninstallPasswordPrompt: String {
+        t("Proxy Switch 가 pxs 명령을 제거하려고 해요.",
+          "Proxy Switch wants to remove the pxs command.")
+    }
     public static var cliNoFolder: String {
         t("PATH 에 쓸 수 있는 폴더가 없어요. 아래 한 줄을 셸 설정 파일(~/.zshrc 등)에 넣어 주세요.",
           "There’s no writable folder on your PATH. Add the line below to your shell config file, such as ~/.zshrc.")
@@ -948,8 +965,8 @@ public enum Copy {
     }
     public static var cliTitle: String { t("pxs CLI 설치하기", "Install the pxs CLI") }
     public static var cliBody: String {
-        t("터미널이나 AI 에이전트에서 규칙을 추가하고 프록시를 켜고 꺼요. 관리자 암호 없이 설치돼요.",
-          "Add rules and turn the proxy on and off from Terminal or an AI agent. No administrator password needed.")
+        t("터미널이나 AI 에이전트에서 규칙을 추가하고 프록시를 켜고 꺼요. 보통은 암호 없이 설치돼요. 넣을 폴더가 없을 때만 관리자 암호를 한 번 묻고, 쓸 때는 암호가 필요 없어요.",
+          "Add rules and turn the proxy on and off from Terminal or an AI agent. It usually installs without a password. Only when there’s no folder to put it in does it ask for your administrator password, once. Using it never needs one.")
     }
     public static let cliExample = "pxs map app.example.com localhost:3000"
     public static var cliExampleNote: String { t("예: app.example.com 요청을 localhost:3000 으로 보내기", "Example: send app.example.com requests to localhost:3000") }
