@@ -16,7 +16,10 @@ public struct AppAssembly {
     /// Runs `pxs ca create`.
     public var commands: any CommandRunner
     public var links: any LinkFileSystem
+    /// The app's own PATH; launchd's short default when opened from Finder.
     public var pathVariable: String
+    /// The user database's login shell, run to read the person's PATH.
+    public var userShell: String?
     public var defaults: UserDefaults
     /// Read when the add form opens, for its port suggestions.
     public var listeningPorts: any ListeningPorts
@@ -27,7 +30,7 @@ public struct AppAssembly {
     public var updateFiles: any UpdateFiles
 
     public init(paths: ControlPaths, environment: ControllerEnvironment, pxs: String, bundleBin: String, trustReader: any TrustReader,
-                trustStore: any TrustStore, commands: any CommandRunner, links: any LinkFileSystem, pathVariable: String, defaults: UserDefaults,
+                trustStore: any TrustStore, commands: any CommandRunner, links: any LinkFileSystem, pathVariable: String, userShell: String?, defaults: UserDefaults,
                 listeningPorts: any ListeningPorts, releaseFeed: any ReleaseFeed, updateDownloader: any UpdateDownloader, updateFiles: any UpdateFiles) {
         self.paths = paths
         self.environment = environment
@@ -38,6 +41,7 @@ public struct AppAssembly {
         self.commands = commands
         self.links = links
         self.pathVariable = pathVariable
+        self.userShell = userShell
         self.defaults = defaults
         self.listeningPorts = listeningPorts
         self.releaseFeed = releaseFeed
@@ -53,7 +57,7 @@ public struct AppAssembly {
         return AppAssembly(paths: paths, environment: ControlHost.productionEnvironment(paths: paths, engineExecutable: AppLocations.pxs),
                            pxs: AppLocations.pxs, bundleBin: AppLocations.bundleBin, trustReader: KeychainTrustReader(),
                            trustStore: KeychainTrustStore(), commands: ProcessCommandRunner(), links: LocalLinkFileSystem(),
-                           pathVariable: ProcessInfo.processInfo.environment["PATH"] ?? "", defaults: .standard,
+                           pathVariable: ProcessInfo.processInfo.environment["PATH"] ?? "", userShell: UserDatabase.loginShell(), defaults: .standard,
                            listeningPorts: LibprocListeningPorts(), releaseFeed: GitHubReleaseFeed(),
                            updateDownloader: GitHubUpdateDownloader(), updateFiles: LocalUpdateFiles())
     }

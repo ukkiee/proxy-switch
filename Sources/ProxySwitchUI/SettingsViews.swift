@@ -143,17 +143,24 @@ struct SettingsScreen: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .fixedSize()
-                    Text(store.settings.cliFolder.map(Copy.cliInstalled) ?? Copy.cliNotInstalled)
+                    Text(cliStatus)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
-                    if store.settings.cliFolder != nil {
-                        Button(Copy.cliUninstall) { store.actions?.uninstallCLI() }
-                    } else {
-                        Button(Copy.cliInstall) { store.actions?.installCLI() }
+                    if store.settings.cliWork != nil {
+                        ProgressView()
+                            .controlSize(.small)
                     }
+                    Group {
+                        if store.settings.cliFolder != nil {
+                            Button(Copy.cliUninstall) { store.actions?.uninstallCLI() }
+                        } else {
+                            Button(Copy.cliInstall) { store.actions?.installCLI() }
+                        }
+                    }
+                    .disabled(store.settings.cliWork != nil)
                 }
                 if let message = store.settings.cliMessage { Note(message) }
                 if let line = store.settings.cliShellLine {
@@ -163,6 +170,14 @@ struct SettingsScreen: View {
             if let version = store.appVersion {
                 VersionLine(store: store, version: version)
             }
+        }
+    }
+
+    private var cliStatus: String {
+        switch store.settings.cliWork {
+        case .installing: Copy.cliInstalling
+        case .uninstalling: Copy.cliUninstalling
+        case nil: store.settings.cliFolder.map(Copy.cliInstalled) ?? Copy.cliNotInstalled
         }
     }
 

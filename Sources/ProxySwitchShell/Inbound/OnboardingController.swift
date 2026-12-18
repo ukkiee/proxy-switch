@@ -136,17 +136,25 @@ final class OnboardingController: NSObject, OnboardingActions, NSWindowDelegate 
     }
 
     func installCLI() {
-        let result = installer.install()
-        if let line = result.shellLine {
-            store.cli = .noFolder(line)
-        } else if let message = CLIMessages.describe(result) {
-            store.cli = .partial(message)
-        } else {
-            store.cli = .installed(result.folder ?? "")
+        guard store.cli != .working else { return }
+        store.cli = .working
+        let prompt = Copy.cliInstallPasswordPrompt
+        Task {
+            let result = await installer.install(passwordPrompt: prompt)
+            if let line = result.shellLine {
+                store.cli = .noFolder(line)
+            } else if result.password == .canceled {
+                store.cli = .canceled
+            } else if let message = CLIMessages.describe(result) {
+                store.cli = .partial(message)
+            } else {
+                store.cli = .installed(result.folder ?? "")
+            }
         }
     }
 
     func skipCLI() {
+        guard store.cli != .working else { return }
         finish()
     }
 

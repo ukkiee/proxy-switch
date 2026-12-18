@@ -59,7 +59,9 @@ final class AppModel: PanelActions {
         certificateSetup = CertificateSetup(paths: assembly.paths, pxs: assembly.pxs, commands: assembly.commands, fileSystem: files,
                                             trust: assembly.trustStore, inspector: inspector)
         installer = CLIInstaller(home: NSHomeDirectory(), path: assembly.pathVariable, target: assembly.pxs, bundleBin: assembly.bundleBin,
-                                 files: assembly.links)
+                                 files: assembly.links,
+                                 loginShell: LoginShellPATHReader(commands: assembly.commands, userShell: assembly.userShell, files: assembly.links),
+                                 passwordLinks: PasswordLinkRunner(commands: assembly.commands))
         let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String).flatMap(ReleaseVersion.init(bundleVersion:))
         appVersion = version
         let record = UpdateCheckDefaults(defaults: assembly.defaults)
@@ -774,17 +776,37 @@ final class AppModel: PanelActions {
     }
 
     func installCLI() {
-        let result = installer.install()
-        store.settings.cliShellLine = result.shellLine
-        store.settings.cliMessage = CLIMessages.describe(result)
-        refreshSettings()
+        guard store.settings.cliWork == nil else { return }
+        store.settings.cliWork = .installing
+        store.settings.cliMessage = nil
+        store.settings.cliShellLine = nil
+        let prompt = Copy.cliInstallPasswordPrompt
+        Task {
+            // A click in the password prompt is outside the panel; it must not close it.
+            panel?.holdOpen(true)
+            let result = await installer.install(passwordPrompt: prompt)
+            panel?.holdOpen(false)
+            store.settings.cliWork = nil
+            store.settings.cliShellLine = result.shellLine
+            store.settings.cliMessage = CLIMessages.describe(result)
+            refreshSettings()
+        }
     }
 
     func uninstallCLI() {
-        _ = installer.uninstall()
+        guard store.settings.cliWork == nil else { return }
+        store.settings.cliWork = .uninstalling
         store.settings.cliMessage = nil
         store.settings.cliShellLine = nil
-        refreshSettings()
+        let prompt = Copy.cliUninstallPasswordPrompt
+        Task {
+            panel?.holdOpen(true)
+            let result = await installer.uninstall(passwordPrompt: prompt)
+            panel?.holdOpen(false)
+            store.settings.cliWork = nil
+            store.settings.cliMessage = CLIMessages.describe(result)
+            refreshSettings()
+        }
     }
 
     func copy(_ text: String) {
@@ -813,8 +835,14 @@ final class AppModel: PanelActions {
 enum CLIMessages {
     static func describe(_ result: CLIInstallResult) -> String? {
         if result.shellLine != nil { return Copy.cliNoFolder }
-        var lines = result.taken.map(Copy.cliNameTaken)
+        var lines = result.password == .canceled ? [Copy.cliInstallCanceled] : []
+        lines += result.taken.map(Copy.cliNameTaken)
         lines += result.failures
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    static func describe(_ result: CLIUninstallResult) -> String? {
+        let lines = (result.password == .canceled ? [Copy.cliUninstallCanceled] : []) + result.failures
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 }
