@@ -9,9 +9,7 @@ import Testing
 /// without an owner runs only while it holds that lock.
 @Suite struct OwnerLockTests {
     func temporaryPaths() throws -> ControlPaths {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pxs-lock-" + UUID().uuidString.prefix(8)).path
-        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-        return ControlPaths(directory: directory)
+        ControlPaths(directory: shortTemporaryFolder(prefix: "pxs-lock-"))
     }
 
     @Test func theLockIsHeldUntilTheSocketStops() throws {

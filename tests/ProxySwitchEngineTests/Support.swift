@@ -141,10 +141,32 @@ private func release(_ channels: [Channel]) {
     fakeListeners.withLock { $0.held.subtract(held) }
 }
 
-/// A fresh folder under the system temporary directory.
+/// The folders `temporaryDirectory()` made. Nothing that asks for one says when
+/// it is done with it, so they are removed as the test process exits.
+private final class TemporaryFolders: @unchecked Sendable {
+    static let shared = TemporaryFolders()
+    private let lock = NSLock()
+    private var paths: [String] = []
+
+    private init() {
+        atexit { TemporaryFolders.shared.removeAll() }
+    }
+
+    func add(_ path: String) {
+        lock.withLock { paths.append(path) }
+    }
+
+    private func removeAll() {
+        let made = lock.withLock { () -> [String] in defer { paths = [] }; return paths }
+        for path in made { try? FileManager.default.removeItem(atPath: path) }
+    }
+}
+
+/// A fresh folder under the system temporary directory, removed when the tests end.
 func temporaryDirectory() throws -> String {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("pxs-test-" + UUID().uuidString).path
     try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+    TemporaryFolders.shared.add(path)
     return path
 }
 
