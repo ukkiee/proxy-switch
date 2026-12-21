@@ -221,21 +221,50 @@ public final class PanelStore {
     }
 
     public var editingRule: Rule? {
-        guard case .edit(let id) = navigation.screen else { return nil }
+        guard let id = editingID else { return nil }
         return situation.status.rules.first { $0.id == id }
+    }
+
+    /// The id the edit screen was opened on, whether or not the list still
+    /// has that rule: a save from it is an edit of that rule, never a new one.
+    public var editingID: String? {
+        guard case .edit(let id) = navigation.screen else { return nil }
+        return id
+    }
+
+    /// The form checked against the list as the panel has it, and the save
+    /// it asks the Controller for. `newID` is called only for an add.
+    public func checkForm(newID: () -> String) -> Result<FormSave, FormErrors> {
+        let id = editingID
+        let others = situation.status.rules.filter { $0.id != id }
+        let source = editingRule?.source ?? (id == nil ? nil : form.base?.source) ?? .app
+        let project = situation.status.projectRules?.rules ?? []
+        let form = form
+        return RuleFormCheck.check(form, id: id ?? newID(), source: source, others: others, project: project).map { rule in
+            if let id { .replace(id: id, rule, opened: form.base) } else { .add(rule, duplicate: form.duplicating != nil) }
+        }
     }
 
     /// The methods menu changed the form: a clash with another rule is
     /// judged again against the list as saved, as `saveForm` would judge it.
+    /// The Controller's refusal under the form stays while the same kind of
+    /// clash does, and takes the words of the clash there is now otherwise.
     public func formMethodsChanged() {
         let editing = editingRule
         let others = situation.status.rules.filter { $0.id != editing?.id }
         let id = editing?.id ?? "form"
         let source = editing?.source ?? .app
         formErrors = RuleFormCheck.methodsChanged(formErrors, form: form, id: id, source: source, others: others)
-        if formFailureClash != nil, !RuleFormCheck.clashes(form, id: id, source: source, others: others) {
+        guard let shown = formFailureClash else { return }
+        switch (shown, RuleFormCheck.matchClash(form, id: id, source: source, others: others)) {
+        case (_, nil):
             formFailure = nil
             formFailureClash = nil
+        case (.sameGroup, .sameGroup?), (.otherGroups, .otherGroups?):
+            break
+        case (_, let now?):
+            formFailure = Copy.matchClash(now)
+            formFailureClash = now
         }
     }
 
@@ -382,6 +411,22 @@ public final class PanelStore {
         formErrors = FormErrors()
         formFailure = nil
         formFailureClash = nil
+    }
+}
+
+/// What saving the form asks of the Controller, by the screen it was on.
+public enum FormSave: Equatable, Sendable {
+    /// The add screen. `duplicate`: a copy of another rule, held to the
+    /// match judgment at the save (`Controller.add`).
+    case add(Rule, duplicate: Bool)
+    /// The edit screen of rule `id`. `opened`: the rule as the screen read it
+    /// (`Controller.replace`).
+    case replace(id: String, Rule, opened: Rule?)
+
+    /// The words under the form for the Controller's refusal of this save.
+    public func failure(_ error: ControlError) -> String {
+        if case .replace = self, error.kind == .notFound { return Copy.editedRuleGone }
+        return Copy.failure(error)
     }
 }
 

@@ -73,8 +73,10 @@ public struct ImportPreview: Equatable, Sendable {
         if let status = scope.forcedStatus { options.append(Copy.importForcesStatus(status)) }
         if let bytes = scope.forcedBodyBytes { options.append(Copy.importSetsBody(bytes)) }
         if !scope.dropHeaderNames.isEmpty { options.append(Copy.importDropsHeaders(scope.dropHeaderNames)) }
-        if !scope.cookieNames.isEmpty {
-            options.append(Copy.importSetsCookies(scope.cookieNames, leftOut: scope.missingRequestValues.contains(.cookieValue)))
+        if !rule.cookies.isEmpty {
+            let held = rule.cookies.filter { $0.value != nil }.map(\.name)
+            let leftOut = rule.cookies.filter { $0.value == nil }.map(\.name)
+            options.append(Copy.importSetsCookies(held: held, leftOut: leftOut))
         }
         if !scope.dropCookieNames.isEmpty { options.append(Copy.importDropsCookies(scope.dropCookieNames)) }
         if let body = scope.requestBody { options.append(Copy.importReplacesRequestBody(body)) }

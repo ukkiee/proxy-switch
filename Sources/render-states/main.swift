@@ -680,6 +680,14 @@ func allCases() -> [RenderCase] { [
             store.formErrors.add(.match, Copy.matchTaken)
         }
     },
+    // The rule was deleted while its edit screen was open: the save is refused, not made a new rule.
+    RenderCase(name: "09n-edit-rule-gone", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
+            store.openEdit("h-1")
+            store.situation = AppSituation(status: Fake.status(.on, rules: Fake.rules), certificate: store.situation.certificate)
+            store.formFailure = Copy.editedRuleGone
+        }
+    },
     RenderCase(name: "10-settings") {
         panel(Fake.status(.on)) { store in
             store.openSettings()

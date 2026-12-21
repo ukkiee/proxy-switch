@@ -32,7 +32,6 @@ public struct AddressTestLines: Equatable, Sendable {
             adds += Self.rewrites(test, forwarding.response)
         case (.taken, .passthrough(_, _, let response)):
             if let sent = test.sentRequest, !sent.set.isEmpty { adds.append(Copy.addressTestHeaders(sent.set.count)) }
-            if !response.set.isEmpty { adds.append(Copy.pxsPhrase(.responseHeaders(response.set.count))) }
             adds += Self.rewrites(test, response)
             headline = adds.isEmpty ? Copy.addressTestPassthrough(chosen ?? "") : Copy.addressTestPassthroughChanged(chosen ?? "")
         case (.noRule, _):
@@ -69,9 +68,10 @@ public struct AddressTestLines: Equatable, Sendable {
     /// line's words. Request cookie values stay out; bodies show as sizes.
     /// With no request sent (a forced answer) the request side and the
     /// names taken out of a server's head do nothing (`AddressTest`); the
-    /// rule's own response cookies still go on the engine's answer.
+    /// rule's own response headers and cookies still go on the engine's answer.
     private static func rewrites(_ test: AddressTest, _ response: ResponsePlan) -> [String] {
         var settings: [PxsSetting] = []
+        if !response.set.isEmpty { settings.append(.responseHeaders(response.set.count)) }
         if let plan = test.sentRequest {
             if !plan.drop.isEmpty { settings.append(.droppedHeaders(plan.drop.count)) }
             if !plan.cookies.set.isEmpty { settings.append(.requestCookies(plan.cookies.set.count)) }

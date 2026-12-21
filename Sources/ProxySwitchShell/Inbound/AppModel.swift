@@ -400,18 +400,13 @@ final class AppModel: PanelActions {
     }
 
     func saveForm() {
-        let editing = store.editingRule
-        let rules = store.situation.status.rules
-        let others = rules.filter { $0.id != editing?.id }
-        let id = editing?.id ?? environment.newID()
-        let project = store.situation.status.projectRules?.rules ?? []
-        switch RuleFormCheck.check(store.form, id: id, source: editing?.source ?? .app, others: others, project: project) {
+        switch store.checkForm(newID: environment.newID) {
         case .failure(let errors):
             store.formErrors = errors
             if !errors.of(.headers).isEmpty {
                 store.form.showsAdvanced = true
             }
-        case .success(let rule):
+        case .success(let save):
             store.formErrors = FormErrors()
             store.formFailure = nil
             store.formFailureClash = nil
@@ -419,14 +414,15 @@ final class AppModel: PanelActions {
             // once and the Controller's save (it restarts routing) runs behind it.
             let form = store.form
             let screen = store.navigation.screen
-            store.savingRule = rule
+            store.savingRule = switch save {
+            case .add(let rule, _), .replace(_, let rule, _): rule
+            }
             store.back()
             let below = store.navigation.screen
             Task {
-                let result = if let editing {
-                    await controller.replace(id: editing.id, with: rule)
-                } else {
-                    await controller.add(rule, duplicate: form.duplicating != nil)
+                let result = switch save {
+                case .add(let rule, let duplicate): await controller.add(rule, duplicate: duplicate)
+                case .replace(let id, let rule, let opened): await controller.replace(id: id, with: rule, opened: opened)
                 }
                 await showAnswer()
                 store.savingRule = nil
@@ -439,7 +435,7 @@ final class AppModel: PanelActions {
                 if store.navigation.screen == below {
                     store.form = form
                     store.navigation.push(screen)
-                    store.formFailure = Copy.failure(error)
+                    store.formFailure = save.failure(error)
                     store.formFailureClash = error.matchClash
                 } else {
                     store.actionFailure = Copy.failure(error)

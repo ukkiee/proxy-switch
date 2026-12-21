@@ -258,6 +258,9 @@ public enum FormField: Hashable, Sendable {
 
 public struct FormErrors: Error, Equatable, Sendable {
     public var messages: [FormField: [String]] = [:]
+    /// Which kind of rule the `.match` message is about; nil when there is
+    /// none, or when it is a duplicate left on its original's pattern.
+    public var matchClash: MatchClash?
 
     public init() {}
 
@@ -270,7 +273,10 @@ public struct FormErrors: Error, Equatable, Sendable {
     public mutating func edited(_ field: FormField) {
         messages[field] = nil
         messages[.general] = nil
-        if field == .pattern { messages[.match] = nil }
+        if field == .pattern {
+            messages[.match] = nil
+            matchClash = nil
+        }
     }
 
     public var isEmpty: Bool { messages.isEmpty }
@@ -345,7 +351,8 @@ public enum RuleFormCheck {
             errors.add(.general, Copy.bodiesTooLargeWithProject)
         }
         if let clash = clash(form, rule, others: others) {
-            errors.add(.match, clash)
+            errors.add(.match, clash.words)
+            errors.matchClash = clash.clash
         }
         return errors.isEmpty ? .success(rule) : .failure(errors)
     }
@@ -357,10 +364,19 @@ public enum RuleFormCheck {
         errors.messages[.general] = nil
         guard !errors.of(.match).isEmpty else { return errors }
         errors.messages[.match] = nil
+        errors.matchClash = nil
         if case .failure(let found) = check(form, id: id, source: source, others: others), !found.of(.match).isEmpty {
             errors.messages[.match] = found.of(.match)
+            errors.matchClash = found.matchClash
         }
         return errors
+    }
+
+    /// The rule the form's match clashes with as `check` judges it now, nil
+    /// when none does or the clash is a duplicate's own original pattern.
+    public static func matchClash(_ form: RuleForm, id: String, source: RuleSource, others: [Rule]) -> MatchClash? {
+        guard case .failure(let found) = check(form, id: id, source: source, others: others) else { return nil }
+        return found.matchClash
     }
 
     /// Whether the form's rule takes a method another rule on its match
@@ -374,19 +390,15 @@ public enum RuleFormCheck {
     /// judges it: a duplicate always (it starts on its original's match), an
     /// edit only when its methods changed. A plain add and an edit that keeps
     /// the methods are saved as `pxs` would not check them either.
-    static func clash(_ form: RuleForm, _ rule: Rule, others: [Rule]) -> String? {
+    static func clash(_ form: RuleForm, _ rule: Rule, others: [Rule]) -> (words: String, clash: MatchClash?)? {
         let judged = form.duplicating != nil || (form.base.map { $0.methods != form.methods } ?? false)
         guard judged else { return nil }
-        if let original = form.duplicating, RuleBook.sameMatch(original, rule) { return Copy.duplicateSamePattern }
+        if let original = form.duplicating, RuleBook.sameMatch(original, rule) { return (Copy.duplicateSamePattern, nil) }
         // `RuleEdits.clash` passes over the rule's own id; a placeholder id another
         // rule holds would pass over that rule too, so it is judged under one none has.
         var probe = rule
         while others.contains(where: { $0.id == probe.id }) { probe.id += "+" }
-        switch RuleEdits.clash(probe, in: others + [probe]) {
-        case nil: return nil
-        case .sameGroup?: return Copy.matchTaken
-        case .otherGroups?: return Copy.matchTakenInOtherGroup
-        }
+        return RuleEdits.clash(probe, in: others + [probe]).map { (Copy.matchClash($0), $0) }
     }
 
     public static func describe(_ reason: RuleProblem.Reason) -> (FormField, String) {

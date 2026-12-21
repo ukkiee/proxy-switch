@@ -74,10 +74,14 @@ public enum Copy {
                      "The network settings command didn’t finish, so the proxy stayed off, and some network settings weren’t restored")
                 + remainingSuffix(restore) + ". " + restoreAction
         }
-        switch error.matchClash {
-        case .sameGroup?: return matchTaken
-        case .otherGroups?: return matchTakenInOtherGroup
-        case nil: return failure(error.kind)
+        return error.matchClash.map(matchClash) ?? failure(error.kind)
+    }
+
+    /// The Controller's match judgment and the form's, in the same words.
+    public static func matchClash(_ clash: MatchClash) -> String {
+        switch clash {
+        case .sameGroup: matchTaken
+        case .otherGroups: matchTakenInOtherGroup
         }
     }
 
@@ -585,6 +589,11 @@ public enum Copy {
     public static var matchTakenInOtherGroup: String {
         t("다른 묶음에서 켜진 규칙이 같은 패턴과 메서드를 받고 있어요", "An on rule in another group already takes this pattern with one of these methods")
     }
+    /// The rule an edit screen was opened on was deleted before its save.
+    public static var editedRuleGone: String {
+        t("편집하던 규칙이 그사이 지워져서 저장하지 않았어요. 필요하면 새 규칙으로 추가해 주세요",
+          "The rule you were editing was deleted meanwhile, so nothing was saved. Add it as a new rule if you still need it")
+    }
     public static var back: String { t("뒤로", "Back") }
     public static var ruleOn: String { t("이 규칙 켜기", "Turn on this rule") }
 
@@ -877,9 +886,13 @@ public enum Copy {
     public static func importSetsBody(_ bytes: Int) -> String { t("응답 본문 \(bodySize(bytes))", "Answers with a body (\(bodySize(bytes)))") }
     public static func importDropsHeaders(_ names: [String]) -> String { t("요청 헤더 지움: ", "Removes request headers: ") + names.joined(separator: ", ") }
     /// `leftOut`: the export left the values out, so there is nothing to hide.
-    public static func importSetsCookies(_ names: [String], leftOut: Bool = false) -> String {
-        t("요청 쿠키 넣음: ", "Sets request cookies: ") + names.joined(separator: ", ")
-            + (leftOut ? t(" (값 빠짐)", " (values left out)") : t(" (값 숨김)", " (values hidden)"))
+    /// `held`: cookies whose values the file has, not shown; `leftOut`:
+    /// cookies an export left without one. Each group is marked on its own.
+    public static func importSetsCookies(held: [String], leftOut: [String]) -> String {
+        var groups: [String] = []
+        if !held.isEmpty { groups.append(held.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")) }
+        if !leftOut.isEmpty { groups.append(leftOut.joined(separator: ", ") + t(" (값 빠짐)", " (values left out)")) }
+        return t("요청 쿠키 넣음: ", "Sets request cookies: ") + groups.joined(separator: "; ")
     }
     public static func importDropsCookies(_ names: [String]) -> String { t("요청 쿠키 뺌: ", "Removes request cookies: ") + names.joined(separator: ", ") }
     public static func importReplacesRequestBody(_ body: RuleScope.RequestBody) -> String {

@@ -388,6 +388,9 @@ public struct ControlService: Sendable {
             return .object(object)
         }
         var answer: JSONValue = .null
+        // The answer's effects are what happens to this request: none when it
+        // never reaches the proxy (notRouted). The rule's own settings stay in "rule".
+        let taken = test.verdict == .taken
         switch test.decision {
         case .forward(let forwarding):
             // Host and Origin are what the target is told: nothing when no request reaches it.
@@ -402,19 +405,19 @@ public struct ControlService: Sendable {
                 "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
                 "hostHeader": host,
                 "rewritesOrigin": .bool(test.sentRequest?.originRewrite != nil),
-                "cors": .bool(forwarding.response.cors != nil),
-                "cacheOff": .bool(forwarding.response.cacheOff),
-                "responseHeaderNames": .array(forwarding.response.set.map { .string($0.name) }),
+                "cors": .bool(taken && forwarding.response.cors != nil),
+                "cacheOff": .bool(taken && forwarding.response.cacheOff),
+                "responseHeaderNames": .array(taken ? forwarding.response.set.map { .string($0.name) } : []),
                 "keepsResponseAddresses": .bool(forwarding.response.addresses == nil),
-                "delayMilliseconds": forwarding.delayMilliseconds.map(JSONValue.int) ?? .null,
-                "forcedStatus": forwarding.forcedStatus.map(JSONValue.int) ?? .null,
-                "forcedBodyBytes": forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null,
+                "delayMilliseconds": taken ? forwarding.delayMilliseconds.map(JSONValue.int) ?? .null : .null,
+                "forcedStatus": taken ? forwarding.forcedStatus.map(JSONValue.int) ?? .null : .null,
+                "forcedBodyBytes": taken ? forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null : .null,
             ].merging(rewriteJSON(test, forwarding.response)) { first, _ in first })
         case .passthrough(_, _, let response):
             answer = .object([
                 "kind": .string("passthrough"),
                 "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
-                "responseHeaderNames": .array(response.set.map { .string($0.name) }),
+                "responseHeaderNames": .array(taken ? response.set.map { .string($0.name) } : []),
             ].merging(rewriteJSON(test, response)) { first, _ in first })
         case .noMatch, .undecidable:
             break
@@ -468,10 +471,12 @@ public struct ControlService: Sendable {
     /// What a rule's rewrites do to this request, names and sizes only:
     /// request cookie values stay hidden like request header values. The
     /// request side is `AddressTest.sentRequest`, empty when no request
-    /// leaves; its body is the one sent for the method that leaves.
+    /// leaves; its body is the one sent for the method that leaves. The
+    /// response side is empty too when the request never reaches the proxy.
     static func rewriteJSON(_ test: AddressTest, _ response: ResponsePlan) -> [String: JSONValue] {
         let strings = { (names: [String]) in JSONValue.array(names.map(JSONValue.string)) }
         let request = test.sentRequest
+        let taken = test.verdict == .taken
         return [
             "sentMethod": test.sentRequestMethod.map(JSONValue.string) ?? .null,
             "dropHeaderNames": strings(request?.drop ?? []),
@@ -479,9 +484,9 @@ public struct ControlService: Sendable {
             "dropCookieNames": strings(request?.cookies.drop ?? []),
             "requestBodyBytes": request?.body.map { .int($0.text.utf8.count) } ?? .null,
             "dropResponseHeaderNames": strings(test.droppedResponseHeaders),
-            "responseCookieNames": strings(response.cookies.addedNames),
+            "responseCookieNames": strings(taken ? response.cookies.addedNames : []),
             "dropResponseCookieNames": strings(test.droppedResponseCookies),
-            "responseBodyBytes": response.body.map { .int($0.utf8.count) } ?? .null,
+            "responseBodyBytes": taken ? response.body.map { .int($0.utf8.count) } ?? .null : .null,
         ]
     }
 

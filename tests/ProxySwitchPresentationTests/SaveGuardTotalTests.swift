@@ -41,11 +41,14 @@ extension PanelGuardTests {
             return errors
         }
         #expect(check(2) == nil)
-        let over = try #require(check(3))
-        #expect(over.of(.general).count == 1)
-        #expect(over.of(.match).isEmpty)
-        let korean = Language.$bound.withValue(.korean) { over.of(.general).first ?? "" }
-        #expect(korean.contains("프로젝트") && korean.contains("256"))
+        // The words are picked when the check runs, so each language runs its own.
+        for (language, project) in [(Language.korean, "프로젝트"), (.english, "project")] {
+            let over = try #require(Language.$bound.withValue(language) { check(3) })
+            #expect(over.of(.general).count == 1)
+            #expect(over.of(.match).isEmpty)
+            let words = over.of(.general).first ?? ""
+            #expect(words.contains(project) && words.contains("256"), "\(language)")
+        }
         #expect(refused(RuleForm(rule: carrying("f", "f.example.com", bytes: 3)), id: "f", others: others) == nil)
     }
 
