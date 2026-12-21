@@ -222,6 +222,14 @@ public final class PanelStore {
         return situation.status.rules.first { $0.id == id }
     }
 
+    /// The methods menu changed the form: a clash with another rule is
+    /// judged again against the list as saved, as `saveForm` would judge it.
+    public func formMethodsChanged() {
+        let editing = editingRule
+        let others = situation.status.rules.filter { $0.id != editing?.id }
+        formErrors = RuleFormCheck.methodsChanged(formErrors, form: form, id: editing?.id ?? "form", source: editing?.source ?? .app, others: others)
+    }
+
     public func openAdd(pattern: String = "") {
         form = RuleForm()
         form.pattern = pattern

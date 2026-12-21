@@ -87,7 +87,7 @@ pxs map app.example.com/api 3000 --method POST --status 500  # saves fail
 
 QUERY is one of the methods: a read that carries its question in the body, like a search. In `fetch`, write `method: "QUERY"` in capitals. fetch capitalizes only DELETE, GET, HEAD, OPTIONS, POST and PUT, so `"query"` goes out lowercase and no QUERY rule takes it (most servers refuse it too).
 
-Rules can also change parts of a request or response, on "Original" rules too. Repeat each option for more.
+Rules can also change parts of a request or response, on "Original" rules too. Repeat any of the six header and cookie options for more; each body takes one text or one file per direction.
 
 - `--drop-header NAME` and `--drop-response-header NAME` remove a header.
 - `--cookie NAME=VALUE` sets a cookie on the request only, and `--drop-cookie NAME` takes one out. The browser keeps neither change.
@@ -95,7 +95,7 @@ Rules can also change parts of a request or response, on "Original" rules too. R
 - `--replace-request-body TEXT` (or `--replace-request-body-file PATH`) sends that text in place of the page's body, on POST, PUT, PATCH and QUERY requests only.
 - `--replace-response-body TEXT` (or `--replace-response-body-file PATH`) gives the browser that text in place of the server's body.
 
-`--replace-response-body` still asks the server and keeps the status it answers with; only the body changes. `--status` with `--response-body` never asks the server. The two can't go on one rule. A 204, 205 or 304 answer has no body to replace, so it passes as it is, and Recent requests says so.
+`--replace-response-body` still asks the server and keeps the status it answers with; only the body changes. `--status` with `--response-body` never asks the server. The two can't go on one rule. A 204, 205 or 304 answer has no body to replace, so only its body is left alone: the rule's header and cookie changes and `no-store` still apply, and Recent requests says why the body stayed. A rule that replaces a body can't also set a header the replacement removes, such as Content-Encoding, Expect or Range; Content-Type is fine.
 
 **Careful:** a replaced request body goes to the real server as you, signed in. Whatever the page meant to send, the server gets and saves your text, so on an "Original" rule narrow it with `--method`. A response cookie stays on the site after you turn the rule off and can replace the live site's cookie of the same name, which may sign you out. `pxs` warns about it when you add one, and so does the panel.
 
@@ -119,7 +119,7 @@ pxs test https://app.example.com/api/users  # which rule takes this request, and
 
 `pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. Settings in the panel has the same test.
 
-`pxs on --config FILE` turns on rules a project shares in a file, and asks first for what they could do as you. A file whose rules send to another server needs `--allow-remote`, headers or cookies `--allow-headers`, a set or replaced response body `--allow-body`, a replaced request body `--allow-request-body`, and response cookies `--allow-response-cookies`. Without them it exits 47 and names the flags it needs.
+`pxs on --config FILE` turns on rules a project shares in a file, and asks first for what they could do as you. A file whose rules send to another server needs `--allow-remote`; set or remove headers, set or remove request cookies, or remove response cookies `--allow-headers`; set or replace a response body `--allow-body`; replace a request body `--allow-request-body`; and add response cookies `--allow-response-cookies`. Without them it exits 47 and names the flags it needs.
 
 Run `pxs --help` for every command and option. All commands accept `--json`, which makes them easy to script or hand to an AI agent.
 

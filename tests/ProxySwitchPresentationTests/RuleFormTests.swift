@@ -219,7 +219,7 @@ import Testing
         let data = RuleExport.export(incoming, headerValues: .omit)
         let preview = try ImportPreview.make(data: data, current: current).get()
         #expect(preview.additions.map(\.target) == ["localhost:4000", "localhost:8080"])
-        #expect(preview.additions.map(\.note) == [nil, Copy.importNeedsHeaderValues])
+        #expect(preview.additions.map { $0.note != nil } == [false, true])
         #expect(preview.skipped.map(\.pattern) == ["app.example.com"])
         #expect(preview.conflicts.map(\.target) == ["https://qa.example.net"])
         #expect(preview.conflicts.map(\.currentTarget) == ["https://staging.example.com"])

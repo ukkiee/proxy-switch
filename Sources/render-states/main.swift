@@ -595,6 +595,20 @@ func allCases() -> [RenderCase] { [
             store.form.showsAdvanced = true
         }
     },
+    // A real-server rule that replaces the request body, as it opens: Advanced
+    // opens by itself and the warning sits under the real-server line.
+    RenderCase(name: "09i-edit-passthrough-request-body", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-2")
+        }
+    },
+    // The same with Advanced closed: the warning still shows.
+    RenderCase(name: "09k-edit-passthrough-request-body-closed", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-2")
+            store.form.showsAdvanced = false
+        }
+    },
     // Every Advanced field on with two header rows, a two-line pxs line and
     // the cookie warning: past the cap, so the middle scrolls (08d, the same
     // without rewrites, stays under it).
@@ -635,7 +649,16 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on)) { store in
             store.openEdit("r-2")
             store.openDuplicate()
-            store.formErrors.add(.pattern, Copy.duplicateSamePattern)
+            store.formErrors.add(.match, Copy.duplicateSamePattern)
+        }
+    },
+    // An edit that widens a GET rule to every method on a pattern a POST
+    // rule shares: refused under the pattern, beside the methods menu.
+    RenderCase(name: "09j-edit-method-clash", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
+            store.openEdit("h-1")
+            store.form.methods = nil
+            store.formErrors.add(.match, Copy.matchTaken)
         }
     },
     RenderCase(name: "10-settings") {

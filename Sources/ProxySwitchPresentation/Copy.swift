@@ -259,7 +259,8 @@ public enum Copy {
         case .forcedBody(let problem): forcedBodyProblem(problem)
         case .methodsEmpty: t("메서드를 하나 이상 정해야 해요", "Name at least one method")
         case .forcedBodiesTooLarge:
-            t("응답 본문은 모두 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요", "Response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit))")
+            t("강제 응답 본문, 요청 본문, 응답 본문은 모든 규칙을 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요",
+              "Forced response, request and response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit)) across all rules")
         case .droppedHeader(let name, let problem): rewriteProblem(name, problem, ko: "헤더", en: "header")
         case .droppedResponseHeader(let name, let problem): rewriteProblem(name, problem, ko: "응답 헤더", en: "response header")
         case .cookie(let name, let problem): rewriteProblem(name, problem, ko: "쿠키", en: "cookie")
@@ -270,8 +271,8 @@ public enum Copy {
         case .requestBody(let problem): replacedBodyProblem(problem, request: true)
         case .responseBody(let problem): replacedBodyProblem(problem, request: false)
         case .headerClearedByBody(let name, let header, let body):
-            t("\(body == .request ? "요청" : "응답") 본문을 바꾸면 \(name) \(header == .request ? "요청" : "응답") 헤더를 지워요. 함께 넣을 수 없어요",
-              "Replacing the \(body.rawValue) body removes the \(name) \(header.rawValue) header, so the rule can’t set it")
+            t("\(body == .request ? "요청" : "응답") 본문을 바꾸는 규칙이라 \(name) \(header == .request ? "요청" : "응답") 헤더는 넣을 수 없어요. 본문을 바꿀 때 지우는 헤더예요",
+              "This rule replaces the \(body.rawValue) body, so it can’t set the \(name) \(header.rawValue) header: replacing the body removes it")
         }
     }
 
@@ -324,7 +325,7 @@ public enum Copy {
         case .usage, .invalidRule: t("규칙 내용을 확인해 주세요", "Check the rule")
         case .ambiguousRule: t("같은 패턴의 규칙이 여러 개예요", "More than one rule has this pattern")
         case .notFound: t("그 규칙을 찾지 못했어요", "Couldn’t find that rule")
-        case .ruleConflict: t("같은 패턴에 다른 대상을 가진 규칙이 있어요", "Another rule has this pattern with a different target")
+        case .ruleConflict: t("같은 패턴과 메서드를 받는 다른 규칙이 있어요", "Another rule takes this pattern with the same methods")
         case .projectNeedsApproval: t("프로젝트 규칙이 다른 서버로 보내거나 헤더나 응답 본문을 정해요. 허용 옵션을 붙여 다시 켜 주세요",
                                       "Project rules send requests to another server, change headers or set a response body. Turn on again with the allow options")
         case .onboardingIncomplete: t("인증서를 먼저 설치해 주세요", "Install the certificate first")
@@ -409,7 +410,10 @@ public enum Copy {
     public static var targetModeServer: String { t("다른 서버", "Custom") }
     public static var targetModePassthrough: String { t("실서버 유지", "Original") }
     public static var passthroughExplained: String {
-        t("요청을 원래 서버로 그대로 보내요. 헤더는 고급에서 바꿔요", "Sends requests to the original server as they are. You can change headers in Advanced")
+        t("요청을 원래 가던 서버로 보내요. 헤더는 고급에서 바꿔요", "Sends requests on to the server they were going to. You can change headers in Advanced")
+    }
+    public static var passthroughSendsRequestBody: String {
+        t("정해 둔 요청 본문이 로그인한 계정으로 실서버에 가요", "The set request body goes to the real server as you, signed in")
     }
     public static var portSuggestionsLabel: String { t("열려 있는 포트", "Listening now") }
     public static func portSuggestionFill(port: Int, process: String, folder: String) -> String {
@@ -561,7 +565,15 @@ public enum Copy {
     public static var duplicateRule: String { t("규칙 복제", "Duplicate rule") }
     public static var duplicateHelp: String { t("이 규칙의 설정을 그대로 채운 새 규칙을 열어요", "Opens a new rule with this rule’s settings filled in") }
     public static var duplicateSamePattern: String {
-        t("복제한 규칙과 패턴이 같아요. 다른 패턴을 넣어 주세요", "This is the pattern of the rule you duplicated. Enter a different one")
+        t("복제한 규칙과 패턴이 같아요. 다른 패턴을 넣거나 겹치지 않는 메서드를 골라 주세요",
+          "This is the pattern of the rule you duplicated. Enter a different one, or choose methods it doesn’t take")
+    }
+    public static var matchTaken: String {
+        t("같은 패턴에 이 메서드를 받는 규칙이 이미 있어요. 다른 패턴이나 메서드를 골라 주세요",
+          "Another rule already takes this pattern with one of these methods. Choose another pattern or other methods")
+    }
+    public static var matchTakenInOtherGroup: String {
+        t("다른 묶음에서 켜진 규칙이 같은 패턴과 메서드를 받고 있어요", "An on rule in another group already takes this pattern with one of these methods")
     }
     public static var back: String { t("뒤로", "Back") }
     public static var ruleOn: String { t("이 규칙 켜기", "Turn on this rule") }
@@ -663,12 +675,13 @@ public enum Copy {
     public static var rulesSection: String { t("규칙", "Rules") }
     public static var importRules: String { t("가져오기…", "Import…") }
     public static var exportRules: String { t("내보내기…", "Export…") }
-    public static var exportWarningTitle: String { t("헤더 값도 함께 내보내요", "Header values are exported too") }
+    public static var exportWarningTitle: String { t("요청 값도 함께 내보내요", "Request values are exported too") }
     public static var exportWarningBody: String {
-        t("규칙의 요청 헤더에 토큰 같은 값이 있으면 받는 사람이 볼 수 있어요.", "If a rule’s request headers hold values like tokens, anyone who gets the file can see them.")
+        t("요청 헤더 값, 요청 쿠키 값, 요청 본문에 토큰 같은 값이 있으면 받는 사람이 볼 수 있어요. 요청 값을 빼도 응답 헤더·쿠키·본문은 남아요.",
+          "Anyone who gets the file can see request header values, request cookie values and request bodies, tokens included. Leaving them out still keeps response headers, cookies and bodies.")
     }
     public static var exportWithValues: String { t("값 포함해서 내보내기", "Export with values") }
-    public static var exportWithoutValues: String { t("헤더 값 빼고 내보내기", "Export without header values") }
+    public static var exportWithoutValues: String { t("요청 값 빼고 내보내기", "Export without request values") }
     public static var exportDone: String { t("내보냈어요", "Exported") }
     public static var certificateSection: String { t("인증서", "Certificate") }
     public static var certificateReady: String { t("설치됐어요", "Installed") }
@@ -805,8 +818,34 @@ public enum Copy {
     public static func importConflicts(_ count: Int) -> String { t("충돌 \(count)개 (추가하지 않아요)", "\(count) in conflict (not added)") }
     public static var importConflictSameMatch: String { t("같은 패턴에 대상이나 옵션이 달라요", "Same pattern, different target or options") }
     public static var importConflictName: String { t("같은 이름의 규칙이 이미 있어요", "A rule with this name already exists") }
-    public static var importNeedsHeaderValues: String {
-        t("요청 값(헤더·쿠키 값, 요청 본문)이 빠져 있어서 꺼진 채로 추가돼요", "Request values (header and cookie values, the request body) are missing, so it’s added turned off")
+    /// `missing`: what the export left out of the rule, never empty.
+    public static func importNeedsValues(_ missing: [MissingRequestValue]) -> String {
+        t("\(missingValues(missing))이 빠져 있어서 꺼진 채로 추가돼요. ", "Missing \(missingValues(missing)), so it’s added turned off. ") + fillMissing(missing)
+    }
+
+    /// The kinds in `MissingRequestValue.allCases` order, each once.
+    static func missingValues(_ missing: [MissingRequestValue]) -> String {
+        let words = MissingRequestValue.allCases.filter(missing.contains).map { kind in
+            switch kind {
+            case .headerValue: t("요청 헤더 값", "request header values")
+            case .cookieValue: t("요청 쿠키 값", "request cookie values")
+            case .requestBody: t("요청 본문", "the request body")
+            }
+        }
+        return words.joined(separator: ", ")
+    }
+
+    /// Where each kind is filled in: header values in the rule's form, the
+    /// rest with pxs, as the form has no field for them.
+    static func fillMissing(_ missing: [MissingRequestValue]) -> String {
+        let header = missing.contains(.headerValue)
+        let pxs = missing.contains(.cookieValue) || missing.contains(.requestBody)
+        return switch (header, pxs) {
+        case (true, false): t("규칙을 열어 헤더 값을 채워 주세요", "Open the rule and fill in the header values")
+        case (false, _): t("패널에는 칸이 없어 pxs rules set 으로 채워요", "The panel has no field for them; fill them in with pxs rules set")
+        case (true, true): t("헤더 값은 규칙을 열어, 쿠키 값과 요청 본문은 pxs rules set 으로 채워요",
+                             "Fill in header values in the rule, and cookie values and the request body with pxs rules set")
+        }
     }
     public static var importNothing: String { t("추가할 규칙이 없어요", "No rules to add") }
     public static var importConfirm: String { t("추가하기", "Add rules") }
@@ -853,13 +892,18 @@ public enum Copy {
         t("응답 헤더 바꿈: ", "Sets response headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
     }
     /// Why the group menu's choice did not go through.
-    public static func groupFailure(_ error: ControlError) -> String {
+    /// `rules`: the list as it is now. The rules the error names (its
+    /// detail holds their ids) say which request values are missing.
+    public static func groupFailure(_ error: ControlError, rules: [Rule]) -> String {
         switch error.kind {
         case .invalidRule:
-            t("헤더 값이 빠진 규칙이 있어서 묶음을 켜지 못했어요. 그 규칙을 열어 값을 채워 주세요",
-              "Couldn’t turn the group on because a rule in it is missing header values. Open that rule and fill them in")
-        case .notFound: t("그 묶음에 든 규칙이 없어요", "No rule is in that group")
-        default: failure(error)
+            let named = Set((error.detail?.array ?? []).compactMap(\.string))
+            let missing = rules.filter { named.contains($0.id) }.flatMap(\.missingRequestValues)
+            guard !missing.isEmpty else { return failure(error) }
+            return t("\(missingValues(missing))이 빠진 규칙이 있어서 묶음을 켜지 못했어요. ",
+                     "A rule in the group is missing \(missingValues(missing)), so the group stayed as it was. ") + fillMissing(missing)
+        case .notFound: return t("그 묶음에 든 규칙이 없어요", "No rule is in that group")
+        default: return failure(error)
         }
     }
     public static func importGroup(_ name: String) -> String { t("묶음: \(name)", "Group: \(name)") }

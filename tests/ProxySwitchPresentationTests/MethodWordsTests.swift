@@ -60,7 +60,7 @@ import Testing
             Issue.record("saved a duplicate on the same pattern and methods")
             return
         }
-        #expect(errors.of(.pattern) == [Copy.duplicateSamePattern])
+        #expect(errors.of(.match) == [Copy.duplicateSamePattern])
         copy.toggle(.POST)
         copy.toggle(.GET)
         #expect((try? RuleFormCheck.check(copy, id: "c", source: .app, others: [original]).get())?.methods == [.GET])

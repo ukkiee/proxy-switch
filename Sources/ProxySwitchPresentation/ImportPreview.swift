@@ -39,7 +39,7 @@ public struct ImportPreview: Equatable, Sendable {
     public init(plan: ImportPlan) {
         let needValues = Set(plan.needHeaderValues)
         additions = plan.additions.map { rule in
-            Self.line(rule, note: needValues.contains(rule.id) ? Copy.importNeedsHeaderValues : nil, current: nil)
+            Self.line(rule, note: needValues.contains(rule.id) ? Copy.importNeedsValues(rule.missingRequestValues) : nil, current: nil)
         }
         skipped = plan.duplicates.map { Self.line($0, note: nil, current: nil) }
         conflicts = plan.conflicts.map { conflict in

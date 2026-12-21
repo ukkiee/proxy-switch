@@ -87,7 +87,7 @@ pxs map app.example.com/api 3000 --method POST --status 500  # 저장은 실패�
 
 메서드에는 QUERY 도 있습니다. 검색처럼 묻는 내용을 본문에 담는 조회 메서드입니다. `fetch` 에서는 `method: "QUERY"` 처럼 대문자로 씁니다. fetch 는 DELETE, GET, HEAD, OPTIONS, POST, PUT 만 대문자로 바꾸므로 `"query"` 는 소문자로 나가고 QUERY 규칙에 걸리지 않습니다(대개 서버도 받지 않습니다).
 
-규칙은 요청과 응답의 일부도 바꿉니다. "실서버 유지" 규칙에도 되고, 옵션마다 거듭 붙일 수 있습니다.
+규칙은 요청과 응답의 일부도 바꿉니다. "실서버 유지" 규칙에도 됩니다. 아래 헤더·쿠키 옵션 여섯 개는 거듭 붙일 수 있고, 본문은 방향마다 글이나 파일 하나입니다.
 
 - `--drop-header NAME`, `--drop-response-header NAME` 은 헤더를 지웁니다.
 - `--cookie NAME=VALUE` 는 그 요청에만 쿠키를 넣고, `--drop-cookie NAME` 은 쿠키를 뺍니다. 브라우저에는 남지 않습니다.
@@ -95,7 +95,7 @@ pxs map app.example.com/api 3000 --method POST --status 500  # 저장은 실패�
 - `--replace-request-body TEXT`(또는 `--replace-request-body-file PATH`)는 페이지가 보낸 본문 대신 그 글을 보냅니다. POST, PUT, PATCH, QUERY 요청에만 씁니다.
 - `--replace-response-body TEXT`(또는 `--replace-response-body-file PATH`)는 서버가 준 본문 대신 그 글을 브라우저에 줍니다.
 
-`--replace-response-body` 는 서버에 요청을 보내고, 서버가 준 상태 코드는 그대로 둔 채 본문만 바꿉니다. `--status` 와 `--response-body` 는 서버에 묻지 않고 답합니다. 둘은 한 규칙에 함께 둘 수 없습니다. 204, 205, 304 응답은 바꿀 본문이 없어 그대로 가고, 최근 요청에 그 이유가 보입니다.
+`--replace-response-body` 는 서버에 요청을 보내고, 서버가 준 상태 코드는 그대로 둔 채 본문만 바꿉니다. `--status` 와 `--response-body` 는 서버에 묻지 않고 답합니다. 둘은 한 규칙에 함께 둘 수 없습니다. 204, 205, 304 응답은 바꿀 본문이 없어 본문만 그대로 두고, 규칙의 헤더·쿠키 변경과 `no-store` 는 붙습니다. 최근 요청에 본문을 두고 간 이유가 보입니다. 본문을 바꾸는 규칙은 교체가 지우는 헤더(Content-Encoding, Expect, Range 등)를 직접 넣을 수 없습니다. Content-Type 은 됩니다.
 
 **주의:** 바꾼 요청 본문은 로그인한 계정으로 실서버에 갑니다. 페이지가 무엇을 보내려 했든 서버는 정해 둔 글을 받아 저장하므로, "실서버 유지" 규칙에서는 `--method` 로 좁혀 씁니다. 응답으로 넣은 쿠키는 규칙을 꺼도 사이트에 남고, 이름이 같으면 운영 사이트의 쿠키를 덮어써 로그아웃될 수 있습니다. 넣을 때 `pxs` 와 패널이 이를 알립니다.
 
@@ -119,7 +119,7 @@ pxs test https://app.example.com/api/users  # 이 요청을 어느 규칙이 받
 
 `pxs test` 는 요청을 보내지 않고 프록시와 같은 방식으로 판정합니다. 켜져 있지 않아도 되고, 주소는 맞지만 꺼져 있거나 다른 메서드만 받거나 앞 규칙에 가려진 규칙도 알려 줍니다. 규칙이 받으면 0, 받는 규칙이 없으면 53으로 끝납니다. 패널 설정에도 같은 시험이 있습니다.
 
-`pxs on --config FILE` 은 프로젝트가 파일로 나눠 쓰는 규칙을 켜고, 그 규칙이 내 이름으로 할 수 있는 일은 먼저 동의를 받습니다. 다른 서버로 보내는 규칙은 `--allow-remote`, 헤더나 쿠키를 바꾸는 규칙은 `--allow-headers`, 응답 본문을 정하거나 바꾸는 규칙은 `--allow-body`, 요청 본문을 바꾸는 규칙은 `--allow-request-body`, 응답 쿠키를 넣는 규칙은 `--allow-response-cookies` 가 있어야 켜집니다. 없으면 47로 끝나고 필요한 플래그를 알려 줍니다.
+`pxs on --config FILE` 은 프로젝트가 파일로 나눠 쓰는 규칙을 켜고, 그 규칙이 내 이름으로 할 수 있는 일은 먼저 동의를 받습니다. 다른 서버로 보내는 규칙은 `--allow-remote`, 헤더를 넣거나 지우고 요청 쿠키를 넣거나 빼거나 응답 쿠키를 빼는 규칙은 `--allow-headers`, 응답 본문을 정하거나 바꾸는 규칙은 `--allow-body`, 요청 본문을 바꾸는 규칙은 `--allow-request-body`, 응답 쿠키를 넣는 규칙은 `--allow-response-cookies` 가 있어야 켜집니다. 없으면 47로 끝나고 필요한 플래그를 알려 줍니다.
 
 전체 명령과 옵션은 `pxs --help` 로 봅니다. 모든 명령에 `--json` 을 붙일 수 있어 스크립트나 AI 에이전트에 물리기 좋습니다.
 

@@ -168,8 +168,10 @@ public struct RuleForm: Equatable, Sendable {
         group = rule.group
         note = rule.note ?? ""
         enabled = rule.enabled
-        // Open too for response cookies: their warning lives in Advanced.
+        // Open too for response cookies, whose warning lives in Advanced, and
+        // for a real-server rule's request body, which the line there names.
         showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) } || !rule.responseCookies.isEmpty
+            || (targetMode == .passthrough && rule.replaceRequestBody != nil)
     }
 
     /// The methods menu's choice: `method` in or out; none left is every method.
@@ -213,6 +215,14 @@ public struct RuleForm: Equatable, Sendable {
         base?.responseCookies.isEmpty == false ? Copy.responseCookiesStay : nil
     }
 
+    /// Shown under the real-server choice while the rule replaces the request
+    /// body: the real server gets that text from the signed-in person, which
+    /// the target line alone does not say. Read from the choice, so switching
+    /// another rule to the real server shows it too.
+    public var passthroughRequestBodyWarning: String? {
+        targetMode == .passthrough && base?.replaceRequestBody != nil ? Copy.passthroughSendsRequestBody : nil
+    }
+
     /// Whether the panel's field for `option` holds something set. Path
     /// stripping, response headers and kept addresses have no field.
     func shows(_ option: RuleOption) -> Bool {
@@ -229,6 +239,10 @@ public struct RuleForm: Equatable, Sendable {
 
 public enum FormField: Hashable, Sendable {
     case pattern, target, note, regexHosts, headers, general
+    /// The pattern and methods together take requests another rule takes.
+    /// Shown under the pattern; kept apart from `.pattern` so a change of
+    /// methods can judge it again without touching the pattern's own errors.
+    case match
 }
 
 public struct FormErrors: Error, Equatable, Sendable {
@@ -245,6 +259,7 @@ public struct FormErrors: Error, Equatable, Sendable {
     public mutating func edited(_ field: FormField) {
         messages[field] = nil
         messages[.general] = nil
+        if field == .pattern { messages[.match] = nil }
     }
 
     public var isEmpty: Bool { messages.isEmpty }
@@ -321,10 +336,38 @@ public enum RuleFormCheck {
             let (field, message) = describe(reason)
             errors.add(field, message)
         }
-        if let original = form.duplicating, RuleBook.sameMatch(original, rule) {
-            errors.add(.pattern, Copy.duplicateSamePattern)
+        if let clash = clash(form, rule, others: others) {
+            errors.add(.match, clash)
         }
         return errors.isEmpty ? .success(rule) : .failure(errors)
+    }
+
+    /// `errors` after the methods menu changed `form`: what was said about
+    /// the match is judged again, and the rest stays as it was until the next save.
+    public static func methodsChanged(_ errors: FormErrors, form: RuleForm, id: String, source: RuleSource, others: [Rule]) -> FormErrors {
+        var errors = errors
+        errors.messages[.general] = nil
+        guard !errors.of(.match).isEmpty else { return errors }
+        errors.messages[.match] = nil
+        if case .failure(let found) = check(form, id: id, source: source, others: others), !found.of(.match).isEmpty {
+            errors.messages[.match] = found.of(.match)
+        }
+        return errors
+    }
+
+    /// What `RuleEdits.checkClash` would refuse, judged where the Controller
+    /// judges it: a duplicate always (it starts on its original's match), an
+    /// edit only when its methods changed. A plain add and an edit that keeps
+    /// the methods are saved as `pxs` would not check them either.
+    static func clash(_ form: RuleForm, _ rule: Rule, others: [Rule]) -> String? {
+        let judged = form.duplicating != nil || (form.base.map { $0.methods != form.methods } ?? false)
+        guard judged else { return nil }
+        if let original = form.duplicating, RuleBook.sameMatch(original, rule) { return Copy.duplicateSamePattern }
+        switch RuleEdits.clash(rule, in: others + [rule]) {
+        case nil: return nil
+        case .sameGroup?: return Copy.matchTaken
+        case .otherGroups?: return Copy.matchTakenInOtherGroup
+        }
     }
 
     public static func describe(_ reason: RuleProblem.Reason) -> (FormField, String) {
@@ -350,7 +393,9 @@ public enum RuleFormCheck {
         // The panel has no fields for these; they come from pxs or a file.
         case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed,
              .forcedStatusNeedsHeader, .forcedBody, .methodsEmpty, .forcedBodiesTooLarge, .droppedHeader, .droppedResponseHeader, .cookie,
-             .responseCookie, .tooMany, .cookieHeaderWithCookies, .requestBody, .responseBody, .headerClearedByBody: (.general, Copy.ruleProblem(reason))
+             .responseCookie, .tooMany, .cookieHeaderWithCookies, .requestBody, .responseBody: (.general, Copy.ruleProblem(reason))
+        // A request header is in the form's header rows; a response header is set with pxs.
+        case .headerClearedByBody(_, let header, _): (header == .request ? .headers : .general, Copy.ruleProblem(reason))
         }
     }
 }

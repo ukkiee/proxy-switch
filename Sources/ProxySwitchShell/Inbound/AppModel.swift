@@ -374,7 +374,7 @@ final class AppModel: PanelActions {
         let controller = controller
         Task {
             if case .failure(let error) = await run(controller) {
-                store.actionFailure = Copy.groupFailure(error)
+                store.actionFailure = Copy.groupFailure(error, rules: store.situation.status.rules)
             } else {
                 store.actionFailure = nil
             }

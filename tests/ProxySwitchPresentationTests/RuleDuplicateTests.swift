@@ -75,7 +75,8 @@ func differingSettings(_ one: Rule, _ other: Rule, except: Set<String>) -> [Stri
             Issue.record("saved a duplicate on the original's pattern")
             return
         }
-        #expect(errors.of(.pattern) == [Copy.duplicateSamePattern])
+        #expect(errors.of(.match) == [Copy.duplicateSamePattern])
+        #expect(errors.of(.pattern) == [])
         #expect(errors.of(.general) == [])
         // Written another way that reads the same is the same pattern.
         form.pattern = "API.example.com/v1"
@@ -84,7 +85,7 @@ func differingSettings(_ one: Rule, _ other: Rule, except: Set<String>) -> [Stri
                 Issue.record("saved a duplicate on the original's pattern written another way")
                 return
             }
-            #expect(again.of(.pattern) == [Copy.duplicateSamePattern])
+            #expect(again.of(.match) == [Copy.duplicateSamePattern])
         }
     }
 

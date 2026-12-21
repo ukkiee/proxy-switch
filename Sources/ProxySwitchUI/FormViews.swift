@@ -74,7 +74,7 @@ struct RuleFormScreen: View {
     /// The spots that hold an error, top to bottom.
     private var errorSpots: [FormSpot] {
         var spots = [FormField.pattern, .regexHosts, .target, .note]
-            .filter { !store.formErrors.of($0).isEmpty }
+            .filter { !store.formErrors.of($0).isEmpty || ($0 == .pattern && !store.formErrors.of(.match).isEmpty) }
             .map(FormSpot.field)
         if !store.formErrors.of(.headers).isEmpty { spots.append(.headerErrors) }
         if !store.formErrors.of(.general).isEmpty || store.formFailure != nil { spots.append(.formErrors) }
@@ -91,7 +91,7 @@ struct RuleFormScreen: View {
             .onChange(of: store.form.note) { store.formErrors.edited(.note) }
             .onChange(of: store.form.headers) { store.formErrors.edited(.headers) }
             // Core's method problems (a replaced request body no chosen method sends) sit under the whole form.
-            .onChange(of: store.form.methods) { store.formErrors.edited(.general) }
+            .onChange(of: store.form.methods) { store.formMethodsChanged() }
     }
 
     private func fieldStack(_ reveal: FormReveal) -> some View {
@@ -111,7 +111,7 @@ struct RuleFormScreen: View {
                     // A duplicate is saved only on a new pattern, so the keys start there.
                     .panelField(label: Copy.patternLabel, focusedOnAppear: store.form.duplicating != nil)
                     .font(.system(.body, design: store.form.useRegex ? .monospaced : .default))
-                ForEach(store.formErrors.of(.pattern), id: \.self) { ErrorLine($0) }
+                ForEach(store.formErrors.of(.pattern) + store.formErrors.of(.match), id: \.self) { ErrorLine($0) }
             }
             .id(FormSpot.field(.pattern))
             if store.form.useRegex {
@@ -145,10 +145,18 @@ struct RuleFormScreen: View {
                         }
                     }
                 case .passthrough:
-                    Text(Copy.passthroughExplained)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Copy.passthroughExplained)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        // Here rather than in Advanced, so it shows while Advanced is closed.
+                        if let warning = store.form.passthroughRequestBodyWarning {
+                            Label(warning, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .id(FormSpot.field(.target))

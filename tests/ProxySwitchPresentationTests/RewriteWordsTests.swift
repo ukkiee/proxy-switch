@@ -31,6 +31,10 @@ import Testing
         var quiet = rewriting("q", target: target)
         quiet.responseCookies = []
         #expect(RuleForm(rule: quiet).responseCookieWarning == nil)
+        // A real-server rule's request body opens Advanced on its own; with
+        // the body gone too, nothing does.
+        #expect(RuleForm(rule: quiet).showsAdvanced == (target == .passthrough))
+        quiet.replaceRequestBody = nil
         #expect(!RuleForm(rule: quiet).showsAdvanced)
     }
 
@@ -68,7 +72,11 @@ import Testing
         let omitted = RuleExport.export([rewriting("w", target: .passthrough)], headerValues: .omit)
         let line = try #require(Language.$bound.withValue(.english) { try? ImportPreview.make(data: omitted, current: []).get().additions.first })
         #expect(line.options.contains("Replaces the request body (text left out)"))
-        #expect(line.note == Language.$bound.withValue(.english) { Copy.importNeedsHeaderValues })
+        // The rule has request cookies and a body but no request header: the
+        // note names those two and sends them to pxs, the form having no field.
+        let note = try #require(line.note)
+        #expect(note.contains("cookie values") && note.contains("request body") && note.contains("pxs"))
+        #expect(!note.contains("header"))
     }
 
     /// The address test adds what the rule changes for this method: QUERY

@@ -215,10 +215,25 @@ public enum RuleEdits {
     /// `copy` judges a copy: no rule in its group on its match with a method
     /// in common, and, while it is on, none on in another group.
     public static func checkClash(_ rule: Rule, in rules: [Rule]) throws(ControlError) {
-        if let clash = rules.first(where: { $0.id != rule.id && $0.group == rule.group && RuleBook.sameMatch($0, rule) }) {
-            throw ControlError(.ruleConflict, "another rule has this pattern and one of these methods", detail: .object(["existing": summary(clash)]))
+        switch clash(rule, in: rules) {
+        case nil: return
+        case .sameGroup(let holder)?:
+            throw ControlError(.ruleConflict, "another rule has this pattern and one of these methods", detail: .object(["existing": summary(holder)]))
+        case .otherGroups(let blocking)?:
+            throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: rule.group, in: rules),
+                               detail: .object(["existing": .array(blocking.map(summary))]))
         }
-        if rule.enabled { try checkOtherGroups(rule, in: rules) }
+    }
+
+    /// Why `checkClash` refuses `rule`, for a caller that words it itself
+    /// (the panel's form); nil when it would not.
+    public static func clash(_ rule: Rule, in rules: [Rule]) -> MatchClash? {
+        if let holder = rules.first(where: { $0.id != rule.id && $0.group == rule.group && RuleBook.sameMatch($0, rule) }) {
+            return .sameGroup(holder)
+        }
+        guard rule.enabled else { return nil }
+        let blocking = RuleGroups.onInOtherGroups(sameMatchAs: rule, in: rules)
+        return blocking.isEmpty ? nil : .otherGroups(blocking)
     }
 
     private static func checkOtherGroups(_ rule: Rule, in rules: [Rule]) throws(ControlError) {
@@ -281,4 +296,11 @@ public enum RuleEdits {
     public static func describe(_ reason: RuleProblem.Reason) -> String {
         String(describing: reason)
     }
+}
+
+/// A rule `RuleEdits.checkClash` refuses: another rule in its group on its
+/// match, or, while it is on, rules on in other groups that would hide it.
+public enum MatchClash: Equatable, Sendable {
+    case sameGroup(Rule)
+    case otherGroups([Rule])
 }
