@@ -875,7 +875,9 @@ private struct RuleDetailLine: View {
                     .font(.system(size: 9))
                     .accessibilityHidden(true)
             }
-            if whole {
+            // A target that is all tail (the real server) is never cut: the
+            // hidden "…" below would only leave a gap after it.
+            if whole || row.target == row.targetTail {
                 Text(row.target)
                     .fixedSize()
             } else {

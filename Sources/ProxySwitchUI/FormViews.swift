@@ -90,6 +90,8 @@ struct RuleFormScreen: View {
             .onChange(of: store.form.targetMode) { store.formErrors.edited(.target) }
             .onChange(of: store.form.note) { store.formErrors.edited(.note) }
             .onChange(of: store.form.headers) { store.formErrors.edited(.headers) }
+            // Core's method problems (a replaced request body no chosen method sends) sit under the whole form.
+            .onChange(of: store.form.methods) { store.formErrors.edited(.general) }
     }
 
     private func fieldStack(_ reveal: FormReveal) -> some View {
@@ -100,6 +102,9 @@ struct RuleFormScreen: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
+                    // Beside the pattern, as a request line puts the method before
+                    // the address; a menu so the form stays as tall as it was.
+                    MethodMenu(form: $store.form)
                     ModeSwitch(label: Copy.patternModeLabel, off: Copy.patternModeAddress, on: Copy.patternModeRegex, isOn: $store.form.useRegex)
                 }
                 TextField(store.form.useRegex ? Copy.regexPlaceholder : Copy.patternPlaceholder, text: $store.form.pattern)
@@ -324,10 +329,16 @@ struct AdvancedFields: View {
                 HintedToggle(title: Copy.cacheOff, hint: Copy.cacheOffHint, isOn: $store.form.cacheOff)
             }
             if let note = store.form.setWithPxsNote {
-                Text(note)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(note)
+                        .foregroundStyle(.secondary)
+                    if let warning = store.form.responseCookieWarning {
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if store.form.targetMode.uses(.headers) {
                 headerRows
@@ -383,6 +394,40 @@ struct AdvancedFields: View {
                 .id(FormSpot.headerErrors)
             }
         }
+    }
+}
+
+/// The methods a rule takes, chosen one by one from a menu; none chosen is
+/// every method. Shown as the rule row shows them.
+struct MethodMenu: View {
+    @Binding var form: RuleForm
+
+    var body: some View {
+        Menu {
+            Button {
+                form.methods = nil
+            } label: {
+                if form.methods == nil { Label(Copy.methodsAll, systemImage: "checkmark") } else { Text(Copy.methodsAll) }
+            }
+            Divider()
+            ForEach(RuleMethod.allCases, id: \.self) { method in
+                Toggle(method.rawValue, isOn: Binding { form.methods?.contains(method) == true } set: { _ in form.toggle(method) })
+            }
+        } label: {
+            Text(form.methods.map(Copy.methodsShort) ?? Copy.methodsAll)
+                .font(.system(size: 11, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .padding(.horizontal, 7)
+        .frame(height: SegmentLook.height)
+        .background(Color.primary.opacity(form.methods == nil ? 0.06 : 0.12),
+                    in: RoundedRectangle(cornerRadius: SegmentLook.cornerRadius, style: .continuous))
+        .help(Copy.methodsHelp)
+        .accessibilityLabel(Copy.methodsLabel)
+        .accessibilityValue(form.methods.map(RuleMethod.text) ?? Copy.methodsAll)
+        .accessibilityHint(Copy.methodsHelp)
     }
 }
 

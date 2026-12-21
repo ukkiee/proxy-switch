@@ -21,7 +21,8 @@ public struct ImportPreview: Equatable, Sendable {
         /// Names only, like `headerNames`, so both header lines read alike.
         public let responseHeaderNames: [String]
         /// Request options (Host, Origin, path) then response options (CORS,
-        /// caching) that are on, in words, then the group.
+        /// caching) that are on, in words, then the rewrites (names and sizes,
+        /// request cookie values hidden), then the group.
         public let options: [String]
         public let enabled: Bool
         public let note: String?
@@ -71,6 +72,14 @@ public struct ImportPreview: Equatable, Sendable {
         if let delay = scope.delayMilliseconds { options.append(Copy.importDelays(delay)) }
         if let status = scope.forcedStatus { options.append(Copy.importForcesStatus(status)) }
         if let bytes = scope.forcedBodyBytes { options.append(Copy.importSetsBody(bytes)) }
+        if !scope.dropHeaderNames.isEmpty { options.append(Copy.importDropsHeaders(scope.dropHeaderNames)) }
+        if !scope.cookieNames.isEmpty { options.append(Copy.importSetsCookies(scope.cookieNames)) }
+        if !scope.dropCookieNames.isEmpty { options.append(Copy.importDropsCookies(scope.dropCookieNames)) }
+        if let body = scope.requestBody { options.append(Copy.importReplacesRequestBody(body)) }
+        if !scope.dropResponseHeaderNames.isEmpty { options.append(Copy.importDropsResponseHeaders(scope.dropResponseHeaderNames)) }
+        if !scope.responseCookieNames.isEmpty { options.append(Copy.importSetsResponseCookies(scope.responseCookieNames)) }
+        if !scope.dropResponseCookieNames.isEmpty { options.append(Copy.importDropsResponseCookies(scope.dropResponseCookieNames)) }
+        if let bytes = scope.responseBodyBytes { options.append(Copy.importReplacesResponseBody(bytes)) }
         if let group = scope.group { options.append(Copy.importGroup(group)) }
         return Line(id: rule.id + "-" + UUID().uuidString, pattern: scope.match, isRegex: scope.isRegex, hosts: scope.hosts,
                     target: RuleRows.targetText(scope.target), targetIsOtherRemote: scope.sendsToOtherRemote, headerNames: scope.headerNames,

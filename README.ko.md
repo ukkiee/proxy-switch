@@ -43,6 +43,8 @@ HTTPS 요청을 다루려면 인증서가 필요합니다. 인증서는 이 Mac 
 | 대상 | 요청을 보낼 서버 주소나 포트 | `3000`, `localhost:3000`, `https://staging.example.com` |
 | 메모 | 규칙 목록에서 패턴 위에 보이는 이름 | 로컬 개발, 스테이징 테스트 |
 
+패턴 옆 메뉴에서 POST, QUERY 처럼 메서드를 고르면 그 메서드의 요청만 규칙이 받습니다. 아무것도 고르지 않으면 모든 메서드를 받습니다.
+
 원래 서버로 보내면서 헤더만 바꾸려면 대상에서 "실서버 유지"를 고릅니다.
 
 고급의 "CORS 허용"을 켜면 다른 출처의 페이지가 보낸 요청을 브라우저가 막지 않도록 응답에 CORS 헤더를 붙입니다. 규칙에 적은 사이트와 localhost 에서 온 요청만 허용합니다. "캐시 끄기"는 고친 파일이 안 보일 때 켭니다. 켜기 전에 브라우저가 저장한 파일은 지우지 못하니 강력 새로고침을 한 번 합니다. 두 옵션 모두 "실서버 유지" 규칙에는 적용되지 않습니다.
@@ -70,7 +72,7 @@ pxs status                    # 상태 확인
 pxs off                       # 끄기
 ```
 
-`pxs map` 과 `pxs rules set` 에 `--cors`, `--cache-off` 를 붙이면 같은 두 옵션이 켜지고, `--response-header K=V` 로 응답 헤더를 더하거나 바꿉니다. 응답 헤더가 여럿이면 거듭 붙입니다. 응답 헤더는 `pxs` 로만 정하고, 이것도 "실서버 유지" 규칙에는 적용되지 않습니다.
+`pxs map` 과 `pxs rules set` 에 `--cors`, `--cache-off` 를 붙이면 같은 두 옵션이 켜지고, `--response-header K=V` 로 응답 헤더를 더하거나 바꿉니다. 응답 헤더가 여럿이면 거듭 붙입니다. 응답 헤더는 `pxs` 로만 정하고, "실서버 유지" 규칙에도 적용됩니다.
 
 `--delay MS` 를 붙이면 대상에 보내기 전에 그만큼 기다리고(최대 60000), `--status CODE` 를 붙이면 대상에 보내지 않고 그 상태 코드를 빈 본문으로 돌려줍니다. 느리거나 실패하는 서버를 흉내 낼 때 씁니다. 두 옵션도 "실서버 유지" 규칙에는 적용되지 않습니다.
 
@@ -82,6 +84,27 @@ pxs off                       # 끄기
 pxs map app.example.com/api 3000 --method GET,HEAD           # 조회는 개발 서버로
 pxs map app.example.com/api 3000 --method POST --status 500  # 저장은 실패로
 ```
+
+메서드에는 QUERY 도 있습니다. 검색처럼 묻는 내용을 본문에 담는 조회 메서드입니다. `fetch` 에서는 `method: "QUERY"` 처럼 대문자로 씁니다. fetch 는 DELETE, GET, HEAD, OPTIONS, POST, PUT 만 대문자로 바꾸므로 `"query"` 는 소문자로 나가고 QUERY 규칙에 걸리지 않습니다(대개 서버도 받지 않습니다).
+
+규칙은 요청과 응답의 일부도 바꿉니다. "실서버 유지" 규칙에도 되고, 옵션마다 거듭 붙일 수 있습니다.
+
+- `--drop-header NAME`, `--drop-response-header NAME` 은 헤더를 지웁니다.
+- `--cookie NAME=VALUE` 는 그 요청에만 쿠키를 넣고, `--drop-cookie NAME` 은 쿠키를 뺍니다. 브라우저에는 남지 않습니다.
+- `--response-cookie 'NAME=VALUE; Path=/'` 는 응답에 Set-Cookie 줄을 더하고, 서버가 보낸 같은 이름의 줄은 지웁니다. `--drop-response-cookie NAME` 은 서버가 보낸 줄을 지웁니다.
+- `--replace-request-body TEXT`(또는 `--replace-request-body-file PATH`)는 페이지가 보낸 본문 대신 그 글을 보냅니다. POST, PUT, PATCH, QUERY 요청에만 씁니다.
+- `--replace-response-body TEXT`(또는 `--replace-response-body-file PATH`)는 서버가 준 본문 대신 그 글을 브라우저에 줍니다.
+
+`--replace-response-body` 는 서버에 요청을 보내고, 서버가 준 상태 코드는 그대로 둔 채 본문만 바꿉니다. `--status` 와 `--response-body` 는 서버에 묻지 않고 답합니다. 둘은 한 규칙에 함께 둘 수 없습니다. 204, 205, 304 응답은 바꿀 본문이 없어 그대로 가고, 최근 요청에 그 이유가 보입니다.
+
+**주의:** 바꾼 요청 본문은 로그인한 계정으로 실서버에 갑니다. 페이지가 무엇을 보내려 했든 서버는 정해 둔 글을 받아 저장하므로, "실서버 유지" 규칙에서는 `--method` 로 좁혀 씁니다. 응답으로 넣은 쿠키는 규칙을 꺼도 사이트에 남고, 이름이 같으면 운영 사이트의 쿠키를 덮어써 로그아웃될 수 있습니다. 넣을 때 `pxs` 와 패널이 이를 알립니다.
+
+```sh
+pxs map account.example.com/api/me passthrough --replace-response-body '{"plan":"expired"}'  # 요금제 만료 화면 보기
+pxs map app.example.com passthrough --response-cookie 'beta=1; Path=/'                         # 기능 플래그 켜기
+```
+
+패널에서는 이 설정을 `pxs` 로만 정합니다. 고급에 한 줄로 보이고, 편집해 저장해도 남습니다. `pxs rules set` 은 `--no-cookies`, `--no-replace-request-body` 처럼 옵션마다 `--no-` 로 지웁니다.
 
 ```sh
 pxs ports                                   # 개발 서버가 열어 둔 포트 보기
@@ -95,6 +118,8 @@ pxs test https://app.example.com/api/users  # 이 요청을 어느 규칙이 받
 `pxs group use` 는 묶음이 없는 규칙을 건드리지 않고, 묶음이 생기면 패널에도 묶음을 고르는 메뉴가 나옵니다. `pxs phone on` 은 프록시가 켜져 있을 때만 되고, 휴대폰은 그래도 Mac 화면의 QR 코드를 열어야 연결됩니다.
 
 `pxs test` 는 요청을 보내지 않고 프록시와 같은 방식으로 판정합니다. 켜져 있지 않아도 되고, 주소는 맞지만 꺼져 있거나 다른 메서드만 받거나 앞 규칙에 가려진 규칙도 알려 줍니다. 규칙이 받으면 0, 받는 규칙이 없으면 53으로 끝납니다. 패널 설정에도 같은 시험이 있습니다.
+
+`pxs on --config FILE` 은 프로젝트가 파일로 나눠 쓰는 규칙을 켜고, 그 규칙이 내 이름으로 할 수 있는 일은 먼저 동의를 받습니다. 다른 서버로 보내는 규칙은 `--allow-remote`, 헤더나 쿠키를 바꾸는 규칙은 `--allow-headers`, 응답 본문을 정하거나 바꾸는 규칙은 `--allow-body`, 요청 본문을 바꾸는 규칙은 `--allow-request-body`, 응답 쿠키를 넣는 규칙은 `--allow-response-cookies` 가 있어야 켜집니다. 없으면 47로 끝나고 필요한 플래그를 알려 줍니다.
 
 전체 명령과 옵션은 `pxs --help` 로 봅니다. 모든 명령에 `--json` 을 붙일 수 있어 스크립트나 AI 에이전트에 물리기 좋습니다.
 

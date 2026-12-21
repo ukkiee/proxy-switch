@@ -58,6 +58,24 @@ public enum RuleOption: CaseIterable, Sendable {
     case forcedBody
 }
 
+/// One thing only pxs sets, as the Advanced line names it (`Copy.setWithPxs`).
+public enum PxsSetting: Equatable, Sendable {
+    case droppedHeaders(Int)
+    case requestCookies(Int)
+    case droppedCookies(Int)
+    /// UTF-8 bytes; nil when an export left the text out.
+    case requestBody(bytes: Int?)
+    case responseHeaders(Int)
+    case droppedResponseHeaders(Int)
+    case responseCookies(Int)
+    case droppedResponseCookies(Int)
+    case keptAddresses
+    case delay(milliseconds: Int)
+    case forcedStatus(Int)
+    case forcedBody(bytes: Int)
+    case responseBody(bytes: Int)
+}
+
 /// The add and edit screens' fields as typed. Nothing is checked here; `check` does.
 public struct RuleForm: Equatable, Sendable {
     /// The pattern, or the regex source when `useRegex` is on.
@@ -90,7 +108,8 @@ public struct RuleForm: Equatable, Sendable {
     public var forcedStatus: Int?
     /// Set with pxs, like `responseHeaders`.
     public var forcedBody: String?
-    /// Set with pxs only: `Rule.methods`, kept through `base` on save.
+    /// `Rule.methods`: nil takes every method. `toggle(_:)` never leaves an
+    /// empty set, which Core refuses (`methodsEmpty`).
     public var methods: Set<RuleMethod>?
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
@@ -98,7 +117,8 @@ public struct RuleForm: Equatable, Sendable {
     public var group: String?
     public var enabled = true
     /// The rule the form was filled from. The saved rule starts as a copy of
-    /// it, so what the form has no field for is kept as it is.
+    /// it, so what the form has no field for is kept as it is: the request
+    /// and response rewrites, which pxs alone sets, are read from here.
     public var base: Rule?
     /// The rule this form duplicates. Saving on its pattern is refused: the
     /// copy would sit behind it on the same requests.
@@ -148,18 +168,49 @@ public struct RuleForm: Equatable, Sendable {
         group = rule.group
         note = rule.note ?? ""
         enabled = rule.enabled
-        showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) }
+        // Open too for response cookies: their warning lives in Advanced.
+        showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) } || !rule.responseCookies.isEmpty
     }
 
-    /// The one line Advanced shows for what only pxs sets and this target
-    /// kind applies, or nil when there is none.
-    public var setWithPxsNote: String? {
-        Copy.setWithPxs(responseHeaders: targetMode.uses(.responseHeaders) ? responseHeaders.count : 0,
-                        keepsAddresses: targetMode.uses(.keepResponseAddresses) && keepResponseAddresses,
-                        delayMilliseconds: targetMode.uses(.delay) ? delayMilliseconds : nil,
-                        forcedStatus: targetMode.uses(.forcedStatus) ? forcedStatus : nil,
-                        forcedBodyBytes: targetMode.uses(.forcedBody) ? forcedBody?.utf8.count : nil,
-                        methods: methods.map(RuleMethod.text))
+    /// The methods menu's choice: `method` in or out; none left is every method.
+    public mutating func toggle(_ method: RuleMethod) {
+        var chosen = methods ?? []
+        if chosen.remove(method) == nil { chosen.insert(method) }
+        methods = chosen.isEmpty ? nil : chosen
+    }
+
+    /// What only pxs sets and this target kind applies, request side first.
+    /// The rewrites apply to every target kind.
+    public var setWithPxs: [PxsSetting] {
+        var settings: [PxsSetting] = []
+        let kept = base
+        if let kept {
+            if !kept.dropHeaders.isEmpty { settings.append(.droppedHeaders(kept.dropHeaders.count)) }
+            if !kept.cookies.isEmpty { settings.append(.requestCookies(kept.cookies.count)) }
+            if !kept.dropCookies.isEmpty { settings.append(.droppedCookies(kept.dropCookies.count)) }
+            if let body = kept.replaceRequestBody { settings.append(.requestBody(bytes: body.text?.utf8.count)) }
+        }
+        if targetMode.uses(.responseHeaders), !responseHeaders.isEmpty { settings.append(.responseHeaders(responseHeaders.count)) }
+        if let kept {
+            if !kept.dropResponseHeaders.isEmpty { settings.append(.droppedResponseHeaders(kept.dropResponseHeaders.count)) }
+            if !kept.responseCookies.isEmpty { settings.append(.responseCookies(kept.responseCookies.count)) }
+            if !kept.dropResponseCookies.isEmpty { settings.append(.droppedResponseCookies(kept.dropResponseCookies.count)) }
+        }
+        if targetMode.uses(.keepResponseAddresses), keepResponseAddresses { settings.append(.keptAddresses) }
+        if targetMode.uses(.delay), let delayMilliseconds { settings.append(.delay(milliseconds: delayMilliseconds)) }
+        if targetMode.uses(.forcedStatus), let forcedStatus { settings.append(.forcedStatus(forcedStatus)) }
+        if targetMode.uses(.forcedBody), let forcedBody { settings.append(.forcedBody(bytes: forcedBody.utf8.count)) }
+        if let body = kept?.replaceResponseBody { settings.append(.responseBody(bytes: body.utf8.count)) }
+        return settings
+    }
+
+    /// The one line Advanced shows for `setWithPxs`, or nil when there is none.
+    public var setWithPxsNote: String? { Copy.setWithPxs(setWithPxs) }
+
+    /// Shown under that line while the rule sets response cookies: they
+    /// outlive the rule, unlike everything else it changes.
+    public var responseCookieWarning: String? {
+        base?.responseCookies.isEmpty == false ? Copy.responseCookiesStay : nil
     }
 
     /// Whether the panel's field for `option` holds something set. Path

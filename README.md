@@ -43,6 +43,8 @@ Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on.
 | Target | The server address or port to send requests to | `3000`, `localhost:3000`, `https://staging.example.com` |
 | Note | A name shown above the pattern in the rule list | Local dev, Staging test |
 
+The menu next to Pattern limits the rule to the methods you pick, such as POST or QUERY. Pick none and it takes every method.
+
 To keep sending requests to the original server and change only the headers, choose "Original" next to Target.
 
 Under Advanced, "Allow CORS" adds CORS headers to responses so the browser doesn't block requests from pages on another origin. It allows only requests from the sites in your rules and from localhost. Turn on "Disable caching" when your changes don't show up. It can't clear files the browser saved before you turned it on, so hard-reload once. Neither option applies to rules set to "Original".
@@ -70,7 +72,7 @@ pxs status                    # show status
 pxs off                       # turn off
 ```
 
-`pxs map` and `pxs rules set` take `--cors` and `--cache-off` for the same two options, and `--response-header K=V` (repeat it for more) to add or replace a response header. Response headers are set only with `pxs`, and they don't apply to "Original" rules either.
+`pxs map` and `pxs rules set` take `--cors` and `--cache-off` for the same two options, and `--response-header K=V` (repeat it for more) to add or replace a response header. Response headers are set only with `pxs`, and they work on "Original" rules too.
 
 They also take `--delay MS` (up to 60000) to wait before asking the target, and `--status CODE` to answer with that status and an empty body without asking the target. Use them to try out a slow or failing server. Neither applies to "Original" rules.
 
@@ -82,6 +84,27 @@ To apply a rule to some methods only, add `--method` (repeat it or join with com
 pxs map app.example.com/api 3000 --method GET,HEAD           # reads go to the dev server
 pxs map app.example.com/api 3000 --method POST --status 500  # saves fail
 ```
+
+QUERY is one of the methods: a read that carries its question in the body, like a search. In `fetch`, write `method: "QUERY"` in capitals. fetch capitalizes only DELETE, GET, HEAD, OPTIONS, POST and PUT, so `"query"` goes out lowercase and no QUERY rule takes it (most servers refuse it too).
+
+Rules can also change parts of a request or response, on "Original" rules too. Repeat each option for more.
+
+- `--drop-header NAME` and `--drop-response-header NAME` remove a header.
+- `--cookie NAME=VALUE` sets a cookie on the request only, and `--drop-cookie NAME` takes one out. The browser keeps neither change.
+- `--response-cookie 'NAME=VALUE; Path=/'` adds a Set-Cookie line, replacing the server's line for that name. `--drop-response-cookie NAME` removes the server's.
+- `--replace-request-body TEXT` (or `--replace-request-body-file PATH`) sends that text in place of the page's body, on POST, PUT, PATCH and QUERY requests only.
+- `--replace-response-body TEXT` (or `--replace-response-body-file PATH`) gives the browser that text in place of the server's body.
+
+`--replace-response-body` still asks the server and keeps the status it answers with; only the body changes. `--status` with `--response-body` never asks the server. The two can't go on one rule. A 204, 205 or 304 answer has no body to replace, so it passes as it is, and Recent requests says so.
+
+**Careful:** a replaced request body goes to the real server as you, signed in. Whatever the page meant to send, the server gets and saves your text, so on an "Original" rule narrow it with `--method`. A response cookie stays on the site after you turn the rule off and can replace the live site's cookie of the same name, which may sign you out. `pxs` warns about it when you add one, and so does the panel.
+
+```sh
+pxs map account.example.com/api/me passthrough --replace-response-body '{"plan":"expired"}'  # see the expired-plan screen
+pxs map app.example.com passthrough --response-cookie 'beta=1; Path=/'                         # turn a feature flag on
+```
+
+In the panel these are set only with `pxs`: Advanced lists them in one line, and saving the rule keeps them. `pxs rules set` removes each with its `--no-` option, such as `--no-cookies` or `--no-replace-request-body`.
 
 ```sh
 pxs ports                                   # ports your dev servers are listening on
@@ -95,6 +118,8 @@ pxs test https://app.example.com/api/users  # which rule takes this request, and
 `pxs group use` leaves rules in no group alone, and once you have groups the panel shows a menu to switch between them. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
 
 `pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. Settings in the panel has the same test.
+
+`pxs on --config FILE` turns on rules a project shares in a file, and asks first for what they could do as you. A file whose rules send to another server needs `--allow-remote`, headers or cookies `--allow-headers`, a set or replaced response body `--allow-body`, a replaced request body `--allow-request-body`, and response cookies `--allow-response-cookies`. Without them it exits 47 and names the flags it needs.
 
 Run `pxs --help` for every command and option. All commands accept `--json`, which makes them easy to script or hand to an AI agent.
 

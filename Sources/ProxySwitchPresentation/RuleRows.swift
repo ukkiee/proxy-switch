@@ -27,8 +27,9 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     /// What the row keeps of the target however narrow it gets: the port of a
     /// local target, the last two labels (and port) of a remote host.
     public let targetTail: String
-    /// What the rule changes about the answer itself (delay, forced status),
-    /// shown after the target: such a rule gives no real answer, easily forgotten.
+    /// What the rule changes about the answer itself (delay, forced status,
+    /// replaced body), shown after the target: such a rule gives no real
+    /// answer, easily forgotten.
     public let response: String?
     public let enabled: Bool
     public let isCLI: Bool
@@ -97,7 +98,9 @@ public enum RuleRows {
             return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target),
                            methods: rule.methods.map(RuleMethod.text), methodsShown: rule.methods.map(Copy.methodsShort),
                            targetTail: targetTail(rule.target),
-                           response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus), enabled: rule.enabled,
+                           response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus,
+                                                          replacesResponseBody: rule.replaceResponseBody != nil),
+                           enabled: rule.enabled,
                            isCLI: rule.source == .cli, group: rule.group, reach: reach,
                            activity: seen.map { Copy.ruleActivity($0.hits[rule.id], now: $0.readAt) },
                            activityShort: seen.map { Copy.ruleActivityShort($0.hits[rule.id], now: $0.readAt) },

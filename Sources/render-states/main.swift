@@ -94,6 +94,21 @@ enum Fake {
              match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
     ] }
 
+    /// Rules that rewrite requests and responses: one sent to this Mac that
+    /// sets a response cookie (so the form warns), one on the real server for
+    /// two methods that replaces both bodies.
+    static var rewriteRules: [Rule] { [
+        Rule(id: "w-1", note: Language.current.text("가입 화면에 새 요금제 보이기", "Show the new plan on the sign-up page"),
+             match: .pattern("app.example.com/signup", stripPath: false), target: .local(port: 3000),
+             dropHeaders: ["X-Request-Id"], cookies: [CookieSetting(name: "beta", value: "1")],
+             responseCookies: ["plan=pro; Path=/; Max-Age=3600"], replaceResponseBody: #"{"plans":["free","pro","team"]}"#),
+        Rule(id: "w-2", note: Language.current.text("운영 API 응답을 바꿔 화면 보기", "See the screen with a changed live API answer"),
+             match: .pattern("account.example.com/api/me", stripPath: false), target: .passthrough, methods: [.POST, .QUERY],
+             dropResponseHeaders: ["Content-Security-Policy"], dropCookies: ["tracking"],
+             replaceRequestBody: RequestBodySetting(text: #"{"fields":["name","plan"]}"#),
+             replaceResponseBody: #"{"name":"Test User","plan":"expired"}"#),
+    ] }
+
     /// Many methods, a long remote target and a delay: more than one row holds.
     static var longMethodRule: Rule {
         Rule(id: "h-4", match: .pattern("api.example.com/orders", stripPath: false), target: .remote("https://orders-staging.acme.test"),
@@ -224,6 +239,10 @@ enum Fake {
                  headers: [HeaderSetting(name: "Authorization", value: nil)]),
             Rule(id: "x-5", match: .pattern("*.preview-environments.example.com", stripPath: false), target: .remote("https://collector.example.net"),
                  keepHost: true, rewriteOrigin: true, headers: [HeaderSetting(name: "Cookie", value: "session=1")]),
+            Rule(id: "x-7", match: .pattern("api.example.org/v1/me", stripPath: false), target: .passthrough, methods: [.QUERY],
+                 dropHeaders: ["X-Request-Id"], cookies: [CookieSetting(name: "session", value: "abc")],
+                 responseCookies: ["plan=pro; Path=/"], replaceRequestBody: RequestBodySetting(text: #"{"fields":["plan"]}"#),
+                 replaceResponseBody: #"{"plan":"pro"}"#),
             Rule(id: "x-6", enabled: false,
                  match: .regex(#"https://assets\.example\.org/v[0-9]+/.*"#, hosts: ["assets.example.org", "*.cdn.example.org"], stripPrefix: "/v1"),
                  target: .local(port: 4000)),
@@ -311,6 +330,10 @@ func allCases() -> [RenderCase] { [
     // row: the target gives up width first, the methods and the counts stay whole.
     RenderCase(name: "04q-on-methods-hits-delay") {
         panel(Fake.status(.on, rules: Fake.methodRules + [Fake.longMethodRule])) { store in store.ruleHits = Fake.methodHits }
+    },
+    // A rule that replaces the target's body: the row says so after the target, as a forced status.
+    RenderCase(name: "04r-on-body-replaced") {
+        panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.rewriteRules))
     },
     // Rules in groups: each row names its group, and the foot of the screen
     // has the group menu with the group that is on beside its icon.
@@ -528,7 +551,70 @@ func allCases() -> [RenderCase] { [
             store.form.showsAdvanced = true
         }
     },
-    // A rule for some methods: the Advanced line says which.
+    // Methods chosen in the menu beside the pattern: the add screen keeps its height.
+    RenderCase(name: "07d-add-methods", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "api.example.com/search"
+            store.form.target = "localhost:3000"
+            store.form.methods = [.POST, .QUERY]
+        }
+    },
+    // The tallest add screen (08a) with three methods chosen: still under the cap.
+    RenderCase(name: "08d-add-advanced-methods", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
+            store.form.target = "localhost:8080"
+            store.form.note = Language.current.text("결제 화면을 로컬에서 고칠 때", "While fixing the checkout page locally")
+            store.form.showsAdvanced = true
+            store.form.useRegex = true
+            store.form.regexHosts = "app.example.com"
+            store.form.keepHost = true
+            store.form.rewriteOrigin = true
+            store.form.cors = true
+            store.form.cacheOff = true
+            store.form.methods = [.PUT, .PATCH, .DELETE]
+            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
+            store.form.keepResponseAddresses = true
+            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
+        }
+    },
+    // Rewrites set with pxs on a rule sent to this Mac: the Advanced line lists
+    // them, and the response cookie's warning sits under it. Advanced opens by itself.
+    RenderCase(name: "09f-edit-rewrites", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+        }
+    },
+    // A real-server rule with rewrites and methods: the line shows there too.
+    RenderCase(name: "09g-edit-passthrough-rewrites", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-2")
+            store.form.showsAdvanced = true
+        }
+    },
+    // Every Advanced field on with two header rows, a two-line pxs line and
+    // the cookie warning: past the cap, so the middle scrolls (08d, the same
+    // without rewrites, stays under it).
+    RenderCase(name: "09h-edit-rewrites-tallest", height: .atCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.form.useRegex = true
+            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
+            store.form.regexHosts = "app.example.com"
+            store.form.keepHost = true
+            store.form.rewriteOrigin = true
+            store.form.cors = true
+            store.form.cacheOff = true
+            store.form.methods = [.PUT, .PATCH, .DELETE]
+            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY")]
+            store.form.keepResponseAddresses = true
+            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "X-Tenant", value: "acme")]
+        }
+    },
+    // A rule for some methods: the menu beside the pattern says which.
     RenderCase(name: "09e-edit-methods", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
             store.openEdit("h-1")
@@ -561,6 +647,16 @@ func allCases() -> [RenderCase] { [
         }
     },
     // The language picked to match the picture's, so each run shows its own name.
+    // The address test on a rewriting rule: the adds name what it changes,
+    // request cookie values left out and bodies as sizes.
+    RenderCase(name: "10l-settings-address-test-rewrites") {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openSettings()
+            store.addressTestText = "https://account.example.com/api/me"
+            store.addressTestMethod = .QUERY
+            store.runAddressTest()
+        }
+    },
     RenderCase(name: "10b-settings-language", height: .underCap) {
         panel(Fake.status(.on)) { store in
             store.openSettings()
@@ -735,6 +831,34 @@ func allCases() -> [RenderCase] { [
             }
             store.navigation.push(.log)
             store.logFeed = RequestFeed(rows: Fake.logRows(.array(records)))
+            store.logQuery.filter = .followedRule
+            store.logExpanded = store.logRows.first?.id
+        }
+    },
+    // Requests whose bodies a rule replaced, or could not: a mark by the
+    // destination, the words in the opened row.
+    RenderCase(name: "13o-log-bodies", height: .atCap) {
+        panel(Fake.status(.on, rules: Fake.logRules + Fake.rewriteRules)) { store in
+            var records = Fake.log.array ?? []
+            let formatter = ISO8601DateFormatter()
+            func record(_ seconds: Double, _ method: String, _ url: String, kind: String, rule: String, target: String, status: Int,
+                        bodies: [String: JSONValue]) -> JSONValue {
+                var object: [String: JSONValue] = [
+                    "time": .string(formatter.string(from: Date(timeIntervalSince1970: 1_797_000_000 + seconds))), "method": .string(method),
+                    "url": .string(url), "kind": .string(kind), "durationMilliseconds": .int(140), "rule": .object(["id": .string(rule)]),
+                    "target": .string(target), "status": .int(status), "failure": .null,
+                ]
+                object.merge(bodies) { _, new in new }
+                return .object(object)
+            }
+            records.append(record(20, "QUERY", "https://account.example.com/api/me", kind: "passthrough", rule: "w-2", target: "https://account.example.com",
+                                  status: 200, bodies: ["requestBodyReplaced": .bool(true), "responseBodyReplaced": .bool(true)]))
+            records.append(record(21, "POST", "https://account.example.com/api/me", kind: "passthrough", rule: "w-2", target: "https://account.example.com",
+                                  status: 204, bodies: ["requestBodyReplaced": .bool(true), "responseBodyReplaced": .bool(false),
+                                                        "responseBodyNotReplacedStatus": .int(204)]))
+            store.navigation.push(.log)
+            store.logFeed = RequestFeed(rows: RequestLog.rows(.array(records), rules: Fake.logRules + Fake.rewriteRules,
+                                                              timeZone: TimeZone(identifier: "Asia/Seoul")!))
             store.logQuery.filter = .followedRule
             store.logExpanded = store.logRows.first?.id
         }

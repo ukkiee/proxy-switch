@@ -7,7 +7,7 @@ import ProxySwitchCore
 public struct AddressTestLines: Equatable, Sendable {
     public let verdict: AddressTest.Verdict
     public let headline: String
-    /// A delay, CORS, cache off, headers: what the taking rule adds. nil when none.
+    /// A delay, CORS, headers, the rewrites: what the taking rule adds. nil when none.
     public let adds: String?
     /// One clause per reason, joined; nil when no other rule matched.
     public let passedOver: String?
@@ -29,9 +29,12 @@ public struct AddressTestLines: Equatable, Sendable {
             if let delay = forwarding.delayMilliseconds { adds.append(Copy.delayPhrase(delay)) }
             if forwarding.response.cors != nil { adds.append(Copy.addressTestCORS) }
             if !forwarding.headers.set.isEmpty { adds.append(Copy.addressTestHeaders(forwarding.headers.set.count)) }
-        case (.taken, .passthrough(_, let plan, _)):
-            headline = Copy.addressTestPassthrough(chosen ?? "")
+            adds += Self.rewrites(forwarding.headers, forwarding.response, forced: forwarding.forcedStatus != nil)
+        case (.taken, .passthrough(_, let plan, let response)):
             if !plan.set.isEmpty { adds.append(Copy.addressTestHeaders(plan.set.count)) }
+            if !response.set.isEmpty { adds.append(Copy.pxsPhrase(.responseHeaders(response.set.count))) }
+            adds += Self.rewrites(plan, response, forced: false)
+            headline = adds.isEmpty ? Copy.addressTestPassthrough(chosen ?? "") : Copy.addressTestPassthroughChanged(chosen ?? "")
         case (.noRule, _):
             headline = Copy.addressTestNoRule
         case (.notRouted, _):
@@ -60,6 +63,25 @@ public struct AddressTestLines: Equatable, Sendable {
         if !methods.isEmpty { clauses.append(Copy.addressTestOtherMethods(methods.joined(separator: ", "))) }
         if let hider, !hidden.isEmpty { clauses.append(Copy.addressTestHidden(hidden.joined(separator: ", "), by: hider)) }
         passedOver = clauses.isEmpty ? nil : clauses.joined(separator: " · ")
+    }
+
+    /// The rewrites the plans carry, in the Advanced line's words. Request
+    /// cookie values stay out; bodies show as sizes. `plan.body` is there only
+    /// for a method that sends one. A forced answer asks no target, so its
+    /// request rewrites go nowhere; its own head still takes the response ones.
+    private static func rewrites(_ plan: HeaderPlan, _ response: ResponsePlan, forced: Bool) -> [String] {
+        var settings: [PxsSetting] = []
+        if !forced {
+            if !plan.drop.isEmpty { settings.append(.droppedHeaders(plan.drop.count)) }
+            if !plan.cookies.set.isEmpty { settings.append(.requestCookies(plan.cookies.set.count)) }
+            if !plan.cookies.drop.isEmpty { settings.append(.droppedCookies(plan.cookies.drop.count)) }
+            if let body = plan.body { settings.append(.requestBody(bytes: body.text.utf8.count)) }
+        }
+        if !response.drop.isEmpty { settings.append(.droppedResponseHeaders(response.drop.count)) }
+        if !response.cookies.add.isEmpty { settings.append(.responseCookies(response.cookies.add.count)) }
+        if !response.cookies.drop.isEmpty { settings.append(.droppedResponseCookies(response.cookies.drop.count)) }
+        if let body = response.body { settings.append(.responseBody(bytes: body.utf8.count)) }
+        return settings.map(Copy.pxsPhrase)
     }
 
     /// The panel never asks for a preflight (`pxs test --preflight` does); a

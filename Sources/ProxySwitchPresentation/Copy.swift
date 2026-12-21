@@ -447,9 +447,6 @@ public enum Copy {
     public static func delaySetWithPxs(_ milliseconds: Int) -> String {
         t("대상에 보내기 전에 \(delayLength(milliseconds)) 기다려요 (pxs 로 설정)", "Waits \(delayLength(milliseconds)) before asking the target (set with pxs)")
     }
-    public static func methodsSetWithPxs(_ methods: String) -> String {
-        t("\(methods) 요청에만 적용해요 (pxs 로 설정)", "Only for \(methods) requests (set with pxs)")
-    }
     public static func methodsPhrase(_ methods: String) -> String { t("\(methods) 요청만", "\(methods) only") }
     public static func forcedStatusSetWithPxs(_ status: Int) -> String {
         t("대상에 보내지 않고 \(status) 로 답해요 (pxs 로 설정)", "Answers \(status) without asking the target (set with pxs)")
@@ -465,39 +462,67 @@ public enum Copy {
     }
     /// One line for everything only pxs sets: Advanced has no room for two.
     /// One setting gets its sentence; more are listed after one label.
-    public static func setWithPxs(responseHeaders count: Int, keepsAddresses: Bool, delayMilliseconds: Int? = nil, forcedStatus: Int? = nil,
-                                  forcedBodyBytes: Int? = nil, methods: String? = nil) -> String? {
-        var sentences: [String] = []
-        var parts: [String] = []
-        if let methods {
-            sentences.append(methodsSetWithPxs(methods))
-            parts.append(methodsPhrase(methods))
+    public static func setWithPxs(_ settings: [PxsSetting]) -> String? {
+        switch settings.count {
+        case 0: nil
+        case 1: pxsSentence(settings[0])
+        default: t("pxs 로 설정: ", "Set with pxs: ") + settings.map(pxsPhrase).joined(separator: ", ")
         }
-        if count > 0 {
-            sentences.append(responseHeadersSetWithPxs(count))
-            parts.append(t("응답 헤더 \(count)개", count == 1 ? "1 response header" : "\(count) response headers"))
+    }
+    /// A setting alone on the Advanced line.
+    static func pxsSentence(_ setting: PxsSetting) -> String {
+        switch setting {
+        case .droppedHeaders(let n): t("요청 헤더 \(n)개를 지워요 (pxs 로 설정)", "Removes \(counted(n, "request header")) (set with pxs)")
+        case .requestCookies(let n): t("요청 쿠키 \(n)개를 넣어요 (pxs 로 설정)", "Sets \(counted(n, "request cookie")) (set with pxs)")
+        case .droppedCookies(let n): t("요청 쿠키 \(n)개를 빼요 (pxs 로 설정)", "Removes \(counted(n, "request cookie")) (set with pxs)")
+        case .requestBody(let bytes?):
+            t("요청 본문을 \(bodySize(bytes)) 글로 바꿔 보내요 (pxs 로 설정)", "Sends a \(bodySize(bytes)) body in place of the request’s (set with pxs)")
+        case .requestBody(nil):
+            t("요청 본문을 바꾸는데 그 글이 빠져 있어요 (pxs 로 설정)", "Replaces the request body, but its text was left out (set with pxs)")
+        case .responseHeaders(let n): responseHeadersSetWithPxs(n)
+        case .droppedResponseHeaders(let n): t("응답 헤더 \(n)개를 지워요 (pxs 로 설정)", "Removes \(counted(n, "response header")) (set with pxs)")
+        case .responseCookies(let n): t("응답 쿠키 \(n)개를 넣어요 (pxs 로 설정)", "Sets \(counted(n, "response cookie")) (set with pxs)")
+        case .droppedResponseCookies(let n): t("응답 쿠키 \(n)개를 빼요 (pxs 로 설정)", "Removes \(counted(n, "response cookie")) (set with pxs)")
+        case .keptAddresses: responseAddressesKeptWithPxs
+        case .delay(let milliseconds): delaySetWithPxs(milliseconds)
+        case .forcedStatus(let status): forcedStatusSetWithPxs(status)
+        // Never alone: a forced body needs a forced status.
+        case .forcedBody(let bytes): forcedBodyPhrase(bytes)
+        case .responseBody(let bytes):
+            t("대상의 응답 본문을 \(bodySize(bytes)) 글로 바꿔요 (pxs 로 설정)", "Replaces the target’s response body with \(bodySize(bytes)) (set with pxs)")
         }
-        if keepsAddresses {
-            sentences.append(responseAddressesKeptWithPxs)
-            parts.append(t("리다이렉트·쿠키 주소 그대로", "addresses as sent"))
+    }
+    /// A setting in the Advanced line's list, and in the address test's "adds".
+    public static func pxsPhrase(_ setting: PxsSetting) -> String {
+        switch setting {
+        case .droppedHeaders(let n): t("요청 헤더 \(n)개 지움", "\(counted(n, "request header")) removed")
+        case .requestCookies(let n): t("요청 쿠키 \(n)개", counted(n, "request cookie"))
+        case .droppedCookies(let n): t("요청 쿠키 \(n)개 뺌", "\(counted(n, "request cookie")) removed")
+        case .requestBody(let bytes?): t("요청 본문 교체(\(bodySize(bytes)))", "request body replaced (\(bodySize(bytes)))")
+        case .requestBody(nil): t("요청 본문 교체(글 빠짐)", "request body replaced (text left out)")
+        case .responseHeaders(let n): t("응답 헤더 \(n)개", counted(n, "response header"))
+        case .droppedResponseHeaders(let n): t("응답 헤더 \(n)개 지움", "\(counted(n, "response header")) removed")
+        case .responseCookies(let n): t("응답 쿠키 \(n)개", counted(n, "response cookie"))
+        case .droppedResponseCookies(let n): t("응답 쿠키 \(n)개 뺌", "\(counted(n, "response cookie")) removed")
+        case .keptAddresses: t("리다이렉트·쿠키 주소 그대로", "addresses as sent")
+        case .delay(let milliseconds): delayPhrase(milliseconds)
+        case .forcedStatus(let status): forcedStatusPhrase(status)
+        case .forcedBody(let bytes): forcedBodyPhrase(bytes)
+        case .responseBody(let bytes): t("응답 본문 교체(\(bodySize(bytes)))", "response body replaced (\(bodySize(bytes)))")
         }
-        if let delayMilliseconds {
-            sentences.append(delaySetWithPxs(delayMilliseconds))
-            parts.append(delayPhrase(delayMilliseconds))
-        }
-        if let forcedStatus {
-            sentences.append(forcedStatusSetWithPxs(forcedStatus))
-            parts.append(forcedStatusPhrase(forcedStatus))
-        }
-        if let forcedBodyBytes {
-            sentences.append(forcedBodyPhrase(forcedBodyBytes))
-            parts.append(forcedBodyPhrase(forcedBodyBytes))
-        }
-        switch sentences.count {
-        case 0: return nil
-        case 1: return sentences[0]
-        default: return t("pxs 로 설정: ", "Set with pxs: ") + parts.joined(separator: ", ")
-        }
+    }
+    /// "1 request header", "2 request headers": every noun counted here takes an s.
+    static func counted(_ count: Int, _ noun: String) -> String { count == 1 ? "1 \(noun)" : "\(count) \(noun)s" }
+    /// Under the Advanced line of a rule that sets response cookies.
+    public static var responseCookiesStay: String {
+        t("응답 쿠키는 규칙을 꺼도 남고, 같은 이름의 운영 쿠키를 덮어써요",
+          "Response cookies outlive the rule and replace live ones of the same name")
+    }
+    public static var methodsLabel: String { t("메서드", "Methods") }
+    /// The methods menu with nothing chosen: the rule takes every method.
+    public static var methodsAll: String { t("모든 메서드", "All methods") }
+    public static var methodsHelp: String {
+        t("고른 메서드의 요청만 이 규칙이 받아요. 고르지 않으면 모든 메서드예요", "The rule takes only requests with the chosen methods, or every method when none is chosen")
     }
     /// Under a second in milliseconds, else in seconds with only the
     /// decimals it needs: 1500 is "1.5초", short enough for a rule row.
@@ -514,8 +539,9 @@ public enum Copy {
     public static func forcedStatusPhrase(_ status: Int) -> String { t("\(status) 응답 강제", "forced \(status)") }
     /// What a rule row adds after its target when the answer is not the
     /// target's own as it comes: nil when nothing is set.
-    public static func ruleRowResponse(delayMilliseconds: Int?, forcedStatus: Int?) -> String? {
-        let parts = [delayMilliseconds.map(delayPhrase), forcedStatus.map(forcedStatusPhrase)].compactMap { $0 }
+    public static func ruleRowResponse(delayMilliseconds: Int?, forcedStatus: Int?, replacesResponseBody: Bool = false) -> String? {
+        let parts = [delayMilliseconds.map(delayPhrase), forcedStatus.map(forcedStatusPhrase),
+                     replacesResponseBody ? t("본문 교체", "body replaced") : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
     public static var headersLabel: String { t("요청 헤더", "Request headers") }
@@ -776,7 +802,9 @@ public enum Copy {
     public static func importConflicts(_ count: Int) -> String { t("충돌 \(count)개 (추가하지 않아요)", "\(count) in conflict (not added)") }
     public static var importConflictSameMatch: String { t("같은 패턴에 대상이나 옵션이 달라요", "Same pattern, different target or options") }
     public static var importConflictName: String { t("같은 이름의 규칙이 이미 있어요", "A rule with this name already exists") }
-    public static var importNeedsHeaderValues: String { t("헤더 값이 빠져 있어서 꺼진 채로 추가돼요", "Header values are missing, so it’s added turned off") }
+    public static var importNeedsHeaderValues: String {
+        t("요청 값(헤더·쿠키 값, 요청 본문)이 빠져 있어서 꺼진 채로 추가돼요", "Request values (header and cookie values, the request body) are missing, so it’s added turned off")
+    }
     public static var importNothing: String { t("추가할 규칙이 없어요", "No rules to add") }
     public static var importConfirm: String { t("추가하기", "Add rules") }
     public static func importUnreadable(_ detail: String) -> String { t("규칙 파일로 읽지 못했어요: \(detail)", "Couldn’t read this as a rules file: \(detail)") }
@@ -795,6 +823,29 @@ public enum Copy {
     public static func importDelays(_ milliseconds: Int) -> String { t("\(delayLength(milliseconds)) 지연", "Delays \(delayLength(milliseconds))") }
     public static func importForcesStatus(_ status: Int) -> String { t("\(status) 응답 강제", "Forces \(status)") }
     public static func importSetsBody(_ bytes: Int) -> String { t("응답 본문 \(bodySize(bytes))", "Answers with a body (\(bodySize(bytes)))") }
+    public static func importDropsHeaders(_ names: [String]) -> String { t("요청 헤더 지움: ", "Removes request headers: ") + names.joined(separator: ", ") }
+    public static func importSetsCookies(_ names: [String]) -> String {
+        t("요청 쿠키 넣음: ", "Sets request cookies: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
+    }
+    public static func importDropsCookies(_ names: [String]) -> String { t("요청 쿠키 뺌: ", "Removes request cookies: ") + names.joined(separator: ", ") }
+    public static func importReplacesRequestBody(_ body: RuleScope.RequestBody) -> String {
+        switch body {
+        case .bytes(let bytes): t("요청 본문 교체 \(bodySize(bytes))", "Replaces the request body (\(bodySize(bytes)))")
+        case .leftOut: t("요청 본문 교체(글 빠짐)", "Replaces the request body (text left out)")
+        }
+    }
+    public static func importDropsResponseHeaders(_ names: [String]) -> String {
+        t("응답 헤더 지움: ", "Removes response headers: ") + names.joined(separator: ", ")
+    }
+    public static func importSetsResponseCookies(_ names: [String]) -> String {
+        t("응답 쿠키 넣음: ", "Sets response cookies: ") + names.joined(separator: ", ") + t(" (규칙을 꺼도 남아요)", " (they stay after the rule is off)")
+    }
+    public static func importDropsResponseCookies(_ names: [String]) -> String {
+        t("응답 쿠키 뺌: ", "Removes response cookies: ") + names.joined(separator: ", ")
+    }
+    public static func importReplacesResponseBody(_ bytes: Int) -> String {
+        t("응답 본문 교체 \(bodySize(bytes))", "Replaces the response body (\(bodySize(bytes)))")
+    }
     public static func importResponseHeaders(_ names: [String]) -> String {
         t("응답 헤더 바꿈: ", "Sets response headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
     }
@@ -827,6 +878,18 @@ public enum Copy {
     public static var logForcedTarget: String { t("강제 응답", "Forced response") }
     /// As `logForcedTarget`, when the answer carried the rule's set body.
     public static var logForcedBodyTarget: String { t("강제 응답·본문", "Forced with body") }
+    /// What the rule did to the bodies, beside where the request went; nil when it replaced neither.
+    /// `responseNotReplaced`: the status whose answer carries no body, so the rule's body was not sent.
+    public static func logBodies(requestReplaced: Bool, responseReplaced: Bool, responseNotReplaced: Int?) -> String? {
+        var parts: [String] = []
+        if requestReplaced { parts.append(t("요청 본문 바꿈", "Request body replaced")) }
+        if responseReplaced { parts.append(t("응답 본문 바꿈", "Response body replaced")) }
+        if let status = responseNotReplaced {
+            parts.append(t("응답 본문 그대로: \(status) 응답에는 본문이 없어요", "Response body kept: a \(status) carries none"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    public static var logDetailBodies: String { t("본문", "Bodies") }
 
     public static var logFilterLabel: String { t("보기", "Show") }
     /// No counts here: the summary line counts what the list shows.
@@ -931,6 +994,7 @@ public enum Copy {
         parts.append(t("보낸 곳 ", "sent to ") + logDestination(row.destination))
         parts.append(row.rule == .none ? logNoRule : t("규칙 ", "rule ") + logRule(row.rule))
         if let delay = row.delay { parts.append(delay) }
+        if let bodies = row.bodies { parts.append(bodies) }
         parts.append(row.duration + (row.slow ? " " + logSlow : ""))
         parts.append(row.time)
         return parts.joined(separator: ", ")
@@ -1150,6 +1214,10 @@ public enum Copy {
     }
     public static func addressTestPassthrough(_ rule: String) -> String {
         t("\(rule)이 받아서 실서버로 그대로 보내요", "\(rule) takes it and sends it to the real server as is")
+    }
+    /// As `addressTestPassthrough`, for a rule that changes the request or the answer on the way.
+    public static func addressTestPassthroughChanged(_ rule: String) -> String {
+        t("\(rule)이 받아서 실서버로 보내고, 오가는 동안 아래 것을 바꿔요", "\(rule) takes it and sends it to the real server, changing what’s below on the way")
     }
     public static var addressTestNoRule: String { t("받는 규칙이 없어요. 실서버로 그대로 가요", "No rule takes it. It goes to the real server") }
     public static var addressTestNotRouted: String {
