@@ -28,12 +28,12 @@ public struct AddressTestLines: Equatable, Sendable {
             }
             if let delay = forwarding.delayMilliseconds { adds.append(Copy.delayPhrase(delay)) }
             if forwarding.response.cors != nil { adds.append(Copy.addressTestCORS) }
-            if !forwarding.headers.set.isEmpty { adds.append(Copy.addressTestHeaders(forwarding.headers.set.count)) }
-            adds += Self.rewrites(forwarding.headers, forwarding.response, forced: forwarding.forcedStatus != nil)
-        case (.taken, .passthrough(_, let plan, let response)):
-            if !plan.set.isEmpty { adds.append(Copy.addressTestHeaders(plan.set.count)) }
+            if let sent = test.sentRequest, !sent.set.isEmpty { adds.append(Copy.addressTestHeaders(sent.set.count)) }
+            adds += Self.rewrites(test.sentRequest, forwarding.response)
+        case (.taken, .passthrough(_, _, let response)):
+            if let sent = test.sentRequest, !sent.set.isEmpty { adds.append(Copy.addressTestHeaders(sent.set.count)) }
             if !response.set.isEmpty { adds.append(Copy.pxsPhrase(.responseHeaders(response.set.count))) }
-            adds += Self.rewrites(plan, response, forced: false)
+            adds += Self.rewrites(test.sentRequest, response)
             headline = adds.isEmpty ? Copy.addressTestPassthrough(chosen ?? "") : Copy.addressTestPassthroughChanged(chosen ?? "")
         case (.noRule, _):
             headline = Copy.addressTestNoRule
@@ -66,12 +66,12 @@ public struct AddressTestLines: Equatable, Sendable {
     }
 
     /// The rewrites the plans carry, in the Advanced line's words. Request
-    /// cookie values stay out; bodies show as sizes. `plan.body` is there only
-    /// for a method that sends one. A forced answer asks no target, so its
-    /// request rewrites go nowhere; its own head still takes the response ones.
-    private static func rewrites(_ plan: HeaderPlan, _ response: ResponsePlan, forced: Bool) -> [String] {
+    /// cookie values stay out; bodies show as sizes. `sent` is
+    /// `AddressTest.sentRequest`: nil when no request leaves (a forced
+    /// answer), whose own head still takes the response rewrites.
+    private static func rewrites(_ sent: HeaderPlan?, _ response: ResponsePlan) -> [String] {
         var settings: [PxsSetting] = []
-        if !forced {
+        if let plan = sent {
             if !plan.drop.isEmpty { settings.append(.droppedHeaders(plan.drop.count)) }
             if !plan.cookies.set.isEmpty { settings.append(.requestCookies(plan.cookies.set.count)) }
             if !plan.cookies.drop.isEmpty { settings.append(.droppedCookies(plan.cookies.drop.count)) }

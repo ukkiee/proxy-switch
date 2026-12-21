@@ -397,7 +397,7 @@ public struct ControlService: Sendable {
             answer = .object([
                 "kind": .string("forward"),
                 "target": .string(forwarding.destination.url),
-                "requestHeaderNames": .array(forwarding.headers.set.map { .string($0.name) }),
+                "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
                 "hostHeader": .string(host),
                 "rewritesOrigin": .bool(forwarding.headers.originRewrite != nil),
                 "cors": .bool(forwarding.response.cors != nil),
@@ -407,13 +407,13 @@ public struct ControlService: Sendable {
                 "delayMilliseconds": forwarding.delayMilliseconds.map(JSONValue.int) ?? .null,
                 "forcedStatus": forwarding.forcedStatus.map(JSONValue.int) ?? .null,
                 "forcedBodyBytes": forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null,
-            ].merging(rewriteJSON(forwarding.headers, forwarding.response)) { first, _ in first })
-        case .passthrough(_, let plan, let response):
+            ].merging(rewriteJSON(test.sentRequest, forwarding.response)) { first, _ in first })
+        case .passthrough(_, _, let response):
             answer = .object([
                 "kind": .string("passthrough"),
-                "requestHeaderNames": .array(plan.set.map { .string($0.name) }),
+                "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
                 "responseHeaderNames": .array(response.set.map { .string($0.name) }),
-            ].merging(rewriteJSON(plan, response)) { first, _ in first })
+            ].merging(rewriteJSON(test.sentRequest, response)) { first, _ in first })
         case .noMatch, .undecidable:
             break
         }
@@ -464,15 +464,16 @@ public struct ControlService: Sendable {
     }
 
     /// What a rule's rewrites do to this request, names and sizes only:
-    /// request cookie values stay hidden like request header values. The
-    /// request body is the one sent for this method (`HeaderPlan.body`).
-    static func rewriteJSON(_ request: HeaderPlan, _ response: ResponsePlan) -> [String: JSONValue] {
+    /// request cookie values stay hidden like request header values.
+    /// `request` is `AddressTest.sentRequest`: nil when no request leaves,
+    /// and its body is the one sent for the method that leaves.
+    static func rewriteJSON(_ request: HeaderPlan?, _ response: ResponsePlan) -> [String: JSONValue] {
         let strings = { (names: [String]) in JSONValue.array(names.map(JSONValue.string)) }
         return [
-            "dropHeaderNames": strings(request.drop),
-            "requestCookieNames": strings(request.cookies.set.map(\.name)),
-            "dropCookieNames": strings(request.cookies.drop),
-            "requestBodyBytes": request.body.map { .int($0.text.utf8.count) } ?? .null,
+            "dropHeaderNames": strings(request?.drop ?? []),
+            "requestCookieNames": strings(request?.cookies.set.map(\.name) ?? []),
+            "dropCookieNames": strings(request?.cookies.drop ?? []),
+            "requestBodyBytes": request?.body.map { .int($0.text.utf8.count) } ?? .null,
             "dropResponseHeaderNames": strings(response.drop),
             "responseCookieNames": strings(response.cookies.addedNames),
             "dropResponseCookieNames": strings(response.cookies.drop),

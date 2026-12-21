@@ -780,16 +780,19 @@ public enum PXSCLI {
     }
 
     private static func show(_ result: JSONValue, command: String, json: Bool, _ environment: CLIEnvironment) {
-        if json {
-            environment.out(command == "export" ? (result["file"]?.string ?? "") : result.pretty())
-            return
-        }
-        switch command {
-        case "export":
+        // With or without --json, stdout is the file alone and the warning goes to stderr.
+        if command == "export" {
             environment.out(result["file"]?.string ?? "")
             if result["carriesHeaderValues"]?.bool == true {
                 environment.err("pxs: the export holds request values (header and cookie values, request bodies); --omit-header-values leaves them out")
             }
+            return
+        }
+        if json {
+            environment.out(result.pretty())
+            return
+        }
+        switch command {
         case "status", "off":
             environment.out(statusLine(result["status"] ?? result))
         case "doctor":
@@ -892,7 +895,9 @@ public enum PXSCLI {
                     return "goes to " + (sentTo ?? "")
                 }
             }
-            let adds = testAdds(answer, rule: rule, method: method)
+            // The request that leaves, if any: a forced answer sends none, a preflight sends OPTIONS.
+            let sentMethod = sentTo == nil ? nil : (result["preflight"]?.bool == true ? RuleMethod.OPTIONS.rawValue : method)
+            let adds = testAdds(answer, rule: rule, sentMethod: sentMethod)
             if answer["kind"]?.string == "passthrough" {
                 lines.append((adds.isEmpty ? "  goes to its own host unchanged: " : "  goes to its own host: ") + (sentTo ?? url))
             } else if let preflight = answer["preflight"], preflight != .null {
@@ -945,7 +950,9 @@ public enum PXSCLI {
 
     /// What the taking rule does to this request and its answer, from the
     /// test's `answer`; names and sizes only, never a request value.
-    static func testAdds(_ answer: JSONValue, rule: JSONValue?, method: String) -> [String] {
+    /// `sentMethod`: the method of the request that reaches a server, nil
+    /// when none does, so a body the rule would replace is not called kept.
+    static func testAdds(_ answer: JSONValue, rule: JSONValue?, sentMethod: String?) -> [String] {
         let names = { (key: String) in (answer[key]?.array ?? []).compactMap(\.string) }
         var adds: [String] = []
         if !names("requestHeaderNames").isEmpty { adds.append("request headers " + names("requestHeaderNames").joined(separator: ", ") + " (values hidden)") }
@@ -956,8 +963,8 @@ public enum PXSCLI {
         if !names("dropCookieNames").isEmpty { adds.append("drops request cookies " + names("dropCookieNames").joined(separator: ", ")) }
         if let bytes = answer["requestBodyBytes"]?.int {
             adds.append("request body replaced with \(bytes) bytes")
-        } else if let body = rule?["requestBody"], body != .null {
-            adds.append("request body kept: replaced only on \(CLIParser.requestBodyMethodList), not \(method)")
+        } else if let sentMethod, let body = rule?["requestBody"], body != .null {
+            adds.append("request body kept: replaced only on \(CLIParser.requestBodyMethodList), not \(sentMethod)")
         }
         if answer["hostHeader"]?.string == "original" { adds.append("keeps Host") }
         if answer["rewritesOrigin"]?.bool == true { adds.append("rewrites Origin") }
@@ -997,7 +1004,11 @@ public enum PXSCLI {
         var lines: [String] = []
         if !applied { lines.append("preview only, nothing changed; run again with --yes to apply") }
         let verb = applied ? ("added", "skipped", "removed") : ("would add", "would skip", "would remove")
-        for scope in list("added") { lines.append("\(verb.0): " + RuleScopeText.line(scope)) }
+        for scope in list("added") {
+            let missing = (scope["missingRequestValues"]?.array ?? []).compactMap { $0.string.flatMap(MissingRequestValue.init(rawValue:)) }
+            let needs = missing.isEmpty ? "" : " · needs " + RuleScopeText.missingValuesText(missing) + " before it can be on"
+            lines.append("\(verb.0): " + RuleScopeText.line(scope) + needs)
+        }
         for scope in list("duplicates") { lines.append("\(verb.1) (already there): " + RuleScopeText.line(scope)) }
         for conflict in list("conflicts") {
             lines.append("conflict (not added): " + RuleScopeText.line(conflict["incoming"] ?? .null)

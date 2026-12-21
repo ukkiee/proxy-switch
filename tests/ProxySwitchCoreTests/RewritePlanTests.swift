@@ -273,17 +273,63 @@ func plans(_ rules: RuleBook, _ url: String, method: String = "GET", headers: [H
         #expect(values("Cache-Control", out) == ["max-age=60"])
     }
 
-    @Test func aForcedAnswerCarriesTheRulesCookiesAndDrops() throws {
+    /// A forced answer has no target head to take names out of: the
+    /// engine's no-store and Content-Length stay (design 4: only a value the
+    /// rule sets wins over them).
+    @Test func aForcedAnswerCarriesTheRulesCookiesAndKeepsWhatTheEngineWrites() throws {
         let forced = rule {
             $0.forcedStatus = 503
+            $0.forcedBody = "{}"
+            $0.responseCookies = ["flag=on; Path=/"]
+            $0.dropResponseHeaders = ["Cache-Control", "Content-Type"]
+        }
+        let (_, response) = try plans(try book([forced]), url)
+        let out = response.forcedAnswer(status: 503, body: "{}", requestHeaders: [])
+        #expect(values("Set-Cookie", out) == ["flag=on; Path=/"])
+        #expect(values("Cache-Control", out) == ["no-store"])
+        #expect(values("Content-Type", out) == ["application/json"])
+        #expect(values("Content-Length", out) == ["2"])
+    }
+
+    /// A passthrough rule's cookie changes the real server's answer, so no-store
+    /// goes on it, and taking Cache-Control out takes out only the server's.
+    @Test func aChangedRealServerAnswerKeepsNoStoreWhenTheRuleDropsCacheControl() throws {
+        let kept = rule(.passthrough) {
             $0.responseCookies = ["flag=on; Path=/"]
             $0.dropResponseHeaders = ["Cache-Control"]
         }
-        let (_, response) = try plans(try book([forced]), url)
-        let out = response.forcedAnswer(status: 503, requestHeaders: [])
-        #expect(values("Set-Cookie", out) == ["flag=on; Path=/"])
-        #expect(values("Cache-Control", out).isEmpty)
-        #expect(values("Content-Length", out) == ["0"])
+        let out = try head(kept, [field("Cache-Control", "max-age=600"), field("Content-Type", "text/html")])
+        #expect(values("Cache-Control", out.headers) == ["no-store"])
+        #expect(values("Set-Cookie", out.headers) == ["flag=on; Path=/"])
+    }
+
+    /// Taking out a header the server never sent changes nothing, so the answer stays cacheable.
+    @Test func droppingOnlyAbsentHeadersLeavesARealServerAnswerCacheable() throws {
+        let kept = rule(.passthrough) { $0.dropResponseHeaders = ["X-Gone", "Cache-Control"] }
+        let target = [field("Content-Type", "text/html"), field("ETag", "\"v1\"")]
+        let out = try head(kept, target)
+        #expect(out.headers == target)
+    }
+
+    /// The replaced body's Content-Type and no-store survive the rule taking
+    /// those names out; a value the rule sets still wins.
+    @Test func aReplacedBodyKeepsItsTypeAndNoStoreUnlessTheRuleSetsThem() throws {
+        let dropping = rule {
+            $0.replaceResponseBody = "[]"
+            $0.dropResponseHeaders = ["Cache-Control", "Content-Type"]
+        }
+        let out = try head(dropping, [field("Cache-Control", "max-age=600"), field("Content-Type", "text/html")])
+        #expect(values("Cache-Control", out.headers) == ["no-store"])
+        #expect(values("Content-Type", out.headers) == ["application/json"])
+        #expect(values("Content-Length", out.headers) == ["2"])
+
+        let setting = rule {
+            $0.replaceResponseBody = "[]"
+            $0.responseHeaders = [ResponseHeader(name: "Content-Type", value: "text/plain"), ResponseHeader(name: "Cache-Control", value: "max-age=5")]
+        }
+        let set = try head(setting, [field("Content-Type", "text/html")])
+        #expect(values("Content-Type", set.headers) == ["text/plain"])
+        #expect(values("Cache-Control", set.headers) == ["max-age=5"])
     }
 
     /// The engine leaves a response alone when its plan changes nothing.

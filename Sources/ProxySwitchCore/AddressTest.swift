@@ -73,6 +73,26 @@ public struct AddressTest: Equatable, Sendable {
         return forwarding.forcedStatus == nil ? forwarding.destination.url : nil
     }
 
+    /// The method of the request that leaves: OPTIONS for a preflight.
+    public var sentMethod: String {
+        preflight ? RuleMethod.OPTIONS.rawValue : method.rawValue
+    }
+
+    /// The taking rule's changes to the request a server gets, which every
+    /// view of the test shows: nil when no rule takes it, and when no request
+    /// leaves at all (`sentTo` is nil: a forced answer). A preflight the
+    /// engine answers for a page on a rule host still goes to the target from
+    /// any other page, so its OPTIONS carries them; `HeaderPlan.body` is
+    /// worked out for `sentMethod`.
+    public var sentRequest: HeaderPlan? {
+        guard verdict == .taken, sentTo != nil else { return nil }
+        switch decision {
+        case .forward(let forwarding): return forwarding.headers
+        case .passthrough(_, let plan, _): return plan
+        case .noMatch, .undecidable: return nil
+        }
+    }
+
     public struct PassedOver: Equatable, Sendable {
         public let rule: RuleRef
         public let reason: Reason

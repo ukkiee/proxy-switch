@@ -49,7 +49,7 @@ extension Controller {
     static func totalError(_ problems: [RuleProblem], withProject: Bool) -> ControlError? {
         guard problems.contains(where: { $0.reason == .forcedBodiesTooLarge }) else { return nil }
         let whose = withProject ? "the saved and project rules" : "the rules"
-        return ControlError(.invalidRule, "the set response bodies of \(whose) add up to more than \(RuleBook.forcedBodyTotalLimit) bytes",
+        return ControlError(.invalidRule, "the forced, request and response bodies of \(whose) add up to more than \(RuleBook.forcedBodyTotalLimit) bytes",
                             detail: .array(problems.map { .string("\($0.id): \($0.reason)") }))
     }
 

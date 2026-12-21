@@ -60,6 +60,8 @@ public struct RuleScope: Equatable, Sendable {
     public let dropResponseCookieNames: [String]
     /// The replaced request body, if the rule has one.
     public let requestBody: RequestBody?
+    /// What an export left out of the rule (`Rule.missingRequestValues`).
+    public let missingRequestValues: [MissingRequestValue]
     /// The replaced response body's size in UTF-8 bytes, if the rule has one.
     public let responseBodyBytes: Int?
     /// The path taken off the front before forwarding, if any.
@@ -108,6 +110,7 @@ public struct RuleScope: Equatable, Sendable {
         responseCookieNames = rule.responseCookies.map { SetCookieLine($0).name }
         dropResponseCookieNames = rule.dropResponseCookies
         requestBody = rule.replaceRequestBody.map { $0.text.map { .bytes($0.utf8.count) } ?? .leftOut }
+        missingRequestValues = rule.missingRequestValues
         responseBodyBytes = rule.replaceResponseBody?.utf8.count
         switch rule.match {
         case .pattern(let text, let strip):

@@ -269,6 +269,9 @@ public enum Copy {
             t("Cookie 헤더를 바꾸거나 지우는 규칙에는 쿠키를 넣거나 뺄 수 없어요", "A rule that sets or removes the Cookie header can’t also set or remove cookies")
         case .requestBody(let problem): replacedBodyProblem(problem, request: true)
         case .responseBody(let problem): replacedBodyProblem(problem, request: false)
+        case .headerClearedByBody(let name, let header, let body):
+            t("\(body == .request ? "요청" : "응답") 본문을 바꾸면 \(name) \(header == .request ? "요청" : "응답") 헤더를 지워요. 함께 넣을 수 없어요",
+              "Replacing the \(body.rawValue) body removes the \(name) \(header.rawValue) header, so the rule can’t set it")
         }
     }
 

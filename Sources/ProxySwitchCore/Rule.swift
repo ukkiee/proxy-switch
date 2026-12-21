@@ -137,14 +137,38 @@ public struct Rule: Equatable, Sendable {
     }
 }
 
-extension Rule {
-    /// Whether an export left out a request value this rule holds: a header
-    /// or cookie value, or the request body. Such a rule cannot be on until
-    /// the values are filled in.
-    public var lacksRequestValues: Bool {
-        headers.contains { $0.value == nil } || cookies.contains { $0.value == nil }
-            || (replaceRequestBody != nil && replaceRequestBody?.text == nil)
+/// A kind of request value an export left out (`Rule.withoutRequestValues`).
+public enum MissingRequestValue: String, Equatable, Sendable, CaseIterable {
+    case headerValue, cookieValue, requestBody
+}
+
+/// The kinds of request value one rule is missing (`Rule.missingRequestValues`).
+public struct RuleMissingValues: Equatable, Sendable {
+    public let id: String
+    public let values: [MissingRequestValue]
+
+    public init(id: String, values: [MissingRequestValue]) {
+        self.id = id
+        self.values = values
     }
+}
+
+extension Rule {
+    /// The kinds of request value an export left out of this rule, in
+    /// `MissingRequestValue.allCases` order. A rule missing any cannot be
+    /// on until they are filled in.
+    public var missingRequestValues: [MissingRequestValue] {
+        MissingRequestValue.allCases.filter { kind in
+            switch kind {
+            case .headerValue: headers.contains { $0.value == nil }
+            case .cookieValue: cookies.contains { $0.value == nil }
+            case .requestBody: replaceRequestBody != nil && replaceRequestBody?.text == nil
+            }
+        }
+    }
+
+    /// Whether an export left out a request value this rule holds (`missingRequestValues`).
+    public var lacksRequestValues: Bool { !missingRequestValues.isEmpty }
 
     /// Whether the rule holds a request value an export may leave out
     /// (`HeaderValues.omit`): what the person sends as themselves, unlike a

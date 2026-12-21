@@ -103,12 +103,14 @@ public struct ResponsePlan: Equatable, Sendable {
     /// the rule is off. Then the rule's response options, as on a target's
     /// answer, so a CORS rule's page can read the answer. A rule's own
     /// Cache-Control replaces the no-store. The rule's Set-Cookie lines go on
-    /// it as on a target's answer.
+    /// it as on a target's answer. The names the rule takes out come off what
+    /// a target would have sent, and here no target sent anything: the
+    /// engine's own lines stay.
     public func forcedAnswer(status: Int, body: String? = nil, requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField] {
         var head = [HTTPHeaderField(name: "Cache-Control", value: "no-store")]
         if let body { head.insert(HTTPHeaderField(name: "Content-Type", value: RuleBook.defaultContentType(forBody: body)), at: 0) }
         if status != 204 { head.insert(HTTPHeaderField(name: "Content-Length", value: String(body?.utf8.count ?? 0)), at: 0) }
-        return apply(to: cookies.apply(to: head), requestHeaders: requestHeaders)
+        return applyOptions(to: cookies.apply(to: head), requestHeaders: requestHeaders)
     }
 
     /// What becomes of the body of a response with `status`. A status that
@@ -119,15 +121,18 @@ public struct ResponsePlan: Equatable, Sendable {
     }
 
     /// The head after the address fixes (`fixed`; `original` is the head as
-    /// sent), in this order: the rule's Set-Cookie lines, the replaced body's
-    /// headers, no-store, then `apply`. The rule's own lists come last, so a
-    /// Content-Type or Cache-Control it sets or takes out wins over the one
-    /// the body or no-store writes. no-store goes on a replaced body, and on a
-    /// passthrough rule's response whose head the rule changed; a rule that
-    /// leaves a response as it was leaves it cacheable.
+    /// sent), in this order: the names the rule takes out, off the target's
+    /// own head only; the rule's Set-Cookie lines; the replaced body's
+    /// headers and no-store; then the headers the rule sets and its options
+    /// (`applyOptions`). Taking a name out never takes out what the engine
+    /// writes, and a header the rule sets wins over the body's Content-Type
+    /// or the no-store (design 4: the rule's value wins). no-store goes on a
+    /// replaced body, and on a passthrough rule's response whose head the rule
+    /// changed, every list counted; a rule that leaves a response as it was
+    /// leaves it cacheable.
     func finish(_ fixed: [HTTPHeaderField], original: [HTTPHeaderField], status: Int, requestHeaders: [HTTPHeaderField]) -> ResponseHead {
         let outcome = bodyOutcome(status: status)
-        var fields = cookies.apply(to: fixed)
+        var fields = cookies.apply(to: dropping(fixed))
         var noStore = false
         if case .replaced(let text) = outcome {
             fields.removeAll { RuleBook.replacedResponseBodyHeaders.contains($0.name.lowercased()) || $0.name.lowercased() == "content-type" }
@@ -135,24 +140,34 @@ public struct ResponsePlan: Equatable, Sendable {
             fields.append(HTTPHeaderField(name: "Content-Length", value: String(text.utf8.count)))
             noStore = true
         } else if noStoreWhenChanged {
-            noStore = !sameFields(apply(to: fields, requestHeaders: requestHeaders), original)
+            noStore = !sameFields(applyOptions(to: fields, requestHeaders: requestHeaders), original)
         }
         if noStore {
             fields.removeAll { $0.name.lowercased() == "cache-control" }
             fields.append(HTTPHeaderField(name: "Cache-Control", value: "no-store"))
         }
-        return ResponseHead(headers: apply(to: fields, requestHeaders: requestHeaders), body: outcome)
+        return ResponseHead(headers: applyOptions(to: fields, requestHeaders: requestHeaders), body: outcome)
     }
 
-    /// The rule's header lists and options on a head: its headers set and
-    /// taken out, cache off, CORS. `RuleBook.responseHead` and
-    /// `forcedAnswer` run what comes before. `requestHeaders` are the
-    /// browser's own, before any Origin rewrite: CORS judges the page that
-    /// asked, not what the target was told.
+    /// The rule's header lists and options on a head: its headers taken out,
+    /// then `applyOptions`. `requestHeaders` are the browser's own, before
+    /// any Origin rewrite: CORS judges the page that asked, not what the
+    /// target was told.
     public func apply(to response: [HTTPHeaderField], requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField] {
-        let replaced = Set(set.map { $0.name.lowercased() })
+        applyOptions(to: dropping(response), requestHeaders: requestHeaders)
+    }
+
+    /// `response` without the names the rule takes out.
+    func dropping(_ response: [HTTPHeaderField]) -> [HTTPHeaderField] {
         let dropped = Set(drop.map { $0.lowercased() })
-        var out = response.filter { !replaced.contains($0.name.lowercased()) && !dropped.contains($0.name.lowercased()) } + set
+        return response.filter { !dropped.contains($0.name.lowercased()) }
+    }
+
+    /// The headers the rule sets, cache off, CORS: what `finish` and
+    /// `forcedAnswer` put on after the engine's own lines.
+    func applyOptions(to response: [HTTPHeaderField], requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField] {
+        let replaced = Set(set.map { $0.name.lowercased() })
+        var out = response.filter { !replaced.contains($0.name.lowercased()) } + set
         if cacheOff {
             out.removeAll { RuleBook.cacheOffResponseHeaders.contains($0.name.lowercased()) }
             out.append(HTTPHeaderField(name: "Cache-Control", value: "no-store"))

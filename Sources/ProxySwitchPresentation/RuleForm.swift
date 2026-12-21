@@ -350,7 +350,7 @@ public enum RuleFormCheck {
         // The panel has no fields for these; they come from pxs or a file.
         case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed,
              .forcedStatusNeedsHeader, .forcedBody, .methodsEmpty, .forcedBodiesTooLarge, .droppedHeader, .droppedResponseHeader, .cookie,
-             .responseCookie, .tooMany, .cookieHeaderWithCookies, .requestBody, .responseBody: (.general, Copy.ruleProblem(reason))
+             .responseCookie, .tooMany, .cookieHeaderWithCookies, .requestBody, .responseBody, .headerClearedByBody: (.general, Copy.ruleProblem(reason))
         }
     }
 }

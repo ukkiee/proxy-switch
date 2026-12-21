@@ -84,7 +84,18 @@ public struct RuleProblem: Equatable, Sendable {
         case cookieHeaderWithCookies
         case requestBody(ReplacedBodyProblem)
         case responseBody(ReplacedBodyProblem)
+        /// A header the rule sets (in `Rule.headers` on the request side, in
+        /// `Rule.responseHeaders` on the response side) that its replaced
+        /// body (`body`: the request's or the response's) takes out of the
+        /// message (`RuleBook.replacedBodyClearedHeaders`): set again, it
+        /// would describe a body that is not the one sent.
+        case headerClearedByBody(String, header: MessageSide, body: MessageSide)
     }
+}
+
+/// Which message of the exchange a header or a body belongs to.
+public enum MessageSide: String, Equatable, Sendable, CaseIterable {
+    case request, response
 }
 
 /// Why one entry of a rewrite list cannot be stored.
@@ -328,6 +339,29 @@ public struct RuleBook: Sendable {
         "content-length", "transfer-encoding", "content-encoding", "content-type", "expect",
     ]
 
+    /// The names, lowercased, a rule's `header` side may not set beside a
+    /// replaced `body`: what the engine takes out for that body
+    /// (`replacedRequestBodyHeaders`, `replacedResponseBodyRequestHeaders`,
+    /// `replacedResponseBodyHeaders`), less Content-Type, which a rule may
+    /// set to name its body's type, and less the names that side refuses
+    /// anyway, whose own reason stands. Empty for a request body and the
+    /// response head: a request body changes nothing the response carries.
+    public static func replacedBodyClearedHeaders(header: MessageSide, body: MessageSide) -> Set<String> {
+        let cleared: Set<String> = switch (header, body) {
+        case (.request, .request): replacedRequestBodyHeaders
+        case (.request, .response): replacedResponseBodyRequestHeaders
+        case (.response, .response): replacedResponseBodyHeaders
+        case (.response, .request): []
+        }
+        return cleared.filter { name in
+            guard name != "content-type" else { return false }
+            switch header {
+            case .request: return !transportHeaders.contains(name) && !isForwardingHeader(name)
+            case .response: return !isForbiddenResponseHeader(name)
+            }
+        }
+    }
+
     /// The methods a replaced request body is sent with. A body on any other
     /// has no defined meaning (RFC 9110 9.3), and some servers refuse one.
     public static let requestBodyMethods: Set<RuleMethod> = [.POST, .PUT, .PATCH, .QUERY]
@@ -528,6 +562,25 @@ public struct RuleBook: Sendable {
         return reasons
     }
 
+    /// `headerClearedByBody` for each header the rule sets that a body it
+    /// replaces takes out again, in the order the rule lists them.
+    static func clearedHeaderProblems(_ rule: Rule) -> [RuleProblem.Reason] {
+        var bodies: [MessageSide] = []
+        if rule.replaceRequestBody != nil { bodies.append(.request) }
+        if rule.replaceResponseBody != nil { bodies.append(.response) }
+        guard !bodies.isEmpty else { return [] }
+        let names: [(MessageSide, [String])] = [(.request, rule.headers.map(\.name)), (.response, rule.responseHeaders.map(\.name))]
+        var reasons: [RuleProblem.Reason] = []
+        for (side, list) in names {
+            for name in list {
+                for body in bodies where replacedBodyClearedHeaders(header: side, body: body).contains(name.lowercased()) {
+                    reasons.append(.headerClearedByBody(name, header: side, body: body))
+                }
+            }
+        }
+        return reasons
+    }
+
     /// The header, cookie and body rewrites (design 4, request and response
     /// rewrites). Each list is checked on its own and against the list it
     /// pairs with, so no two rewrites of one rule change the same value.
@@ -615,6 +668,7 @@ public struct RuleBook: Sendable {
             }
             if let methods = rule.methods, methods.isDisjoint(with: requestBodyMethods) { reasons.append(.requestBody(.noMethodSendsBody)) }
         }
+        reasons += clearedHeaderProblems(rule)
         if let body = rule.replaceResponseBody {
             if let problem = bodyTextProblem(body) { reasons.append(.responseBody(problem)) }
             if rule.forcedStatus != nil { reasons.append(.responseBody(.withForcedStatus)) }

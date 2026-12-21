@@ -194,14 +194,17 @@ import Testing
         let body = with { $0.replaceRequestBody = RequestBodySetting(text: nil) }
         #expect(reasons([cookie]) == [.cookie("sid", .valueMissing)])
         #expect(reasons([body]) == [.requestBody(.valueMissing)])
-        for rule in [cookie, body] {
+        for (rule, missing) in [(cookie, MissingRequestValue.cookieValue), (body, .requestBody)] {
             var off = rule
             off.enabled = false
             #expect(reasons([off]) == [])
             #expect(rule.lacksRequestValues)
-            // A group holding it is not switched on.
+            #expect(rule.missingRequestValues == [missing])
+            // A group holding it is not switched on, and the error says what is missing.
             off.group = "g"
-            #expect(throws: RuleGroups.SwitchError.needsHeaderValues(["a"])) { try RuleGroups.use("g", in: [off]) }
+            #expect(throws: RuleGroups.SwitchError.needsRequestValues([RuleMissingValues(id: "a", values: [missing])])) {
+                try RuleGroups.use("g", in: [off])
+            }
         }
         #expect(!with { $0.replaceRequestBody = RequestBodySetting(text: "x") }.lacksRequestValues)
     }

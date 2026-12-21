@@ -95,7 +95,9 @@ import Testing
     @Test func useRefusesAGroupWithARuleThatCannotBeOn() {
         var rules = sample
         rules[2].headers = [HeaderSetting(name: "Authorization", value: nil)]
-        #expect(throws: RuleGroups.SwitchError.needsHeaderValues(["s-1"])) { try RuleGroups.use("staging", in: rules) }
+        #expect(throws: RuleGroups.SwitchError.needsRequestValues([RuleMissingValues(id: "s-1", values: [.headerValue])])) {
+            try RuleGroups.use("staging", in: rules)
+        }
     }
 
     @Test func onlyAnEnabledRuleOnTheSameMatchInAnotherGroupBlocks() {

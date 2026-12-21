@@ -30,6 +30,7 @@ public enum RuleScopeText {
             "responseCookieNames": .array(scope.responseCookieNames.map(JSONValue.string)),
             "dropResponseCookieNames": .array(scope.dropResponseCookieNames.map(JSONValue.string)),
             "requestBody": requestBodyJSON(scope.requestBody),
+            "missingRequestValues": .array(scope.missingRequestValues.map { .string($0.rawValue) }),
             "responseBodyBytes": scope.responseBodyBytes.map(JSONValue.int) ?? .null,
             "stripPath": scope.stripPath.map(JSONValue.string) ?? .null,
             "enabled": .bool(scope.enabled),
@@ -49,13 +50,32 @@ public enum RuleScopeText {
         }
     }
 
+    /// The kinds an export left out, in words, each once, in
+    /// `MissingRequestValue.allCases` order.
+    public static func missingValuesText(_ values: [MissingRequestValue]) -> String {
+        MissingRequestValue.allCases.filter(values.contains).map { kind in
+            switch kind {
+            case .headerValue: "header values"
+            case .cookieValue: "cookie values"
+            case .requestBody: "request body text"
+            }
+        }.joined(separator: ", ")
+    }
+
+    /// "(values hidden)", or what an export left out when it left out this
+    /// `kind`: the values are not hidden, there are none.
+    static func valuesNote(_ scope: JSONValue, _ kind: MissingRequestValue) -> String {
+        let missing = (scope["missingRequestValues"]?.array ?? []).compactMap(\.string)
+        return missing.contains(kind.rawValue) ? " (values left out of the export)" : " (values hidden)"
+    }
+
     /// The request and response rewrites of the JSON above, one phrase each.
     /// `pxs rules list` adds the same phrases to its rule line.
     public static func rewriteDetails(_ scope: JSONValue) -> [String] {
         let names = { (key: String) in (scope[key]?.array ?? []).compactMap(\.string) }
         var details: [String] = []
         if !names("dropHeaderNames").isEmpty { details.append("drops headers " + names("dropHeaderNames").joined(separator: ", ")) }
-        if !names("cookieNames").isEmpty { details.append("sets cookies " + names("cookieNames").joined(separator: ", ") + " (values hidden)") }
+        if !names("cookieNames").isEmpty { details.append("sets cookies " + names("cookieNames").joined(separator: ", ") + valuesNote(scope, .cookieValue)) }
         if !names("dropCookieNames").isEmpty { details.append("drops cookies " + names("dropCookieNames").joined(separator: ", ")) }
         if let body = scope["requestBody"], body != .null {
             if let bytes = body["bytes"]?.int {
@@ -90,7 +110,7 @@ public enum RuleScopeText {
         let methods = (scope["methods"]?.array ?? []).compactMap(\.string)
         if !methods.isEmpty { details.append("only " + methods.joined(separator: ", ")) }
         let headers = (scope["headerNames"]?.array ?? []).compactMap(\.string)
-        if !headers.isEmpty { details.append("sets headers " + headers.joined(separator: ", ") + " (values hidden)") }
+        if !headers.isEmpty { details.append("sets headers " + headers.joined(separator: ", ") + valuesNote(scope, .headerValue)) }
         if scope["keepHost"]?.bool == true { details.append("keeps Host") }
         if scope["rewriteOrigin"]?.bool == true { details.append("rewrites Origin") }
         let responseHeaders = (scope["responseHeaderNames"]?.array ?? []).compactMap(\.string)

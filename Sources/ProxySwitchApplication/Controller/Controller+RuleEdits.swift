@@ -24,13 +24,20 @@ extension Controller {
     }
 
     /// The panel's edit screen: the rule with this id becomes `rule`, in place.
+    /// A change of methods is held to the same match judgment as `update`
+    /// (`RuleEdits.checkClash`); an edit that keeps the methods is not, as
+    /// the panel's "추가" is not.
     public func replace(id: String, with rule: Rule) async -> Result<Rule, ControlError> {
         await change {
             var rules = config.rules
             guard let index = rules.firstIndex(where: { $0.id == id }) else {
                 return .failure(ControlError(.notFound, "no rule has this id", detail: .string(id)))
             }
+            let methodsChanged = rules[index].methods != rule.methods
             rules[index] = rule
+            if methodsChanged {
+                do throws(ControlError) { try RuleEdits.checkClash(rule, in: rules) } catch { return .failure(error) }
+            }
             if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
             return .success(rule)
         }
@@ -137,9 +144,9 @@ extension Controller {
         switch error {
         case .noSuchGroup(let name):
             ControlError(.notFound, "no rule is in this group", detail: .string(name))
-        case .needsHeaderValues(let ids):
-            ControlError(.invalidRule, "some rules in the group have a header without a value and cannot be on; nothing was switched",
-                         detail: .array(ids.map(JSONValue.string)))
+        case .needsRequestValues(let missing):
+            ControlError(.invalidRule, "some rules in the group are missing \(RuleScopeText.missingValuesText(missing.flatMap(\.values))) and cannot be on; nothing was switched",
+                         detail: .array(missing.map { .string($0.id) }))
         }
     }
 
