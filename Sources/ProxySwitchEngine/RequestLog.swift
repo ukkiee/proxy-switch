@@ -53,6 +53,33 @@ public struct RequestRecord: Codable, Equatable, Sendable {
     /// included, so a reader tells a new record from one it already holds.
     /// Set by `RequestLog.append`.
     public internal(set) var sequence: Int?
+    /// True when the target got the rule's body in place of the client's
+    /// (`Rule.replaceRequestBody`); absent otherwise.
+    public internal(set) var requestBodyReplaced: Bool?
+    /// For a rule that replaces the response body: true when the client got
+    /// the rule's body, false when the response's status carries none
+    /// (`responseBodyNotReplacedStatus`). Absent when the rule replaces no
+    /// response body or no response head came.
+    public internal(set) var responseBodyReplaced: Bool?
+    /// The status that kept the response body from being replaced
+    /// (`ResponseBodyOutcome.notReplaced`).
+    public internal(set) var responseBodyNotReplacedStatus: Int?
+
+    /// Sets the response body fields from `RuleBook.responseHead`'s outcome,
+    /// so the two never disagree.
+    mutating func note(responseBody outcome: ResponseBodyOutcome) {
+        switch outcome {
+        case .target:
+            responseBodyReplaced = nil
+            responseBodyNotReplacedStatus = nil
+        case .replaced:
+            responseBodyReplaced = true
+            responseBodyNotReplacedStatus = nil
+        case .notReplaced(let status):
+            responseBodyReplaced = false
+            responseBodyNotReplacedStatus = status
+        }
+    }
 
     /// The rule this request counts for in `RuleHitCounter`: one a rule took,
     /// sent to its target (also when the target could not be reached) or

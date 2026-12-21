@@ -230,8 +230,12 @@ struct UpstreamPlan {
     /// scheme://authority of where it goes, for the log and the error page.
     let target: String
     let logURL: String
-    /// A forward rule's response changes; nil when there are none.
+    /// The rule's response changes, a forward or a passthrough rule's; nil
+    /// when there are none.
     let response: ResponsePlan?
+    /// The rule's body, sent in place of the client's (`HeaderPlan.body`);
+    /// `head` already carries its framing.
+    let requestBody: RequestBodyPlan?
     /// The rules that decided this request: a rewritten Location is checked
     /// against them (`RuleBook.responseHead`).
     let rules: RuleBook
@@ -270,6 +274,7 @@ struct UpstreamPlan {
         var fields = requestFieldsWithoutHopByHop(clientHead.headers, keepUpgrade: upgrade)
         let asSent = fields
         var response: ResponsePlan?
+        var requestBody: RequestBodyPlan?
         var scheme = url.scheme
         var host = url.host
         var port = url.port
@@ -285,6 +290,7 @@ struct UpstreamPlan {
         case .forward(let forwarding):
             let destination = forwarding.destination
             fields = forwarding.headers.apply(to: fields)
+            requestBody = forwarding.headers.body
             if !forwarding.response.changesNothing { response = forwarding.response }
             (scheme, host, port, path, query) = (destination.scheme, destination.host, destination.port, destination.path, destination.query)
             kind = .forward
@@ -303,8 +309,10 @@ struct UpstreamPlan {
             case .target:
                 break
             }
-        case .passthrough(let ref, let plan, _):
+        case .passthrough(let ref, let plan, let responsePlan):
             fields = plan.apply(to: fields)
+            requestBody = plan.body
+            if !responsePlan.changesNothing { response = responsePlan }
             kind = .passthrough
             rule = RequestRecord.RuleName(id: ref.id, name: ref.name)
         case .noMatch:
@@ -315,7 +323,7 @@ struct UpstreamPlan {
         if !fields.contains(where: { $0.name.lowercased() == "host" }) {
             fields.insert(HTTPHeaderField(name: "Host", value: url.authority), at: 0)
         }
-        if let framing = bodyFraming(clientHead.headers) { fields.append(framing) }
+        if requestBody == nil, let framing = bodyFraming(clientHead.headers) { fields.append(framing) }
         // One upstream connection per request: nothing to pool or to reuse wrongly.
         fields.append(HTTPHeaderField(name: "Connection", value: upgrade ? "Upgrade" : "close"))
         var uri = path
@@ -338,6 +346,7 @@ struct UpstreamPlan {
             target: scheme.rawValue + "://" + authority,
             logURL: ProxySwitchEngine.logURL(url),
             response: response,
+            requestBody: requestBody,
             rules: rules,
             requestHeaders: asSent,
             delay: delay,
@@ -415,6 +424,9 @@ final class ProxyExchange: Exchange {
     /// The rule's delay, running before the connect starts.
     private var delayTimer: Scheduled<Void>?
     private var informationalCount = 0
+    /// What `RuleBook.responseHead` made of the response body; nil until a
+    /// response head came, or with no response plan.
+    private var responseBody: ResponseBodyOutcome?
 
     struct TLSTimeout: Error {}
     struct NoResponse: Error {}
@@ -446,6 +458,13 @@ final class ProxyExchange: Exchange {
     /// upstream is up, which also stops the body clock for the wait.
     func connect(on eventLoop: EventLoop) {
         pending.append(.head(plan.head))
+        // The target never sees this Expect (`HeaderPlan.apply` takes it
+        // out), so nothing else would tell the client to send the body it
+        // holds back, and its end is what sends the rule's body.
+        if plan.requestBody != nil, clientHead.version.major == 1, clientHead.version.minor >= 1,
+           clientHead.headers[canonicalForm: "expect"].contains(where: { $0.lowercased() == "100-continue" }) {
+            front?.write(.head(HTTPResponseHead(version: .http1_1, status: .continue)), flush: true)
+        }
         guard let delay = plan.delay else {
             startConnect(on: eventLoop)
             return
@@ -531,19 +550,25 @@ final class ProxyExchange: Exchange {
         responseTimer = nil
     }
 
+    /// With a replaced body the client's body is read and dropped, and its
+    /// end sends the rule's body: the client's request is then whole on the
+    /// connection, which can carry the next one.
     override func clientPart(_ part: HTTPServerRequestPart) {
-        let out: HTTPClientRequestPart
-        switch part {
-        case .head: return
-        case .body(let bytes): out = .body(.byteBuffer(bytes))
-        case .end(let trailers): out = .end(trailers)
+        let out: [HTTPClientRequestPart]
+        switch (part, plan.requestBody) {
+        case (.head, _): return
+        case (.body, .some): return
+        case (.body(let bytes), nil): out = [.body(.byteBuffer(bytes))]
+        case (.end, .some(let body)): out = [.body(.byteBuffer(ByteBuffer(string: body.text))), .end(nil)]
+        case (.end(let trailers), nil): out = [.end(trailers)]
         }
         guard let upstream else {
-            pending.append(out)
+            pending += out
             return
         }
-        upstream.writeAndFlush(out, promise: nil)
-        if case .end = out {
+        for part in out { upstream.write(part, promise: nil) }
+        upstream.flush()
+        if case .end? = out.last {
             requestSent = true
             startResponseTimerIfDue()
         }
@@ -605,15 +630,28 @@ final class ProxyExchange: Exchange {
         var out = head
         out.version = .http1_1
         if plan.isUpgrade, head.status == .switchingProtocols {
+            // The 101 head passes as sent; a body the rule replaces is noted as kept.
             upgraded = true
+            responseBody = plan.response?.bodyOutcome(status: Int(code))
         } else {
             out.headers = responseHeadersWithoutHopByHop(head.headers, keepAlive: keepClient)
             if let response = plan.response {
                 let fields = out.headers.map { HTTPHeaderField(name: $0.name, value: $0.value) }
-                out.headers = HTTPHeaders(plan.rules.responseHead(fields, status: Int(code), plan: response, requestHeaders: plan.requestHeaders).headers.map { ($0.name, $0.value) })
+                let changed = plan.rules.responseHead(fields, status: Int(code), plan: response, requestHeaders: plan.requestHeaders)
+                out.headers = HTTPHeaders(changed.headers.map { ($0.name, $0.value) })
+                responseBody = changed.body
             }
         }
-        front.write(.head(out), flush: true)
+        guard case .replaced(let text)? = responseBody else {
+            front.write(.head(out), flush: true)
+            return
+        }
+        // The rule's body goes now, whatever the target's body is or whether
+        // it ever ends (SSE); `finish` closes the target with it unread.
+        front.write(.head(out), flush: false)
+        if !isHEAD { front.write(.body(.byteBuffer(ByteBuffer(string: text))), flush: false) }
+        front.write(.end(nil), flush: true)
+        finish(failure: nil)
     }
 
     func responseBody(_ bytes: ByteBuffer) {
@@ -693,8 +731,12 @@ final class ProxyExchange: Exchange {
     }
 
     private func record(failure: RequestFailure?) {
-        log.append(RequestRecord(time: startedAt, method: clientHead.method.rawValue, url: plan.logURL, kind: plan.kind, rule: plan.rule,
-                                 target: plan.target, status: status, durationMilliseconds: milliseconds(since: started), failure: failure?.rawValue))
+        var record = RequestRecord(time: startedAt, method: clientHead.method.rawValue, url: plan.logURL, kind: plan.kind, rule: plan.rule,
+                                   target: plan.target, status: status, durationMilliseconds: milliseconds(since: started), failure: failure?.rawValue)
+        // Only once its end went out did the target get the rule's body.
+        if plan.requestBody != nil, requestSent { record.requestBodyReplaced = true }
+        if let responseBody { record.note(responseBody: responseBody) }
+        log.append(record)
     }
 
     /// After a 101 both connections carry raw bytes. Relays go in first and
