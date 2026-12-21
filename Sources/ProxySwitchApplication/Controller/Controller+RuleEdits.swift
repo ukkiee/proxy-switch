@@ -96,6 +96,14 @@ extension Controller {
             if let body = change.forcedBody { rule.forcedBody = body }
             if let group = change.group { rule.group = group.map(RuleGroups.normalizedName) }
             if let methods = change.methods { rule.methods = methods }
+            if let names = change.dropHeaders { rule.dropHeaders = names }
+            if let names = change.dropResponseHeaders { rule.dropResponseHeaders = names }
+            if let cookies = change.cookies { rule.cookies = cookies }
+            if let names = change.dropCookies { rule.dropCookies = names }
+            if let lines = change.responseCookies { rule.responseCookies = lines }
+            if let names = change.dropResponseCookies { rule.dropResponseCookies = names }
+            if let body = change.replaceRequestBody { rule.replaceRequestBody = body.map { RequestBodySetting(text: $0) } }
+            if let body = change.replaceResponseBody { rule.replaceResponseBody = body }
         }
     }
 

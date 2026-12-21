@@ -23,6 +23,14 @@ public enum RuleScopeText {
             "delayMilliseconds": scope.delayMilliseconds.map(JSONValue.int) ?? .null,
             "forcedStatus": scope.forcedStatus.map(JSONValue.int) ?? .null,
             "forcedBodyBytes": scope.forcedBodyBytes.map(JSONValue.int) ?? .null,
+            "dropHeaderNames": .array(scope.dropHeaderNames.map(JSONValue.string)),
+            "dropResponseHeaderNames": .array(scope.dropResponseHeaderNames.map(JSONValue.string)),
+            "cookieNames": .array(scope.cookieNames.map(JSONValue.string)),
+            "dropCookieNames": .array(scope.dropCookieNames.map(JSONValue.string)),
+            "responseCookieNames": .array(scope.responseCookieNames.map(JSONValue.string)),
+            "dropResponseCookieNames": .array(scope.dropResponseCookieNames.map(JSONValue.string)),
+            "requestBody": requestBodyJSON(scope.requestBody),
+            "responseBodyBytes": scope.responseBodyBytes.map(JSONValue.int) ?? .null,
             "stripPath": scope.stripPath.map(JSONValue.string) ?? .null,
             "enabled": .bool(scope.enabled),
             "group": scope.group.map(JSONValue.string) ?? .null,
@@ -30,6 +38,44 @@ public enum RuleScopeText {
     }
 
     public static func json(_ rule: Rule) -> JSONValue { json(RuleScope(rule)) }
+
+    /// null without a replaced request body, `{"bytes": N}` with one, and
+    /// `{"leftOut": true}` when an export left its text out.
+    static func requestBodyJSON(_ body: RuleScope.RequestBody?) -> JSONValue {
+        switch body {
+        case nil: .null
+        case .bytes(let count)?: .object(["bytes": .int(count)])
+        case .leftOut?: .object(["leftOut": .bool(true)])
+        }
+    }
+
+    /// The request and response rewrites of the JSON above, one phrase each.
+    /// `pxs rules list` adds the same phrases to its rule line.
+    public static func rewriteDetails(_ scope: JSONValue) -> [String] {
+        let names = { (key: String) in (scope[key]?.array ?? []).compactMap(\.string) }
+        var details: [String] = []
+        if !names("dropHeaderNames").isEmpty { details.append("drops headers " + names("dropHeaderNames").joined(separator: ", ")) }
+        if !names("cookieNames").isEmpty { details.append("sets cookies " + names("cookieNames").joined(separator: ", ") + " (values hidden)") }
+        if !names("dropCookieNames").isEmpty { details.append("drops cookies " + names("dropCookieNames").joined(separator: ", ")) }
+        if let body = scope["requestBody"], body != .null {
+            if let bytes = body["bytes"]?.int {
+                details.append("replaces the request body with \(bytes) bytes")
+            } else {
+                details.append("replaces the request body (text left out of the export)")
+            }
+        }
+        if !names("dropResponseHeaderNames").isEmpty {
+            details.append("drops response headers " + names("dropResponseHeaderNames").joined(separator: ", "))
+        }
+        if !names("responseCookieNames").isEmpty {
+            details.append("sets response cookies " + names("responseCookieNames").joined(separator: ", ") + " (they stay after the rule is off)")
+        }
+        if !names("dropResponseCookieNames").isEmpty {
+            details.append("drops response cookies " + names("dropResponseCookieNames").joined(separator: ", "))
+        }
+        if let bytes = scope["responseBodyBytes"]?.int { details.append("replaces the response body with \(bytes) bytes") }
+        return details
+    }
 
     /// One line from the JSON above: the hosts first, never shortened, then
     /// where they go and what else changes.
@@ -55,6 +101,7 @@ public enum RuleScopeText {
         if let delay = scope["delayMilliseconds"]?.int { details.append("waits \(delay)ms") }
         if let status = scope["forcedStatus"]?.int { details.append("answers \(status) without the target") }
         if let bytes = scope["forcedBodyBytes"]?.int { details.append("with a set body of \(bytes) bytes") }
+        details += rewriteDetails(scope)
         if let strip = scope["stripPath"]?.string { details.append("strips " + strip) }
         if let group = scope["group"]?.string { details.append("group " + group) }
         details.append(scope["enabled"]?.bool == true ? "on" : "off")

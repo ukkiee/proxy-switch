@@ -29,6 +29,15 @@ public struct MapRequest: Equatable, Sendable {
     public var group: String?
     /// nil takes every method (`Rule.methods`).
     public var methods: Set<RuleMethod>?
+    public var dropHeaders: [String] = []
+    public var dropResponseHeaders: [String] = []
+    public var cookies: [CookieSetting] = []
+    public var dropCookies: [String] = []
+    /// Set-Cookie values, one line each (`Rule.responseCookies`).
+    public var responseCookies: [String] = []
+    public var dropResponseCookies: [String] = []
+    public var replaceRequestBody: String?
+    public var replaceResponseBody: String?
 
     public init(pattern: String, target: String) {
         self.pattern = pattern
@@ -76,7 +85,12 @@ public enum RuleEdits {
                         cors: request.cors, cacheOff: request.cacheOff, responseHeaders: request.responseHeaders,
                         keepResponseAddresses: request.keepResponseAddresses,
                         delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus, forcedBody: request.forcedBody,
-                        group: request.group.map(RuleGroups.normalizedName), methods: request.methods)
+                        group: request.group.map(RuleGroups.normalizedName), methods: request.methods,
+                        dropHeaders: request.dropHeaders, dropResponseHeaders: request.dropResponseHeaders,
+                        cookies: request.cookies, dropCookies: request.dropCookies,
+                        responseCookies: request.responseCookies, dropResponseCookies: request.dropResponseCookies,
+                        replaceRequestBody: request.replaceRequestBody.map { RequestBodySetting(text: $0) },
+                        replaceResponseBody: request.replaceResponseBody)
         let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
         guard problems.isEmpty else {
             throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))

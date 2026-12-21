@@ -12,13 +12,13 @@ extension CLIParserTests {
                 "pattern": .string("api.example.com"), "target": .string("3000"), "forcedStatus": .int(503), "forcedBody": .string("down"),
             ])))
         #expect(try CLIParser.parse(["map", "api.example.com", "3000", "--status", "503", "--response-body-file", "b.json"]).command
-            == .requestWithBodyFile(ControlRequest(command: "map", arguments: [
+            == .requestWithBodyFiles(ControlRequest(command: "map", arguments: [
                 "pattern": .string("api.example.com"), "target": .string("3000"), "forcedStatus": .int(503),
-            ]), file: "b.json"))
+            ]), files: [BodyFile(.forcedBody, "b.json")]))
         #expect(try CLIParser.parse(["rules", "set", "api", "--no-response-body"]).command
             == .request(ControlRequest(command: "rules.set", arguments: ["rule": .string("api"), "clearForcedBody": .bool(true)])))
         #expect(try CLIParser.parse(["on", "--config", "p.json", "--allow-body"]).command
-            == .on(projectFile: "p.json", allowRemote: false, allowHeaders: false, allowBody: true))
+            == .on(projectFile: "p.json", allowed: [.body]))
         for flag in ["--response-body", "--response-body-file", "--no-response-body", "--allow-body"] { #expect(CLIParser.usage.contains(flag)) }
     }
 

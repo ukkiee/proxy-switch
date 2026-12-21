@@ -24,7 +24,7 @@ import Testing
 
     @Test func otherCommands() throws {
         #expect(try CLIParser.parse(["unmap", "web"]).command == .request(ControlRequest(command: "unmap", arguments: ["rule": .string("web")])))
-        #expect(try CLIParser.parse(["on", "--config", "pxs.json"]).command == .on(projectFile: "pxs.json", allowRemote: false, allowHeaders: false))
+        #expect(try CLIParser.parse(["on", "--config", "pxs.json"]).command == .on(projectFile: "pxs.json", allowed: []))
         #expect(try CLIParser.parse(["restore"]).command == .restore)
         #expect(try CLIParser.parse(["rules", "move", "web", "2"]).command
             == .request(ControlRequest(command: "rules.move", arguments: ["rule": .string("web"), "position": .int(2)])))
@@ -40,7 +40,7 @@ import Testing
         #expect(try CLIParser.parse(["import", "rules.json", "--replace"]).command == .importRules(file: "rules.json", replace: true, apply: false))
         #expect(try CLIParser.parse(["import", "rules.json", "--yes"]).command == .importRules(file: "rules.json", replace: false, apply: true))
         #expect(try CLIParser.parse(["on", "--config", "p.json", "--allow-remote", "--allow-headers"]).command
-            == .on(projectFile: "p.json", allowRemote: true, allowHeaders: true))
+            == .on(projectFile: "p.json", allowed: [.remote, .headers]))
         #expect(throws: ControlError.self) { _ = try CLIParser.parse(["on", "--allow-remote"]) }
         #expect(try CLIParser.parse(["host", "--foreground", "--config-dir", "/tmp/x"]).command == .host(configDirectory: "/tmp/x"))
     }
