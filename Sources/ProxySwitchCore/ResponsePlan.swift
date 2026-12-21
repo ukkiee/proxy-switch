@@ -28,22 +28,48 @@ public struct CORSPolicy: Equatable, Sendable {
     }
 }
 
-/// What happens to a forward target's response head. The body is never
-/// touched, so nothing is buffered and streams (SSE) pass as they come.
+/// What happens to the response a rule's target, or on a passthrough rule
+/// the real server, gives. The body is never read: it passes as it comes, so
+/// nothing is buffered and streams (SSE) flow, or the rule's own body takes
+/// its place (`body`).
 public struct ResponsePlan: Equatable, Sendable {
     public let cors: CORSPolicy?
     public let cacheOff: Bool
     /// Set on the response, replacing any header of the same name.
     public let set: [HTTPHeaderField]
+    /// Header names taken out, as the rule wrote them; compared without case.
+    public let drop: [String]
+    public let cookies: ResponseCookieEdit
+    /// The rule's body in place of the target's (`Rule.replaceResponseBody`).
+    public let body: String?
     /// nil when the rule keeps the target's addresses (`Rule.keepResponseAddresses`).
     /// Applied by `RuleBook.responseHead`, which can tell where a rewritten Location goes.
     public let addresses: AddressFix?
+    /// Mark a response this plan changed no-store: true for a passthrough
+    /// rule, so a real server's answer as the rule changed it is gone from
+    /// the cache once the rule is off.
+    public let noStoreWhenChanged: Bool
+
+    init(cors: CORSPolicy? = nil, cacheOff: Bool = false, set: [HTTPHeaderField] = [], drop: [String] = [],
+         cookies: ResponseCookieEdit = ResponseCookieEdit(), body: String? = nil, addresses: AddressFix? = nil,
+         noStoreWhenChanged: Bool = false) {
+        self.cors = cors
+        self.cacheOff = cacheOff
+        self.set = set
+        self.drop = drop
+        self.cookies = cookies
+        self.body = body
+        self.addresses = addresses
+        self.noStoreWhenChanged = noStoreWhenChanged
+    }
 
     /// Short, so a browser stops reusing a preflight answer within a minute
     /// of the rule going off.
     public static let preflightMaxAge = 60
 
-    public var changesNothing: Bool { cors == nil && !cacheOff && set.isEmpty && addresses == nil }
+    public var changesNothing: Bool {
+        cors == nil && !cacheOff && set.isEmpty && drop.isEmpty && cookies.isEmpty && body == nil && addresses == nil
+    }
 
     /// The headers of the engine's own 204 to a CORS preflight (Fetch:
     /// OPTIONS with Origin and Access-Control-Request-Method) from an allowed
@@ -76,21 +102,57 @@ public struct ResponsePlan: Equatable, Sendable {
     /// replaces. no-store, so the made-up answer is gone from the cache once
     /// the rule is off. Then the rule's response options, as on a target's
     /// answer, so a CORS rule's page can read the answer. A rule's own
-    /// Cache-Control replaces the no-store.
+    /// Cache-Control replaces the no-store. The rule's Set-Cookie lines go on
+    /// it as on a target's answer.
     public func forcedAnswer(status: Int, body: String? = nil, requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField] {
         var head = [HTTPHeaderField(name: "Cache-Control", value: "no-store")]
         if let body { head.insert(HTTPHeaderField(name: "Content-Type", value: RuleBook.defaultContentType(forBody: body)), at: 0) }
         if status != 204 { head.insert(HTTPHeaderField(name: "Content-Length", value: String(body?.utf8.count ?? 0)), at: 0) }
-        return apply(to: head, requestHeaders: requestHeaders)
+        return apply(to: cookies.apply(to: head), requestHeaders: requestHeaders)
     }
 
-    /// The response head without the address fixes; `RuleBook.responseHead`
-    /// runs those first, then this. `requestHeaders` are the
+    /// What becomes of the body of a response with `status`. A status that
+    /// carries no body (`RuleBook.statusCarriesNoBody`) keeps what it has.
+    public func bodyOutcome(status: Int) -> ResponseBodyOutcome {
+        guard let body else { return .target }
+        return RuleBook.statusCarriesNoBody(status) ? .notReplaced(status: status) : .replaced(body)
+    }
+
+    /// The head after the address fixes (`fixed`; `original` is the head as
+    /// sent), in this order: the rule's Set-Cookie lines, the replaced body's
+    /// headers, no-store, then `apply`. The rule's own lists come last, so a
+    /// Content-Type or Cache-Control it sets or takes out wins over the one
+    /// the body or no-store writes. no-store goes on a replaced body, and on a
+    /// passthrough rule's response whose head the rule changed; a rule that
+    /// leaves a response as it was leaves it cacheable.
+    func finish(_ fixed: [HTTPHeaderField], original: [HTTPHeaderField], status: Int, requestHeaders: [HTTPHeaderField]) -> ResponseHead {
+        let outcome = bodyOutcome(status: status)
+        var fields = cookies.apply(to: fixed)
+        var noStore = false
+        if case .replaced(let text) = outcome {
+            fields.removeAll { RuleBook.replacedResponseBodyHeaders.contains($0.name.lowercased()) || $0.name.lowercased() == "content-type" }
+            fields.append(HTTPHeaderField(name: "Content-Type", value: RuleBook.defaultContentType(forBody: text)))
+            fields.append(HTTPHeaderField(name: "Content-Length", value: String(text.utf8.count)))
+            noStore = true
+        } else if noStoreWhenChanged {
+            noStore = !sameFields(apply(to: fields, requestHeaders: requestHeaders), original)
+        }
+        if noStore {
+            fields.removeAll { $0.name.lowercased() == "cache-control" }
+            fields.append(HTTPHeaderField(name: "Cache-Control", value: "no-store"))
+        }
+        return ResponseHead(headers: apply(to: fields, requestHeaders: requestHeaders), body: outcome)
+    }
+
+    /// The rule's header lists and options on a head: its headers set and
+    /// taken out, cache off, CORS. `RuleBook.responseHead` and
+    /// `forcedAnswer` run what comes before. `requestHeaders` are the
     /// browser's own, before any Origin rewrite: CORS judges the page that
     /// asked, not what the target was told.
     public func apply(to response: [HTTPHeaderField], requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField] {
         let replaced = Set(set.map { $0.name.lowercased() })
-        var out = response.filter { !replaced.contains($0.name.lowercased()) } + set
+        let dropped = Set(drop.map { $0.lowercased() })
+        var out = response.filter { !replaced.contains($0.name.lowercased()) && !dropped.contains($0.name.lowercased()) } + set
         if cacheOff {
             out.removeAll { RuleBook.cacheOffResponseHeaders.contains($0.name.lowercased()) }
             out.append(HTTPHeaderField(name: "Cache-Control", value: "no-store"))
@@ -125,4 +187,29 @@ public struct ResponsePlan: Equatable, Sendable {
         let value = values[0].value.trimmingCharacters(in: .whitespaces)
         return value.isEmpty ? nil : value
     }
+}
+
+/// The same lines in any order, names without case: a rule that sets a
+/// header to the value it had has not changed the response.
+private func sameFields(_ one: [HTTPHeaderField], _ other: [HTTPHeaderField]) -> Bool {
+    func key(_ fields: [HTTPHeaderField]) -> [String] { fields.map { $0.name.lowercased() + ":" + $0.value }.sorted() }
+    return key(one) == key(other)
+}
+
+/// The response head the browser gets (`RuleBook.responseHead`).
+public struct ResponseHead: Equatable, Sendable {
+    public let headers: [HTTPHeaderField]
+    public let body: ResponseBodyOutcome
+}
+
+/// What becomes of a response's body.
+public enum ResponseBodyOutcome: Equatable, Sendable {
+    /// The target's body, as it comes.
+    case target
+    /// This text in place of the target's body, whose bytes are thrown away;
+    /// the head already carries its length. A response to HEAD sends the head alone.
+    case replaced(String)
+    /// The rule replaces bodies, but a response with this status carries none
+    /// (`RuleBook.statusCarriesNoBody`). The rest of the rule's changes were made.
+    case notReplaced(status: Int)
 }

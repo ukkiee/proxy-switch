@@ -55,6 +55,28 @@ public struct Rule: Equatable, Sendable {
     /// preflight is matched by the method it asks about
     /// (`RuleBook.matchingMethod`). Never empty: `RuleProblem.Reason.methodsEmpty`.
     public var methods: Set<RuleMethod>?
+    /// Request header names taken out of the request, compared without case.
+    public var dropHeaders: [String]
+    /// Response header names taken out of the response, compared without case.
+    public var dropResponseHeaders: [String]
+    /// Request cookies by name: a pair of the same name gets this value, and a
+    /// cookie the request lacks is added. Sent with that one request only.
+    public var cookies: [CookieSetting]
+    /// Request cookie names whose pairs are taken out.
+    public var dropCookies: [String]
+    /// Set-Cookie values, one line each, added to the response; the target's
+    /// lines for the same cookie names go. Never fixed by `AddressFix`: a
+    /// person wrote them for the site the browser is on.
+    public var responseCookies: [String]
+    /// Cookie names whose Set-Cookie lines are taken out of the response.
+    public var dropResponseCookies: [String]
+    /// The body sent in place of the browser's, on the methods in
+    /// `RuleBook.requestBodyMethods`; nil sends the browser's own.
+    public var replaceRequestBody: RequestBodySetting?
+    /// The body the browser gets in place of the target's, as UTF-8 text,
+    /// under the target's own status; nil passes the target's body through.
+    /// Unlike `forcedBody`, the target is asked.
+    public var replaceResponseBody: String?
 
     public init(
         id: String,
@@ -75,7 +97,15 @@ public struct Rule: Equatable, Sendable {
         forcedStatus: Int? = nil,
         forcedBody: String? = nil,
         group: String? = nil,
-        methods: Set<RuleMethod>? = nil
+        methods: Set<RuleMethod>? = nil,
+        dropHeaders: [String] = [],
+        dropResponseHeaders: [String] = [],
+        cookies: [CookieSetting] = [],
+        dropCookies: [String] = [],
+        responseCookies: [String] = [],
+        dropResponseCookies: [String] = [],
+        replaceRequestBody: RequestBodySetting? = nil,
+        replaceResponseBody: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -96,14 +126,59 @@ public struct Rule: Equatable, Sendable {
         self.forcedBody = forcedBody
         self.group = group
         self.methods = methods
+        self.dropHeaders = dropHeaders
+        self.dropResponseHeaders = dropResponseHeaders
+        self.cookies = cookies
+        self.dropCookies = dropCookies
+        self.responseCookies = responseCookies
+        self.dropResponseCookies = dropResponseCookies
+        self.replaceRequestBody = replaceRequestBody
+        self.replaceResponseBody = replaceResponseBody
+    }
+}
+
+extension Rule {
+    /// Whether an export left out a request value this rule holds: a header
+    /// or cookie value, or the request body. Such a rule cannot be on until
+    /// the values are filled in.
+    public var lacksRequestValues: Bool {
+        headers.contains { $0.value == nil } || cookies.contains { $0.value == nil }
+            || (replaceRequestBody != nil && replaceRequestBody?.text == nil)
+    }
+
+    /// Whether the rule holds a request value an export may leave out
+    /// (`HeaderValues.omit`): what the person sends as themselves, unlike a
+    /// response value, which reaches the browser anyway.
+    public var carriesRequestValues: Bool {
+        headers.contains { $0.value != nil } || cookies.contains { $0.value != nil } || replaceRequestBody?.text != nil
+    }
+
+    /// The rule with every value `carriesRequestValues` looks at left out,
+    /// names and the fact of a body kept.
+    public func withoutRequestValues() -> Rule {
+        var rule = self
+        rule.headers = headers.map { HeaderSetting(name: $0.name, value: nil) }
+        rule.cookies = cookies.map { CookieSetting(name: $0.name, value: nil) }
+        if replaceRequestBody != nil { rule.replaceRequestBody = RequestBodySetting(text: nil) }
+        return rule
+    }
+
+    /// Whether the rule changes a request or a response it takes, apart from
+    /// where it sends it. A passthrough rule is routed through the engine only
+    /// for these (`RuleBook.routedHostPatterns`).
+    public var rewrites: Bool {
+        !headers.isEmpty || !dropHeaders.isEmpty || !cookies.isEmpty || !dropCookies.isEmpty || replaceRequestBody != nil
+            || !responseHeaders.isEmpty || !dropResponseHeaders.isEmpty || !responseCookies.isEmpty || !dropResponseCookies.isEmpty
+            || replaceResponseBody != nil
     }
 }
 
 /// A method a rule may be limited to. CONNECT is left out: a tunnel is opened
 /// for the rule hosts whatever the requests inside it are, and those are
-/// matched one by one. TRACE is left out too: browsers never send it.
+/// matched one by one. TRACE is left out too: browsers never send it. QUERY
+/// (RFC 10008) is last so that lists written before it keep their order.
 public enum RuleMethod: String, CaseIterable, Comparable, Sendable {
-    case GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS
+    case GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, QUERY
 
     /// In `allCases` order, the order every list of methods is written in.
     public static func < (lhs: RuleMethod, rhs: RuleMethod) -> Bool {
@@ -197,6 +272,31 @@ public struct HeaderSetting: Equatable, Sendable {
     public init(name: String, value: String?) {
         self.name = name
         self.value = value
+    }
+}
+
+/// A cookie set on the request. Like a request header's, the value goes to
+/// the server as the person, so an export may leave it out.
+public struct CookieSetting: Equatable, Sendable {
+    public var name: String
+    /// nil when an export left values out. A rule holding one cannot be on.
+    public var value: String?
+
+    public init(name: String, value: String?) {
+        self.name = name
+        self.value = value
+    }
+}
+
+/// The body a rule sends in place of the browser's. A struct rather than a
+/// bare text so that "no replacement" (no setting) and "a replacement whose
+/// text an export left out" stay apart.
+public struct RequestBodySetting: Equatable, Sendable {
+    /// UTF-8 text; nil when an export left it out. A rule holding one cannot be on.
+    public var text: String?
+
+    public init(text: String?) {
+        self.text = text
     }
 }
 

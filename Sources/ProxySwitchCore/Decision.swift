@@ -21,9 +21,9 @@ public enum Decision: Equatable, Sendable {
     /// No enabled rule matched: the request goes to the real server unchanged.
     case noMatch
     /// A passthrough rule matched first: the real server, on purpose, so the
-    /// log can name the rule. Host, Origin and Referer stay as sent; the plan
-    /// carries only the rule's own request headers.
-    case passthrough(RuleRef, HeaderPlan)
+    /// log can name the rule. Host, Origin and Referer stay as sent; the plans
+    /// carry only the rule's own changes to the request and the response.
+    case passthrough(RuleRef, HeaderPlan, ResponsePlan)
     case forward(Forwarding)
     /// This regex rule could not tell whether the URL matches. Rules below it
     /// are not tried: the first match is unknown, so the request goes nowhere.
@@ -41,8 +41,6 @@ public struct Forwarding: Equatable, Sendable {
     public let rule: RuleRef
     public let destination: Destination
     public let headers: HeaderPlan
-    /// Only a forward has one: a passthrough or no match reaches the browser
-    /// as the real server sent it.
     public let response: ResponsePlan
     /// Milliseconds to wait before asking the target or giving the forced
     /// answer; nil for none (`Rule.delayMilliseconds`).
@@ -116,20 +114,34 @@ public struct HeaderPlan: Equatable, Sendable {
     public let requestOrigin: String?
     /// Set on the request, replacing any header of the same name.
     public let set: [HTTPHeaderField]
+    /// Header names taken out, as the rule wrote them; compared without case.
+    public let drop: [String]
+    public let cookies: RequestCookieEdit
     /// Leave out every X-Forwarded-* the request carried. True for a forward
     /// target; a passthrough goes to the real server as sent.
     public let dropsForwardingHeaders: Bool
     /// Leave out `RuleBook.cacheOffRequestHeaders`: the rule has cache off.
     public let dropsConditionalHeaders: Bool
+    /// Leave out `RuleBook.replacedResponseBodyRequestHeaders`: the rule
+    /// replaces the response body, which only a whole 200-like answer has.
+    public let dropsHeadersForReplacedBody: Bool
+    /// The body sent in place of the browser's; nil sends the browser's own.
+    /// Only on a request whose method is in `RuleBook.requestBodyMethods`.
+    public let body: RequestBodyPlan?
 
-    init(host: HostHeader, originRewrite: String?, requestOrigin: String? = nil, set: [HTTPHeaderField], dropsForwardingHeaders: Bool = false,
-         dropsConditionalHeaders: Bool = false) {
+    init(host: HostHeader, originRewrite: String?, requestOrigin: String? = nil, set: [HTTPHeaderField], drop: [String] = [],
+         cookies: RequestCookieEdit = RequestCookieEdit(), dropsForwardingHeaders: Bool = false, dropsConditionalHeaders: Bool = false,
+         dropsHeadersForReplacedBody: Bool = false, body: RequestBodyPlan? = nil) {
         self.host = host
         self.originRewrite = originRewrite
         self.requestOrigin = requestOrigin
         self.set = set
+        self.drop = drop
+        self.cookies = cookies
         self.dropsForwardingHeaders = dropsForwardingHeaders
         self.dropsConditionalHeaders = dropsConditionalHeaders
+        self.dropsHeadersForReplacedBody = dropsHeadersForReplacedBody
+        self.body = body
     }
 
     /// The forwarded request's headers. Origin and Referer are rewritten only
@@ -137,16 +149,36 @@ public struct HeaderPlan: Equatable, Sendable {
     /// opaque "null" Origin stays. No
     /// X-Forwarded-* reaches a forward target, made here or carried in: Next.js
     /// turns a Server Action down when X-Forwarded-Host and Origin disagree.
+    /// The rule's cookies go into the Cookie line where the request had one
+    /// (`RequestCookieEdit.edited`). With a replaced body the body's own
+    /// headers are written anew, Content-Length included, so the client's
+    /// framing must not be added after this; Expect goes too, since the body
+    /// is sent at once and the engine answers the client's 100-continue itself.
     public func apply(to original: [HTTPHeaderField]) -> [HTTPHeaderField] {
         let replaced = Set(set.map { $0.name.lowercased() })
+        let dropped = Set(drop.map { $0.lowercased() })
+        var cookieLines: [String]?
+        if !cookies.isEmpty {
+            let sent = original.filter { $0.name.lowercased() == "cookie" }.map(\.value)
+            let edited = cookies.edited(sent)
+            if edited != sent { cookieLines = edited }
+        }
         var out: [HTTPHeaderField] = []
         var sawHost = false
+        var cookiesPlaced = false
         for field in original {
             let lower = field.name.lowercased()
-            if replaced.contains(lower) { continue }
+            if replaced.contains(lower) || dropped.contains(lower) { continue }
             if dropsForwardingHeaders, RuleBook.isForwardingHeader(lower) { continue }
             if dropsConditionalHeaders, RuleBook.cacheOffRequestHeaders.contains(lower) { continue }
+            if dropsHeadersForReplacedBody, RuleBook.replacedResponseBodyRequestHeaders.contains(lower) { continue }
+            if body != nil, RuleBook.replacedRequestBodyHeaders.contains(lower) { continue }
             switch lower {
+            case "cookie" where cookieLines != nil:
+                if !cookiesPlaced {
+                    cookiesPlaced = true
+                    out += (cookieLines ?? []).map { HTTPHeaderField(name: field.name, value: $0) }
+                }
             case "host":
                 sawHost = true
                 if case .set(let value) = host { out.append(HTTPHeaderField(name: field.name, value: value)) } else { out.append(field) }
@@ -167,7 +199,13 @@ public struct HeaderPlan: Equatable, Sendable {
             }
         }
         if !sawHost, case .set(let value) = host { out.insert(HTTPHeaderField(name: "Host", value: value), at: 0) }
-        return out + set
+        if let cookieLines, !cookiesPlaced { out += cookieLines.map { HTTPHeaderField(name: "Cookie", value: $0) } }
+        out += set
+        if let body {
+            if !replaced.contains("content-type") { out.append(HTTPHeaderField(name: "Content-Type", value: body.contentType)) }
+            out.append(HTTPHeaderField(name: "Content-Length", value: String(body.text.utf8.count)))
+        }
+        return out
     }
 
     private func isFromRequestOrigin(_ value: String) -> Bool {
@@ -183,6 +221,14 @@ public struct HeaderPlan: Equatable, Sendable {
         if let query = parts.percentEncodedQuery { text += "?" + query }
         return text
     }
+}
+
+/// A request body a rule sends in place of the browser's.
+public struct RequestBodyPlan: Equatable, Sendable {
+    /// UTF-8 text; Content-Length is its UTF-8 length.
+    public let text: String
+    /// The rule's own Content-Type request header, or `RuleBook.defaultContentType`.
+    public let contentType: String
 }
 
 extension RuleBook {
@@ -213,10 +259,21 @@ extension RuleBook {
             case .match: break
             }
             let path = rule.stripPrefix.map { strip($0, from: url.path) } ?? url.path
+            let cookies = RequestCookieEdit(set: rule.rule.cookies.compactMap { cookie in cookie.value.map { RequestCookie(name: cookie.name, value: $0) } },
+                                            drop: rule.rule.dropCookies)
+            let body = Self.requestBody(rule, method: method)
+            let responseCookies = ResponseCookieEdit(add: rule.rule.responseCookies, drop: rule.rule.dropResponseCookies)
+            let responseSet = rule.rule.responseHeaders.map { HTTPHeaderField(name: $0.name, value: $0.value) }
             let destination: Destination
             switch rule.target {
             case .passthrough:
-                return .passthrough(ref, HeaderPlan(host: .keepOriginal, originRewrite: nil, set: rule.headers))
+                return .passthrough(
+                    ref,
+                    HeaderPlan(host: .keepOriginal, originRewrite: nil, set: rule.headers, drop: rule.rule.dropHeaders, cookies: cookies,
+                               dropsHeadersForReplacedBody: rule.rule.replaceResponseBody != nil, body: body),
+                    ResponsePlan(set: responseSet, drop: rule.rule.dropResponseHeaders, cookies: responseCookies,
+                                 body: rule.rule.replaceResponseBody, noStoreWhenChanged: true)
+                )
             case .local(let port):
                 destination = Destination(scheme: .of(secure: false, webSocket: url.scheme.isWebSocket), host: "localhost", port: port, path: path, query: url.query)
             case .remote(let secure, let host, let port):
@@ -228,14 +285,21 @@ extension RuleBook {
                 originRewrite: rule.rule.rewriteOrigin ? destination.origin : nil,
                 requestOrigin: web.rawValue + "://" + ProxySwitchCore.authority(host: url.host, port: url.port, scheme: web),
                 set: rule.headers,
+                drop: rule.rule.dropHeaders,
+                cookies: cookies,
                 dropsForwardingHeaders: true,
-                dropsConditionalHeaders: rule.rule.cacheOff
+                dropsConditionalHeaders: rule.rule.cacheOff,
+                dropsHeadersForReplacedBody: rule.rule.replaceResponseBody != nil,
+                body: body
             )
             let taken = rule.stripPrefix.flatMap { pathIsUnder(url.path, prefix: $0) ? $0 : nil }
             let response = ResponsePlan(
                 cors: rule.rule.cors ? CORSPolicy(hosts: routed) : nil,
                 cacheOff: rule.rule.cacheOff,
-                set: rule.rule.responseHeaders.map { HTTPHeaderField(name: $0.name, value: $0.value) },
+                set: responseSet,
+                drop: rule.rule.dropResponseHeaders,
+                cookies: responseCookies,
+                body: rule.rule.replaceResponseBody,
                 addresses: rule.rule.keepResponseAddresses ? nil
                     : AddressFix(ruleID: ref.id, url: url, method: matching, destination: destination, restoredPrefix: taken)
             )
@@ -244,6 +308,15 @@ extension RuleBook {
                                        forcedBody: rule.rule.forcedBody))
         }
         return .noMatch
+    }
+
+    /// The rule's body for a request sent with `method`, compared as sent;
+    /// nil for any other method, whose body has no defined meaning (RFC 9110
+    /// 9.3), and for a rule that replaces none.
+    static func requestBody(_ rule: CompiledRule, method: String) -> RequestBodyPlan? {
+        guard let text = rule.rule.replaceRequestBody?.text, requestBodyMethods.contains(where: { $0.rawValue == method }) else { return nil }
+        let own = rule.headers.last { $0.name.lowercased() == "content-type" }?.value
+        return RequestBodyPlan(text: text, contentType: own ?? defaultContentType(forBody: text))
     }
 }
 

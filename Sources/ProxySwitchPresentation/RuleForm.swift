@@ -29,12 +29,12 @@ public enum TargetMode: Equatable, Sendable {
     public func uses(_ option: RuleOption) -> Bool {
         switch (self, option) {
         case (.server, _): true
-        case (.passthrough, .headers): true
+        case (.passthrough, .headers), (.passthrough, .responseHeaders): true
         // A passthrough's plan keeps Host, Origin, Referer and the path as sent.
         case (.passthrough, .keepHost), (.passthrough, .rewriteOrigin), (.passthrough, .stripPath): false
-        // The real server's answer reaches the browser untouched; Core refuses
-        // these on a passthrough rule.
-        case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .responseHeaders), (.passthrough, .keepResponseAddresses),
+        // Core refuses these on a passthrough rule: they would open the real
+        // server's answer to other origins or make one up.
+        case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .keepResponseAddresses),
              (.passthrough, .delay), (.passthrough, .forcedStatus), (.passthrough, .forcedBody): false
         }
     }
@@ -298,7 +298,8 @@ public enum RuleFormCheck {
         case .headerValueMissing(let name): (.headers, Copy.headerValueMissing(name))
         // The panel has no fields for these; they come from pxs or a file.
         case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed,
-             .forcedStatusNeedsHeader, .forcedBody, .methodsEmpty, .forcedBodiesTooLarge: (.general, Copy.ruleProblem(reason))
+             .forcedStatusNeedsHeader, .forcedBody, .methodsEmpty, .forcedBodiesTooLarge, .droppedHeader, .droppedResponseHeader, .cookie,
+             .responseCookie, .tooMany, .cookieHeaderWithCookies, .requestBody, .responseBody: (.general, Copy.ruleProblem(reason))
         }
     }
 }

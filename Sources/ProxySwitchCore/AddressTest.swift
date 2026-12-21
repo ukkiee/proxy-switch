@@ -12,6 +12,7 @@ public struct AddressTest: Equatable, Sendable {
     /// `decide`'s own answer for this request.
     public let decision: Decision
     /// Whether the PAC file sends this host to the proxy (`RuleBook.routes(host:)`).
+    /// A passthrough rule that rewrites nothing (`Rule.rewrites`) adds no host.
     /// When it does not, the browser goes straight to the server and `decision`
     /// never runs; a client set to use the proxy directly is refused.
     public let routed: Bool
@@ -54,7 +55,7 @@ public struct AddressTest: Equatable, Sendable {
     public var rule: RuleRef? {
         switch decision {
         case .noMatch: nil
-        case .passthrough(let ref, _), .undecidable(let ref, _): ref
+        case .passthrough(let ref, _, _), .undecidable(let ref, _): ref
         case .forward(let forwarding): forwarding.rule
         }
     }
@@ -124,7 +125,7 @@ extension RuleBook {
         let matching = Self.matchingMethod(sent, headers: headers)
         let chosen: RuleRef? = switch decision {
         case .noMatch: nil
-        case .passthrough(let ref, _), .undecidable(let ref, _): ref
+        case .passthrough(let ref, _, _), .undecidable(let ref, _): ref
         case .forward(let forwarding): forwarding.rule
         }
         var passedOver: [AddressTest.PassedOver] = []

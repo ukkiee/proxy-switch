@@ -349,7 +349,7 @@ public struct ControlService: Sendable {
                 "forcedStatus": forwarding.forcedStatus.map(JSONValue.int) ?? .null,
                 "forcedBodyBytes": forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null,
             ])
-        case .passthrough(_, let plan):
+        case .passthrough(_, let plan, _):
             answer = .object(["kind": .string("passthrough"), "requestHeaderNames": .array(plan.set.map { .string($0.name) })])
         case .noMatch, .undecidable:
             break

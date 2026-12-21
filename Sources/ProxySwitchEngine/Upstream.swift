@@ -303,7 +303,7 @@ struct UpstreamPlan {
             case .target:
                 break
             }
-        case .passthrough(let ref, let plan):
+        case .passthrough(let ref, let plan, _):
             fields = plan.apply(to: fields)
             kind = .passthrough
             rule = RequestRecord.RuleName(id: ref.id, name: ref.name)
@@ -610,7 +610,7 @@ final class ProxyExchange: Exchange {
             out.headers = responseHeadersWithoutHopByHop(head.headers, keepAlive: keepClient)
             if let response = plan.response {
                 let fields = out.headers.map { HTTPHeaderField(name: $0.name, value: $0.value) }
-                out.headers = HTTPHeaders(plan.rules.responseHead(fields, plan: response, requestHeaders: plan.requestHeaders).map { ($0.name, $0.value) })
+                out.headers = HTTPHeaders(plan.rules.responseHead(fields, status: Int(code), plan: response, requestHeaders: plan.requestHeaders).headers.map { ($0.name, $0.value) })
             }
         }
         front.write(.head(out), flush: true)

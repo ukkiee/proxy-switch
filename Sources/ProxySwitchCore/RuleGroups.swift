@@ -64,8 +64,9 @@ public enum RuleGroups {
     public enum SwitchError: Error, Equatable, Sendable {
         /// No rule is in a group of this name.
         case noSuchGroup(String)
-        /// Ids of the group's rules holding a header whose value an export
-        /// left out: such a rule cannot be on, so nothing was switched.
+        /// Ids of the group's rules holding a request value an export left
+        /// out (`Rule.lacksRequestValues`): such a rule cannot be on, so
+        /// nothing was switched.
         case needsHeaderValues([String])
     }
 
@@ -74,7 +75,7 @@ public enum RuleGroups {
     /// on, no rule changes.
     public static func use(_ name: String, in rules: [Rule]) throws(SwitchError) -> [Rule] {
         guard rules.contains(where: { $0.group == name }) else { throw .noSuchGroup(name) }
-        let blocked = rules.filter { $0.group == name && $0.headers.contains { $0.value == nil } }.map(\.id)
+        let blocked = rules.filter { $0.group == name && $0.lacksRequestValues }.map(\.id)
         guard blocked.isEmpty else { throw .needsHeaderValues(blocked) }
         return rules.map { rule in
             var rule = rule

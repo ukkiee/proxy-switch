@@ -15,7 +15,7 @@ import Testing
     func ruleID(_ decision: Decision) -> String? {
         switch decision {
         case .forward(let forwarding): forwarding.rule.id
-        case .passthrough(let ref, _): ref.id
+        case .passthrough(let ref, _, _): ref.id
         case .noMatch, .undecidable: nil
         }
     }
@@ -96,6 +96,19 @@ import Testing
         #expect(RuleGroups.onInOtherGroups(sameMatchAs: first, in: [first, elsewhere]).map(\.id) == (clash ? ["b"] : []))
     }
 
+    /// QUERY (RFC 10008) is last, so lists stored and printed before it keep their order.
+    @Test func queryReadsLikeTheOthersAndComesLast() throws {
+        #expect(RuleMethod.allCases.map(\.rawValue) == ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY"])
+        #expect(RuleMethod.parse(["query, post"]) == .success([.POST, .QUERY]))
+        #expect(RuleMethod.text([.QUERY, .OPTIONS, .GET]) == "GET, OPTIONS, QUERY")
+        #expect(try ConfigFile.parse(file(methods: #"["Query","get"]"#)).rules.first?.methods == [.GET, .QUERY])
+        let rules = try book([limited("q", "app.example.com/search", .local(port: 3000), [.QUERY])])
+        let url = try request("https://app.example.com/search")
+        #expect(ruleID(rules.decide(url, method: "QUERY", headers: [])) == "q")
+        // fetch upper-cases only the methods it knows, so "query" arrives as written and is another method.
+        #expect(rules.decide(url, method: "query", headers: []) == .noMatch)
+    }
+
     @Test func importingTheSameRuleWithOtherMethodsIsNotADuplicate() throws {
         let get = limited("a", "app.example.com", .local(port: 3000), [.GET])
         let again = try ImportPlan.make(importing: ConfigFile(rules: [get]).encoded(), into: [get], mode: .append, newID: { "n" })
@@ -147,10 +160,10 @@ import Testing
         let rules = try book([limited("post", "app.example.com", .local(port: 3000), [.POST])])
         let forward = try forwarding(rules.decide(try request("https://app.example.com/form"), method: "POST", headers: []))
         let sent = [HTTPHeaderField(name: "Location", value: "http://localhost:3000/done")]
-        #expect(rules.responseHead(sent, plan: forward.response, requestHeaders: []) == sent)
+        #expect(rules.responseHead(sent, status: 303, plan: forward.response, requestHeaders: []).headers == sent)
         let both = try book([limited("rw", "app.example.com", .local(port: 3000), [.GET, .POST])])
         let again = try forwarding(both.decide(try request("https://app.example.com/form"), method: "POST", headers: []))
-        #expect(both.responseHead(sent, plan: again.response, requestHeaders: []).first?.value == "https://app.example.com/done")
+        #expect(both.responseHead(sent, status: 303, plan: again.response, requestHeaders: []).headers.first?.value == "https://app.example.com/done")
     }
 }
 

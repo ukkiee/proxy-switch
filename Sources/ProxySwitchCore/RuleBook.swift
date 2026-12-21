@@ -46,9 +46,10 @@ public struct RuleProblem: Equatable, Sendable {
         case responseHeader(String, ResponseHeaderProblem)
         /// More than `RuleBook.responseHeaderLimit` response headers.
         case responseHeadersTooMany
-        /// CORS, cache off, response headers, kept response addresses, a delay,
-        /// a forced status or a forced body on a passthrough rule: the real
-        /// server's answers reach the browser unchanged.
+        /// CORS, cache off, kept response addresses, a delay, a forced status
+        /// or a forced body on a passthrough rule. A real server's answer may
+        /// be changed only in ways that open it to no other origin and make
+        /// no answer up: headers, cookies and the body.
         case responseOptionsOnPassthrough
         /// A delay outside 1...`RuleBook.delayLimitMilliseconds`.
         case delayOutOfRange
@@ -61,12 +62,76 @@ public struct RuleProblem: Equatable, Sendable {
         case forcedBody(ForcedBodyProblem)
         /// A method list with no method in it: the rule could match nothing.
         case methodsEmpty
-        /// This rule's forced body takes the forced bodies of the list, counted
-        /// from the top, over `RuleBook.forcedBodyTotalLimit`. Each body may be
-        /// within `forcedBodyLimit`; it is the list that is too large.
+        /// This rule's bodies take the bodies of the list (`RuleBook.bodyBytes`:
+        /// forced, request and response bodies), counted from the top, over
+        /// `RuleBook.forcedBodyTotalLimit`. Each body may be within
+        /// `forcedBodyLimit`; it is the list that is too large.
         /// Only a save makes this check (`RuleBook.saveProblems`).
         case forcedBodiesTooLarge
+        /// A name in `Rule.dropHeaders` the rule may not carry, and why.
+        case droppedHeader(String, RewriteProblem)
+        /// A name in `Rule.dropResponseHeaders` the rule may not carry, and why.
+        case droppedResponseHeader(String, RewriteProblem)
+        /// A cookie in `Rule.cookies` or a name in `Rule.dropCookies`, and why.
+        case cookie(String, RewriteProblem)
+        /// A line in `Rule.responseCookies`, by the cookie name it reads as,
+        /// or a name in `Rule.dropResponseCookies`, and why.
+        case responseCookie(String, RewriteProblem)
+        /// More than `RuleBook.responseHeaderLimit` entries in this list.
+        case tooMany(RewriteList)
+        /// Cookies set or taken out beside a Cookie request header set or
+        /// taken out: the two would change one header, and which wins would be a guess.
+        case cookieHeaderWithCookies
+        case requestBody(ReplacedBodyProblem)
+        case responseBody(ReplacedBodyProblem)
     }
+}
+
+/// Why one entry of a rewrite list cannot be stored.
+public enum RewriteProblem: Equatable, Sendable {
+    /// Not an RFC 9110 token.
+    case nameInvalid
+    /// A header name the same side's set list refuses too: on a request
+    /// `RuleBook.transportHeaders` and X-Forwarded-*, on a response
+    /// `RuleBook.isForbiddenResponseHeader`.
+    case forbidden
+    /// Twice in one list. Header names compare without case, cookie names exactly.
+    case duplicate
+    /// In both the list that sets and the list that takes out, on one side:
+    /// which one wins would be a guess.
+    case setAndDropped
+    /// A response header cache off writes (`RuleBook.cacheOffResponseHeaders`).
+    case overridesCacheOff
+    /// A request cookie value that is not an RFC 6265 4.1.1 cookie-value, or
+    /// a Set-Cookie line RFC 6265bis 5.6 would ignore (`SetCookieLine.isStored`).
+    case valueInvalid
+    /// A cookie value, or a whole Set-Cookie line, over
+    /// `RuleBook.responseHeaderValueLimit` UTF-8 bytes.
+    case valueTooLong
+    /// An enabled rule with a request cookie whose value an export left out.
+    case valueMissing
+}
+
+/// A rule's list that `RuleProblem.Reason.tooMany` names, by its field.
+public enum RewriteList: String, Equatable, Sendable, CaseIterable {
+    case dropHeaders, dropResponseHeaders, cookies, dropCookies, responseCookies, dropResponseCookies
+}
+
+/// Why a replaced body cannot be stored.
+public enum ReplacedBodyProblem: Equatable, Sendable {
+    /// No text at all: an empty body is not a replacement.
+    case empty
+    /// Longer than `RuleBook.forcedBodyLimit` UTF-8 bytes.
+    case tooLarge
+    /// An enabled rule whose request body an export left out.
+    case valueMissing
+    /// A request body on a rule whose methods take none of
+    /// `RuleBook.requestBodyMethods`: it would never be sent.
+    case noMethodSendsBody
+    /// A response body beside `Rule.forcedStatus`: the forced answer never
+    /// asks the target, and whether the request reaches a server must not
+    /// turn on whether a status is set.
+    case withForcedStatus
 }
 
 public enum ForcedBodyProblem: Equatable, Sendable {
@@ -243,6 +308,42 @@ public struct RuleBook: Sendable {
     /// rely on them being right.
     public static let cacheOffRequestHeaders: Set<String> = ["if-none-match", "if-modified-since"]
 
+    /// What a rule that replaces the response body takes out of the request:
+    /// a 304 has no body to replace, and a 206's range would not match the
+    /// replacement.
+    public static let replacedResponseBodyRequestHeaders: Set<String> = cacheOffRequestHeaders.union(["range", "if-range"])
+
+    /// What a replaced response body takes out of the target's head: the
+    /// framing and coding of the body that is thrown away, and what describes
+    /// it (ranges, validators, digests). Content-Length and Content-Type are
+    /// then written for the replacement.
+    public static let replacedResponseBodyHeaders: Set<String> = [
+        "content-encoding", "content-length", "transfer-encoding", "content-range", "accept-ranges",
+        "etag", "last-modified", "content-digest", "repr-digest",
+    ]
+
+    /// What a replaced request body takes out of the browser's request
+    /// before its own Content-Type and Content-Length are written.
+    public static let replacedRequestBodyHeaders: Set<String> = [
+        "content-length", "transfer-encoding", "content-encoding", "content-type", "expect",
+    ]
+
+    /// The methods a replaced request body is sent with. A body on any other
+    /// has no defined meaning (RFC 9110 9.3), and some servers refuse one.
+    public static let requestBodyMethods: Set<RuleMethod> = [.POST, .PUT, .PATCH, .QUERY]
+
+    /// Whether a response with `status` carries no body to replace: 1xx
+    /// (101 among them), 204 and 205 (`forcedStatusesWithoutBody`), and 304.
+    public static func statusCarriesNoBody(_ status: Int) -> Bool {
+        (100...199).contains(status) || forcedStatusesWithoutBody.contains(status) || status == 304
+    }
+
+    /// The body text a rule holds, in UTF-8 bytes: forced, request and
+    /// response bodies together, as `forcedBodyTotalLimit` counts them.
+    public static func bodyBytes(_ rule: Rule) -> Int {
+        (rule.forcedBody?.utf8.count ?? 0) + (rule.replaceRequestBody?.text?.utf8.count ?? 0) + (rule.replaceResponseBody?.utf8.count ?? 0)
+    }
+
     public init(_ config: ConfigFile) throws(RuleProblems) {
         let (compiled, problems) = Self.compileAll(config.rules, allowingMissingHeaderValues: false)
         guard problems.isEmpty else { throw RuleProblems(problems: problems) }
@@ -250,7 +351,7 @@ public struct RuleBook: Sendable {
         self.compiled = compiled
         var seen = Set<HostPattern>()
         // Rules often share a host; it is listed once, where it first appears.
-        self.routed = compiled.filter { $0.rule.enabled && ($0.target != .passthrough || !$0.headers.isEmpty) }.flatMap(\.pacHosts)
+        self.routed = compiled.filter { $0.rule.enabled && ($0.target != .passthrough || $0.rule.rewrites) }.flatMap(\.pacHosts)
             .filter { seen.insert($0).inserted }
     }
 
@@ -265,13 +366,14 @@ public struct RuleBook: Sendable {
         problems(in: config) + totalProblems(config.rules)
     }
 
-    /// `forcedBodiesTooLarge` on the rule whose body takes the running sum
+    /// `forcedBodiesTooLarge` on the rule whose bodies take the running sum
     /// over `forcedBodyTotalLimit`, or nothing.
     public static func totalProblems(_ rules: [Rule]) -> [RuleProblem] {
         var total = 0
         for (index, rule) in rules.enumerated() {
-            guard let body = rule.forcedBody else { continue }
-            total += body.utf8.count
+            let bytes = bodyBytes(rule)
+            guard bytes > 0 else { continue }
+            total += bytes
             if total > forcedBodyTotalLimit { return [RuleProblem(index: index, id: rule.id, reason: .forcedBodiesTooLarge)] }
         }
         return []
@@ -387,6 +489,7 @@ public struct RuleBook: Sendable {
         }
 
         reasons += responseProblems(rule)
+        reasons += rewriteProblems(rule, allowingMissingValues: allowingMissingHeaderValues)
 
         guard reasons.isEmpty, let matcher, let target else { return (nil, reasons) }
         let fields = rule.headers.compactMap { header in header.value.map { HTTPHeaderField(name: header.name, value: $0) } }
@@ -395,7 +498,7 @@ public struct RuleBook: Sendable {
 
     static func responseProblems(_ rule: Rule) -> [RuleProblem.Reason] {
         var reasons: [RuleProblem.Reason] = []
-        if rule.target == .passthrough, rule.cors || rule.cacheOff || !rule.responseHeaders.isEmpty || rule.keepResponseAddresses
+        if rule.target == .passthrough, rule.cors || rule.cacheOff || rule.keepResponseAddresses
             || rule.delayMilliseconds != nil || rule.forcedStatus != nil || rule.forcedBody != nil {
             reasons.append(.responseOptionsOnPassthrough)
         }
@@ -423,6 +526,121 @@ public struct RuleBook: Sendable {
             if header.value.utf8.count > responseHeaderValueLimit { reasons.append(.responseHeader(header.name, .valueTooLong)) }
         }
         return reasons
+    }
+
+    /// The header, cookie and body rewrites (design 4, request and response
+    /// rewrites). Each list is checked on its own and against the list it
+    /// pairs with, so no two rewrites of one rule change the same value.
+    static func rewriteProblems(_ rule: Rule, allowingMissingValues: Bool) -> [RuleProblem.Reason] {
+        var reasons: [RuleProblem.Reason] = []
+        let lengths: [RewriteList: Int] = [
+            .dropHeaders: rule.dropHeaders.count, .dropResponseHeaders: rule.dropResponseHeaders.count,
+            .cookies: rule.cookies.count, .dropCookies: rule.dropCookies.count,
+            .responseCookies: rule.responseCookies.count, .dropResponseCookies: rule.dropResponseCookies.count,
+        ]
+        for list in RewriteList.allCases where (lengths[list] ?? 0) > responseHeaderLimit { reasons.append(.tooMany(list)) }
+
+        let requestSet = Set(rule.headers.map { $0.name.lowercased() })
+        var seen = Set<String>()
+        for name in rule.dropHeaders {
+            let lower = name.lowercased()
+            guard isToken(name) else {
+                reasons.append(.droppedHeader(name, .nameInvalid))
+                continue
+            }
+            if transportHeaders.contains(lower) || isForwardingHeader(lower) { reasons.append(.droppedHeader(name, .forbidden)) }
+            if !seen.insert(lower).inserted { reasons.append(.droppedHeader(name, .duplicate)) }
+            if requestSet.contains(lower) { reasons.append(.droppedHeader(name, .setAndDropped)) }
+        }
+
+        let responseSet = Set(rule.responseHeaders.map { $0.name.lowercased() })
+        seen = []
+        for name in rule.dropResponseHeaders {
+            let lower = name.lowercased()
+            guard isToken(name) else {
+                reasons.append(.droppedResponseHeader(name, .nameInvalid))
+                continue
+            }
+            if isForbiddenResponseHeader(lower) { reasons.append(.droppedResponseHeader(name, .forbidden)) }
+            if !seen.insert(lower).inserted { reasons.append(.droppedResponseHeader(name, .duplicate)) }
+            if responseSet.contains(lower) { reasons.append(.droppedResponseHeader(name, .setAndDropped)) }
+            if rule.cacheOff, cacheOffResponseHeaders.contains(lower) { reasons.append(.droppedResponseHeader(name, .overridesCacheOff)) }
+        }
+
+        if !rule.cookies.isEmpty || !rule.dropCookies.isEmpty,
+           requestSet.contains("cookie") || rule.dropHeaders.contains(where: { $0.lowercased() == "cookie" }) {
+            reasons.append(.cookieHeaderWithCookies)
+        }
+        let droppedCookies = Set(rule.dropCookies)
+        seen = []
+        for cookie in rule.cookies {
+            guard isToken(cookie.name) else {
+                reasons.append(.cookie(cookie.name, .nameInvalid))
+                continue
+            }
+            if !seen.insert(cookie.name).inserted { reasons.append(.cookie(cookie.name, .duplicate)) }
+            if droppedCookies.contains(cookie.name) { reasons.append(.cookie(cookie.name, .setAndDropped)) }
+            if let value = cookie.value {
+                if !isCookieValue(value) { reasons.append(.cookie(cookie.name, .valueInvalid)) }
+                if value.utf8.count > responseHeaderValueLimit { reasons.append(.cookie(cookie.name, .valueTooLong)) }
+            } else if rule.enabled, !allowingMissingValues {
+                reasons.append(.cookie(cookie.name, .valueMissing))
+            }
+        }
+        reasons += cookieNameProblems(rule.dropCookies).map { .cookie($0, $1) }
+
+        let droppedResponseCookies = Set(rule.dropResponseCookies)
+        seen = []
+        for line in rule.responseCookies {
+            let parsed = SetCookieLine(line)
+            guard isToken(parsed.name) else {
+                reasons.append(.responseCookie(parsed.name, .nameInvalid))
+                continue
+            }
+            if line.utf8.count > responseHeaderValueLimit {
+                reasons.append(.responseCookie(parsed.name, .valueTooLong))
+            } else if !parsed.isStored {
+                reasons.append(.responseCookie(parsed.name, .valueInvalid))
+            }
+            if !seen.insert(parsed.name).inserted { reasons.append(.responseCookie(parsed.name, .duplicate)) }
+            if droppedResponseCookies.contains(parsed.name) { reasons.append(.responseCookie(parsed.name, .setAndDropped)) }
+        }
+        reasons += cookieNameProblems(rule.dropResponseCookies).map { .responseCookie($0, $1) }
+
+        if let setting = rule.replaceRequestBody {
+            if let text = setting.text {
+                if let problem = bodyTextProblem(text) { reasons.append(.requestBody(problem)) }
+            } else if rule.enabled, !allowingMissingValues {
+                reasons.append(.requestBody(.valueMissing))
+            }
+            if let methods = rule.methods, methods.isDisjoint(with: requestBodyMethods) { reasons.append(.requestBody(.noMethodSendsBody)) }
+        }
+        if let body = rule.replaceResponseBody {
+            if let problem = bodyTextProblem(body) { reasons.append(.responseBody(problem)) }
+            if rule.forcedStatus != nil { reasons.append(.responseBody(.withForcedStatus)) }
+        }
+        return reasons
+    }
+
+    /// A list of cookie names to take out: tokens, each once.
+    static func cookieNameProblems(_ names: [String]) -> [(String, RewriteProblem)] {
+        var seen = Set<String>()
+        var problems: [(String, RewriteProblem)] = []
+        for name in names {
+            guard isToken(name) else {
+                problems.append((name, .nameInvalid))
+                continue
+            }
+            if !seen.insert(name).inserted { problems.append((name, .duplicate)) }
+        }
+        return problems
+    }
+
+    /// The limits a replaced body shares with `forcedBodyProblem`.
+    static func bodyTextProblem(_ text: String) -> ReplacedBodyProblem? {
+        if text.isEmpty { return .empty }
+        if text.utf8.count > forcedBodyLimit { return .tooLarge }
+        return nil
     }
 
     static func isValidName(_ name: String) -> Bool {

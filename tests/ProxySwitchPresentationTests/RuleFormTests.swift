@@ -154,13 +154,15 @@ import Testing
         #expect(try checked(kept).target == .passthrough)
         #expect(!(try checked(kept).keepHost))
 
-        // Response settings are dropped on the real server and come back with another server.
+        // Response settings Core refuses on the real server are dropped and come back with
+        // another server; response headers it keeps (design 4, request and response rewrites).
         let served = Rule(id: "new", match: .pattern("app.example.com/login", stripPath: false), target: .local(port: 3000), cors: true, cacheOff: true,
                           responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")], keepResponseAddresses: true)
         var switched = RuleForm(rule: served)
         switched.targetMode = .passthrough
         let saved = try checked(switched)
-        #expect(!saved.cors && !saved.cacheOff && saved.responseHeaders.isEmpty && !saved.keepResponseAddresses)
+        #expect(!saved.cors && !saved.cacheOff && !saved.keepResponseAddresses)
+        #expect(saved.responseHeaders == served.responseHeaders)
         switched.targetMode = .server
         #expect(try checked(switched) == served)
 

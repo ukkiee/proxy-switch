@@ -260,6 +260,58 @@ public enum Copy {
         case .methodsEmpty: t("메서드를 하나 이상 정해야 해요", "Name at least one method")
         case .forcedBodiesTooLarge:
             t("응답 본문은 모두 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요", "Response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit))")
+        case .droppedHeader(let name, let problem): rewriteProblem(name, problem, ko: "헤더", en: "header")
+        case .droppedResponseHeader(let name, let problem): rewriteProblem(name, problem, ko: "응답 헤더", en: "response header")
+        case .cookie(let name, let problem): rewriteProblem(name, problem, ko: "쿠키", en: "cookie")
+        case .responseCookie(let name, let problem): rewriteProblem(name, problem, ko: "응답 쿠키", en: "response cookie")
+        case .tooMany(let list): rewriteListTooLong(list)
+        case .cookieHeaderWithCookies:
+            t("Cookie 헤더를 바꾸거나 지우는 규칙에는 쿠키를 넣거나 뺄 수 없어요", "A rule that sets or removes the Cookie header can’t also set or remove cookies")
+        case .requestBody(let problem): replacedBodyProblem(problem, request: true)
+        case .responseBody(let problem): replacedBodyProblem(problem, request: false)
+        }
+    }
+
+    /// A header or cookie entry of a rewrite list; `ko` ends in a vowel, so the particles below fit.
+    static func rewriteProblem(_ name: String, _ problem: RewriteProblem, ko: String, en: String) -> String {
+        switch problem {
+        case .nameInvalid: t("\(ko) 이름을 쓸 수 없어요: \(name)", "Invalid \(en) name: \(name)")
+        case .forbidden: t("\(name) \(ko)는 지울 수 없어요", "The \(name) \(en) can’t be removed")
+        case .duplicate: t("\(name) \(ko)가 두 번 있어요", "The \(name) \(en) appears twice")
+        case .setAndDropped: t("\(name) \(ko)를 넣으면서 지울 수는 없어요", "The \(name) \(en) can’t be both set and removed")
+        case .overridesCacheOff: t("캐시 끄기와 \(name) \(ko) 지우기는 함께 쓸 수 없어요", "Cache off and removing the \(name) \(en) can’t be used together")
+        case .valueInvalid: t("\(name) \(ko) 값을 쓸 수 없어요", "The \(name) \(en) value isn’t valid")
+        case .valueTooLong:
+            t("\(name) \(ko) 값은 \(RuleBook.responseHeaderValueLimit)바이트까지예요", "The \(name) \(en) value is limited to \(RuleBook.responseHeaderValueLimit) bytes")
+        case .valueMissing: t("\(name) \(ko) 값을 채워 주세요", "Enter a value for the \(name) \(en)")
+        }
+    }
+
+    static func rewriteListTooLong(_ list: RewriteList) -> String {
+        let (ko, en): (String, String) = switch list {
+        case .dropHeaders: ("지울 헤더", "headers to remove")
+        case .dropResponseHeaders: ("지울 응답 헤더", "response headers to remove")
+        case .cookies: ("넣을 쿠키", "cookies to set")
+        case .dropCookies: ("뺄 쿠키", "cookies to remove")
+        case .responseCookies: ("넣을 응답 쿠키", "response cookies to set")
+        case .dropResponseCookies: ("뺄 응답 쿠키", "response cookies to remove")
+        }
+        return t("\(ko)는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can list at most \(RuleBook.responseHeaderLimit) \(en)")
+    }
+
+    static func replacedBodyProblem(_ problem: ReplacedBodyProblem, request: Bool) -> String {
+        let ko = request ? "요청 본문" : "응답 본문"
+        let en = request ? "request body" : "response body"
+        switch problem {
+        case .empty: return t("바꿀 \(ko)이 비어 있어요", "The replacement \(en) is empty")
+        case .tooLarge: return t("바꿀 \(ko)은 \(bodySize(RuleBook.forcedBodyLimit))까지예요", "A replacement \(en) can be at most \(bodySize(RuleBook.forcedBodyLimit))")
+        case .valueMissing: return t("바꿀 \(ko)을 채워 주세요", "Enter the replacement \(en)")
+        case .noMethodSendsBody:
+            let methods = RuleMethod.text(RuleBook.requestBodyMethods)
+            return t("요청 본문은 \(methods) 요청에만 바꿔요. 메서드에 그중 하나를 넣어 주세요",
+                     "A request body is replaced only on \(methods) requests. Add one of them to the methods")
+        case .withForcedStatus:
+            return t("응답 본문 바꾸기와 상태 코드 강제는 함께 쓸 수 없어요", "Replacing the response body and forcing a status can’t be used together")
         }
     }
 
@@ -539,8 +591,8 @@ public enum Copy {
         t("응답 헤더는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can set at most \(RuleBook.responseHeaderLimit) response headers")
     }
     public static var responseOptionsOnPassthrough: String {
-        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더·주소 그대로 두기·지연·상태 코드 강제·응답 본문을 쓸 수 없어요",
-          "An Original server rule can’t use CORS, cache off, response headers, kept addresses, a delay, a forced status or a response body")
+        t("실서버 유지 규칙은 CORS·캐시 끄기·주소 그대로 두기·지연·상태 코드 강제와 그 본문을 쓸 수 없어요",
+          "An Original server rule can’t use CORS, cache off, kept addresses, a delay, or a forced status and its body")
     }
     public static var delayOutOfRange: String {
         t("지연은 1부터 \(RuleBook.delayLimitMilliseconds)ms 까지예요", "The delay must be between 1 and \(RuleBook.delayLimitMilliseconds) ms")

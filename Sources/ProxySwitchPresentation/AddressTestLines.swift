@@ -29,7 +29,7 @@ public struct AddressTestLines: Equatable, Sendable {
             if let delay = forwarding.delayMilliseconds { adds.append(Copy.delayPhrase(delay)) }
             if forwarding.response.cors != nil { adds.append(Copy.addressTestCORS) }
             if !forwarding.headers.set.isEmpty { adds.append(Copy.addressTestHeaders(forwarding.headers.set.count)) }
-        case (.taken, .passthrough(_, let plan)):
+        case (.taken, .passthrough(_, let plan, _)):
             headline = Copy.addressTestPassthrough(chosen ?? "")
             if !plan.set.isEmpty { adds.append(Copy.addressTestHeaders(plan.set.count)) }
         case (.noRule, _):

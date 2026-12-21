@@ -44,12 +44,38 @@ public struct RuleScope: Equatable, Sendable {
     /// The forced body's size in UTF-8 bytes, if the rule has one. The text
     /// itself stays out: it can be long, and the size says it is there.
     public let forcedBodyBytes: Int?
+    /// Request header names taken out.
+    public let dropHeaderNames: [String]
+    /// Response header names taken out.
+    public let dropResponseHeaderNames: [String]
+    /// Names of the request cookies set; like `headerNames`, values never
+    /// leave the rule through this.
+    public let cookieNames: [String]
+    /// Names of the request cookies taken out.
+    public let dropCookieNames: [String]
+    /// The cookie names of the rule's Set-Cookie lines. They stay on the site
+    /// after the rule goes off, which a person judging the rule should see.
+    public let responseCookieNames: [String]
+    /// Names of the cookies whose Set-Cookie lines are taken out.
+    public let dropResponseCookieNames: [String]
+    /// The replaced request body, if the rule has one.
+    public let requestBody: RequestBody?
+    /// The replaced response body's size in UTF-8 bytes, if the rule has one.
+    public let responseBodyBytes: Int?
     /// The path taken off the front before forwarding, if any.
     public let stripPath: String?
     public let enabled: Bool
     /// The group label, if any. Not part of what the rule takes over; shown
     /// so two rules on the same hosts in different groups read apart.
     public let group: String?
+
+    /// A replaced request body as a summary shows it: its size, never its text.
+    public enum RequestBody: Equatable, Sendable {
+        /// UTF-8 bytes.
+        case bytes(Int)
+        /// An export left the text out (`HeaderValues.omit`).
+        case leftOut
+    }
 
     /// A target that is neither this Mac nor the real server: requests, with
     /// the browser's cookies, go to someone else's server.
@@ -75,6 +101,14 @@ public struct RuleScope: Equatable, Sendable {
         delayMilliseconds = rule.delayMilliseconds
         forcedStatus = rule.forcedStatus
         forcedBodyBytes = rule.forcedBody?.utf8.count
+        dropHeaderNames = rule.dropHeaders
+        dropResponseHeaderNames = rule.dropResponseHeaders
+        cookieNames = rule.cookies.map(\.name)
+        dropCookieNames = rule.dropCookies
+        responseCookieNames = rule.responseCookies.map { SetCookieLine($0).name }
+        dropResponseCookieNames = rule.dropResponseCookies
+        requestBody = rule.replaceRequestBody.map { $0.text.map { .bytes($0.utf8.count) } ?? .leftOut }
+        responseBodyBytes = rule.replaceResponseBody?.utf8.count
         switch rule.match {
         case .pattern(let text, let strip):
             match = text

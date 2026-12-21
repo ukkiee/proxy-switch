@@ -14,7 +14,7 @@ import Testing
     func head(_ rules: [Rule], _ url: String, _ lines: [(String, String)]) throws -> [HTTPHeaderField] {
         let rules = try book(rules)
         let forward = try forwarding(rules.decide(try request(url), method: "GET", headers: []))
-        return rules.responseHead(lines.map { HTTPHeaderField(name: $0.0, value: $0.1) }, plan: forward.response, requestHeaders: [])
+        return rules.responseHead(lines.map { HTTPHeaderField(name: $0.0, value: $0.1) }, status: 200, plan: forward.response, requestHeaders: []).headers
     }
 
     func location(_ value: String, rules: [Rule]? = nil, url: String = "https://app.example.com/start") throws -> String? {
@@ -141,7 +141,7 @@ import Testing
         #expect(forward.response.changesNothing)
         let lines = [HTTPHeaderField(name: "Location", value: "http://localhost:3000/login"),
                      HTTPHeaderField(name: "Set-Cookie", value: "a=1; Domain=localhost; SameSite=None")]
-        #expect(rules.responseHead(lines, plan: forward.response, requestHeaders: []) == lines)
+        #expect(rules.responseHead(lines, status: 302, plan: forward.response, requestHeaders: []).headers == lines)
     }
 }
 
