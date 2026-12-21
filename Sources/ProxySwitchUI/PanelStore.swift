@@ -123,6 +123,9 @@ public final class PanelStore {
     public var portChips: [PortChip] = []
     public var formErrors = FormErrors()
     public var formFailure: String?
+    /// Set while `formFailure` is the Controller's match judgment, so a change
+    /// of methods that ends the clash can take it away; nil for any other failure.
+    public var formFailureClash: MatchClash?
     public var actionFailure: String?
     /// What a switch was just set to, shown until the Controller's answer is
     /// in: a switch that waits for it looks stuck.
@@ -227,7 +230,13 @@ public final class PanelStore {
     public func formMethodsChanged() {
         let editing = editingRule
         let others = situation.status.rules.filter { $0.id != editing?.id }
-        formErrors = RuleFormCheck.methodsChanged(formErrors, form: form, id: editing?.id ?? "form", source: editing?.source ?? .app, others: others)
+        let id = editing?.id ?? "form"
+        let source = editing?.source ?? .app
+        formErrors = RuleFormCheck.methodsChanged(formErrors, form: form, id: id, source: source, others: others)
+        if formFailureClash != nil, !RuleFormCheck.clashes(form, id: id, source: source, others: others) {
+            formFailure = nil
+            formFailureClash = nil
+        }
     }
 
     public func openAdd(pattern: String = "") {
@@ -372,6 +381,7 @@ public final class PanelStore {
     private func clearFormMessages() {
         formErrors = FormErrors()
         formFailure = nil
+        formFailureClash = nil
     }
 }
 

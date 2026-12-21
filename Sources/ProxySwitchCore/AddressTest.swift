@@ -93,6 +93,37 @@ public struct AddressTest: Equatable, Sendable {
         }
     }
 
+    /// `sentMethod` while `sentRequest` leaves, nil when no request does.
+    public var sentRequestMethod: String? {
+        sentRequest == nil ? nil : sentMethod
+    }
+
+    /// The taking rule's response plan, nil when no rule takes the request.
+    public var responsePlan: ResponsePlan? {
+        guard verdict == .taken else { return nil }
+        switch decision {
+        case .forward(let forwarding): return forwarding.response
+        case .passthrough(_, _, let response): return response
+        case .noMatch, .undecidable: return nil
+        }
+    }
+
+    /// The response header names the rule takes out of the answer that comes
+    /// back. Only a server's own head loses them: with no request sent (a
+    /// forced answer) the engine's own head comes back and keeps every line
+    /// (`ResponsePlan.forcedAnswer`).
+    public var droppedResponseHeaders: [String] {
+        guard sentRequest != nil else { return [] }
+        return responsePlan?.drop ?? []
+    }
+
+    /// The response cookie names the rule takes out, by the same reading as
+    /// `droppedResponseHeaders`: a forced answer has no server cookie to lose.
+    public var droppedResponseCookies: [String] {
+        guard sentRequest != nil else { return [] }
+        return responsePlan?.cookies.drop ?? []
+    }
+
     public struct PassedOver: Equatable, Sendable {
         public let rule: RuleRef
         public let reason: Reason

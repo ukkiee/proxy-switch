@@ -15,10 +15,17 @@ extension Controller {
     }
 
     /// The panel's "추가": appends the rule as written, through the same checks
-    /// as every save. Unlike `map`, routing stays as it is.
-    public func add(_ rule: Rule) async -> Result<Rule, ControlError> {
+    /// as every save. Unlike `map`, routing stays as it is. `duplicate`: the
+    /// rule is the panel's copy of another, held to `copy`'s match judgment
+    /// (`RuleEdits.checkClash`) against the rules as they are at the save, as
+    /// another save may have come in since the form judged it.
+    public func add(_ rule: Rule, duplicate: Bool = false) async -> Result<Rule, ControlError> {
         await change {
-            if case .failure(let error) = await commit(config.replacing(rules: config.rules + [rule]), save: true) { return .failure(error) }
+            let rules = config.rules + [rule]
+            if duplicate {
+                do throws(ControlError) { try RuleEdits.checkClash(rule, in: rules) } catch { return .failure(error) }
+            }
+            if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
             return .success(rule)
         }
     }

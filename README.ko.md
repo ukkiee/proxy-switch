@@ -95,7 +95,7 @@ pxs map app.example.com/api 3000 --method POST --status 500  # 저장은 실패�
 - `--replace-request-body TEXT`(또는 `--replace-request-body-file PATH`)는 페이지가 보낸 본문 대신 그 글을 보냅니다. POST, PUT, PATCH, QUERY 요청에만 씁니다.
 - `--replace-response-body TEXT`(또는 `--replace-response-body-file PATH`)는 서버가 준 본문 대신 그 글을 브라우저에 줍니다.
 
-`--replace-response-body` 는 서버에 요청을 보내고, 서버가 준 상태 코드는 그대로 둔 채 본문만 바꿉니다. `--status` 와 `--response-body` 는 서버에 묻지 않고 답합니다. 둘은 한 규칙에 함께 둘 수 없습니다. 204, 205, 304 응답은 바꿀 본문이 없어 본문만 그대로 두고, 규칙의 헤더·쿠키 변경과 `no-store` 는 붙습니다. 최근 요청에 본문을 두고 간 이유가 보입니다. 본문을 바꾸는 규칙은 교체가 지우는 헤더(Content-Encoding, Expect, Range 등)를 직접 넣을 수 없습니다. Content-Type 은 됩니다.
+`--replace-response-body` 는 서버에 요청을 보내고, 서버가 준 상태 코드는 그대로 둔 채 본문만 바꿉니다. `--status` 와 `--response-body` 는 서버에 묻지 않고 답합니다. 둘은 한 규칙에 함께 둘 수 없습니다. 204, 205, 304 응답은 바꿀 본문이 없어 본문 교체만 건너뛰고, 규칙의 헤더·쿠키 변경과 그에 따른 캐시 정책은 그대로 적용합니다. 최근 요청에 본문을 두고 간 이유가 보입니다. 본문을 바꾸는 규칙은 교체가 지우는 헤더(Content-Encoding, Expect, Range 등)를 직접 넣을 수 없습니다. Content-Type 은 됩니다.
 
 **주의:** 바꾼 요청 본문은 로그인한 계정으로 실서버에 갑니다. 페이지가 무엇을 보내려 했든 서버는 정해 둔 글을 받아 저장하므로, "실서버 유지" 규칙에서는 `--method` 로 좁혀 씁니다. 응답으로 넣은 쿠키는 규칙을 꺼도 사이트에 남고, 이름이 같으면 운영 사이트의 쿠키를 덮어써 로그아웃될 수 있습니다. 넣을 때 `pxs` 와 패널이 이를 알립니다.
 

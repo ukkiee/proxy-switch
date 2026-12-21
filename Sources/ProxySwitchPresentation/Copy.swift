@@ -74,7 +74,11 @@ public enum Copy {
                      "The network settings command didn’t finish, so the proxy stayed off, and some network settings weren’t restored")
                 + remainingSuffix(restore) + ". " + restoreAction
         }
-        return failure(error.kind)
+        switch error.matchClash {
+        case .sameGroup?: return matchTaken
+        case .otherGroups?: return matchTakenInOtherGroup
+        case nil: return failure(error.kind)
+        }
     }
 
     // MARK: Accessibility names
@@ -325,7 +329,8 @@ public enum Copy {
         case .usage, .invalidRule: t("규칙 내용을 확인해 주세요", "Check the rule")
         case .ambiguousRule: t("같은 패턴의 규칙이 여러 개예요", "More than one rule has this pattern")
         case .notFound: t("그 규칙을 찾지 못했어요", "Couldn’t find that rule")
-        case .ruleConflict: t("같은 패턴과 메서드를 받는 다른 규칙이 있어요", "Another rule takes this pattern with the same methods")
+        // Also an id or name another rule has, and project rules that clash with the saved ones.
+        case .ruleConflict: t("다른 규칙이나 프로젝트 규칙과 겹쳐요", "It clashes with another rule or a project rule")
         case .projectNeedsApproval: t("프로젝트 규칙이 다른 서버로 보내거나 헤더나 응답 본문을 정해요. 허용 옵션을 붙여 다시 켜 주세요",
                                       "Project rules send requests to another server, change headers or set a response body. Turn on again with the allow options")
         case .onboardingIncomplete: t("인증서를 먼저 설치해 주세요", "Install the certificate first")
@@ -571,6 +576,11 @@ public enum Copy {
     public static var matchTaken: String {
         t("같은 패턴에 이 메서드를 받는 규칙이 이미 있어요. 다른 패턴이나 메서드를 골라 주세요",
           "Another rule already takes this pattern with one of these methods. Choose another pattern or other methods")
+    }
+    /// The form's own rule fits the saved rules' total; the project rules in force take it over.
+    public static var bodiesTooLargeWithProject: String {
+        t("켜진 프로젝트 규칙까지 합치면 강제 응답 본문, 요청 본문, 응답 본문이 \(bodySize(RuleBook.forcedBodyTotalLimit))를 넘어요",
+          "With the project rules in force, forced response, request and response bodies add up to more than \(bodySize(RuleBook.forcedBodyTotalLimit))")
     }
     public static var matchTakenInOtherGroup: String {
         t("다른 묶음에서 켜진 규칙이 같은 패턴과 메서드를 받고 있어요", "An on rule in another group already takes this pattern with one of these methods")
@@ -839,13 +849,13 @@ public enum Copy {
     /// rest with pxs, as the form has no field for them.
     static func fillMissing(_ missing: [MissingRequestValue]) -> String {
         let header = missing.contains(.headerValue)
-        let pxs = missing.contains(.cookieValue) || missing.contains(.requestBody)
-        return switch (header, pxs) {
-        case (true, false): t("규칙을 열어 헤더 값을 채워 주세요", "Open the rule and fill in the header values")
-        case (false, _): t("패널에는 칸이 없어 pxs rules set 으로 채워요", "The panel has no field for them; fill them in with pxs rules set")
-        case (true, true): t("헤더 값은 규칙을 열어, 쿠키 값과 요청 본문은 pxs rules set 으로 채워요",
-                             "Fill in header values in the rule, and cookie values and the request body with pxs rules set")
-        }
+        let pxs = MissingRequestValue.allCases.filter { $0 != .headerValue && missing.contains($0) }
+        guard header else { return t("패널에는 칸이 없어 pxs rules set 으로 채워요", "The panel has no field for them; fill them in with pxs rules set") }
+        guard !pxs.isEmpty else { return t("규칙을 열어 헤더 값을 채워 주세요", "Open the rule and fill in the header values") }
+        // At most cookie values and the request body; "값" takes 과 and "본문" takes 은.
+        let ko = pxs.map { missingValues([$0]) }.joined(separator: "과 ")
+        let en = pxs.map { missingValues([$0]) }.joined(separator: " and ")
+        return t("헤더 값은 규칙을 열어, \(ko)은 pxs rules set 으로 채워요", "Fill in header values in the rule, and \(en) with pxs rules set")
     }
     public static var importNothing: String { t("추가할 규칙이 없어요", "No rules to add") }
     public static var importConfirm: String { t("추가하기", "Add rules") }
@@ -866,8 +876,10 @@ public enum Copy {
     public static func importForcesStatus(_ status: Int) -> String { t("\(status) 응답 강제", "Forces \(status)") }
     public static func importSetsBody(_ bytes: Int) -> String { t("응답 본문 \(bodySize(bytes))", "Answers with a body (\(bodySize(bytes)))") }
     public static func importDropsHeaders(_ names: [String]) -> String { t("요청 헤더 지움: ", "Removes request headers: ") + names.joined(separator: ", ") }
-    public static func importSetsCookies(_ names: [String]) -> String {
-        t("요청 쿠키 넣음: ", "Sets request cookies: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
+    /// `leftOut`: the export left the values out, so there is nothing to hide.
+    public static func importSetsCookies(_ names: [String], leftOut: Bool = false) -> String {
+        t("요청 쿠키 넣음: ", "Sets request cookies: ") + names.joined(separator: ", ")
+            + (leftOut ? t(" (값 빠짐)", " (values left out)") : t(" (값 숨김)", " (values hidden)"))
     }
     public static func importDropsCookies(_ names: [String]) -> String { t("요청 쿠키 뺌: ", "Removes request cookies: ") + names.joined(separator: ", ") }
     public static func importReplacesRequestBody(_ body: RuleScope.RequestBody) -> String {

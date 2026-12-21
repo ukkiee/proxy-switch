@@ -145,18 +145,18 @@ struct RuleFormScreen: View {
                         }
                     }
                 case .passthrough:
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(Copy.passthroughExplained)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        // Here rather than in Advanced, so it shows while Advanced is closed.
-                        if let warning = store.form.passthroughRequestBodyWarning {
-                            Label(warning, systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text(Copy.passthroughExplained)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // Under either choice and outside Advanced, so it shows while
+                // Advanced is closed and when "passthrough" is typed in the field.
+                if let warning = store.form.passthroughRequestBodyWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .id(FormSpot.field(.target))

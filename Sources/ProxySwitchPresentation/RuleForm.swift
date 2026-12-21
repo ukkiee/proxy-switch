@@ -220,7 +220,18 @@ public struct RuleForm: Equatable, Sendable {
     /// the target line alone does not say. Read from the choice, so switching
     /// another rule to the real server shows it too.
     public var passthroughRequestBodyWarning: String? {
-        targetMode == .passthrough && base?.replaceRequestBody != nil ? Copy.passthroughSendsRequestBody : nil
+        // By the target the save reads, so "passthrough" typed with the other choice counts.
+        // A body an export left without its text has nothing to send.
+        readTarget == .passthrough && base?.replaceRequestBody?.text != nil ? Copy.passthroughSendsRequestBody : nil
+    }
+
+    /// The target a save writes: the real server for that choice, else the
+    /// field read as `RuleEdits.target` reads it, nil when it does not read.
+    public var readTarget: RuleTarget? {
+        switch targetMode {
+        case .passthrough: return .passthrough
+        case .server: return try? RuleEdits.target(target.trimmingCharacters(in: .whitespaces))
+        }
     }
 
     /// Whether the panel's field for `option` holds something set. Path
@@ -268,21 +279,14 @@ public struct FormErrors: Error, Equatable, Sendable {
 
 public enum RuleFormCheck {
     /// The rule the form describes, checked by Core together with `others`
-    /// (the rest of the list), so a duplicate name is caught too.
-    public static func check(_ form: RuleForm, id: String, source: RuleSource, others: [Rule]) -> Result<Rule, FormErrors> {
+    /// (the rest of the saved list), so a duplicate name is caught too.
+    /// `project`: the project rules in force, which count toward the body
+    /// total as the Controller's save counts them, and nothing else: a
+    /// project rule is not in the saved list's match judgment.
+    public static func check(_ form: RuleForm, id: String, source: RuleSource, others: [Rule], project: [Rule] = []) -> Result<Rule, FormErrors> {
         var errors = FormErrors()
-        let target: RuleTarget?
-        switch form.targetMode {
-        case .passthrough:
-            target = .passthrough
-        case .server:
-            do throws(ControlError) {
-                target = try RuleEdits.target(form.target.trimmingCharacters(in: .whitespaces))
-            } catch {
-                target = nil
-                errors.add(.target, Copy.targetInvalid)
-            }
-        }
+        let target = form.readTarget
+        if target == nil { errors.add(.target, Copy.targetInvalid) }
         // By the target as read, so "passthrough" typed in the field counts too.
         let mode = target.map(TargetMode.init) ?? form.targetMode
         let headers = !mode.uses(.headers) ? [] : form.headers
@@ -336,6 +340,10 @@ public enum RuleFormCheck {
             let (field, message) = describe(reason)
             errors.add(field, message)
         }
+        if !project.isEmpty, !found.contains(.forcedBodiesTooLarge),
+           RuleBook.totalProblems(others + [rule] + project).contains(where: { $0.reason == .forcedBodiesTooLarge }) {
+            errors.add(.general, Copy.bodiesTooLargeWithProject)
+        }
         if let clash = clash(form, rule, others: others) {
             errors.add(.match, clash)
         }
@@ -355,6 +363,13 @@ public enum RuleFormCheck {
         return errors
     }
 
+    /// Whether the form's rule takes a method another rule on its match
+    /// takes, as `check` judges it under `.match`.
+    public static func clashes(_ form: RuleForm, id: String, source: RuleSource, others: [Rule]) -> Bool {
+        guard case .failure(let found) = check(form, id: id, source: source, others: others) else { return false }
+        return !found.of(.match).isEmpty
+    }
+
     /// What `RuleEdits.checkClash` would refuse, judged where the Controller
     /// judges it: a duplicate always (it starts on its original's match), an
     /// edit only when its methods changed. A plain add and an edit that keeps
@@ -363,7 +378,11 @@ public enum RuleFormCheck {
         let judged = form.duplicating != nil || (form.base.map { $0.methods != form.methods } ?? false)
         guard judged else { return nil }
         if let original = form.duplicating, RuleBook.sameMatch(original, rule) { return Copy.duplicateSamePattern }
-        switch RuleEdits.clash(rule, in: others + [rule]) {
+        // `RuleEdits.clash` passes over the rule's own id; a placeholder id another
+        // rule holds would pass over that rule too, so it is judged under one none has.
+        var probe = rule
+        while others.contains(where: { $0.id == probe.id }) { probe.id += "+" }
+        switch RuleEdits.clash(probe, in: others + [probe]) {
         case nil: return nil
         case .sameGroup?: return Copy.matchTaken
         case .otherGroups?: return Copy.matchTakenInOtherGroup

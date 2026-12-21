@@ -404,7 +404,8 @@ final class AppModel: PanelActions {
         let rules = store.situation.status.rules
         let others = rules.filter { $0.id != editing?.id }
         let id = editing?.id ?? environment.newID()
-        switch RuleFormCheck.check(store.form, id: id, source: editing?.source ?? .app, others: others) {
+        let project = store.situation.status.projectRules?.rules ?? []
+        switch RuleFormCheck.check(store.form, id: id, source: editing?.source ?? .app, others: others, project: project) {
         case .failure(let errors):
             store.formErrors = errors
             if !errors.of(.headers).isEmpty {
@@ -413,6 +414,7 @@ final class AppModel: PanelActions {
         case .success(let rule):
             store.formErrors = FormErrors()
             store.formFailure = nil
+            store.formFailureClash = nil
             // The form's own check passed, so the list shows the rule at
             // once and the Controller's save (it restarts routing) runs behind it.
             let form = store.form
@@ -421,7 +423,11 @@ final class AppModel: PanelActions {
             store.back()
             let below = store.navigation.screen
             Task {
-                let result = if let editing { await controller.replace(id: editing.id, with: rule) } else { await controller.add(rule) }
+                let result = if let editing {
+                    await controller.replace(id: editing.id, with: rule)
+                } else {
+                    await controller.add(rule, duplicate: form.duplicating != nil)
+                }
                 await showAnswer()
                 store.savingRule = nil
                 guard case .failure(let error) = result else {
@@ -434,6 +440,7 @@ final class AppModel: PanelActions {
                     store.form = form
                     store.navigation.push(screen)
                     store.formFailure = Copy.failure(error)
+                    store.formFailureClash = error.matchClash
                 } else {
                     store.actionFailure = Copy.failure(error)
                 }

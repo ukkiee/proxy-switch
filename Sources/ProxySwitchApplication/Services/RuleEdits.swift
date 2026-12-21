@@ -215,13 +215,15 @@ public enum RuleEdits {
     /// `copy` judges a copy: no rule in its group on its match with a method
     /// in common, and, while it is on, none on in another group.
     public static func checkClash(_ rule: Rule, in rules: [Rule]) throws(ControlError) {
-        switch clash(rule, in: rules) {
+        let found = clash(rule, in: rules)
+        switch found {
         case nil: return
         case .sameGroup(let holder)?:
-            throw ControlError(.ruleConflict, "another rule has this pattern and one of these methods", detail: .object(["existing": summary(holder)]))
+            throw ControlError(.ruleConflict, "another rule has this pattern and one of these methods", detail: .object(["existing": summary(holder)]),
+                               matchClash: found)
         case .otherGroups(let blocking)?:
             throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: rule.group, in: rules),
-                               detail: .object(["existing": .array(blocking.map(summary))]))
+                               detail: .object(["existing": .array(blocking.map(summary))]), matchClash: found)
         }
     }
 

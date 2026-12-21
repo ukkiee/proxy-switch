@@ -895,9 +895,7 @@ public enum PXSCLI {
                     return "goes to " + (sentTo ?? "")
                 }
             }
-            // The request that leaves, if any: a forced answer sends none, a preflight sends OPTIONS.
-            let sentMethod = sentTo == nil ? nil : (result["preflight"]?.bool == true ? RuleMethod.OPTIONS.rawValue : method)
-            let adds = testAdds(answer, rule: rule, sentMethod: sentMethod)
+            let adds = testAdds(answer, rule: rule, sentMethod: answer["sentMethod"]?.string)
             if answer["kind"]?.string == "passthrough" {
                 lines.append((adds.isEmpty ? "  goes to its own host unchanged: " : "  goes to its own host: ") + (sentTo ?? url))
             } else if let preflight = answer["preflight"], preflight != .null {

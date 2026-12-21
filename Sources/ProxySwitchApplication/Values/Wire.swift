@@ -115,10 +115,27 @@ public struct ControlError: Error, Equatable, Sendable, Codable {
     public let kind: ControlErrorKind
     public let message: String
     public let detail: JSONValue?
+    /// Set when a `.ruleConflict` is the match judgment (`RuleEdits.checkClash`),
+    /// so an in-process caller can word it without reading `message`. Not
+    /// on the wire: the socket's callers have `message` and `detail`.
+    public let matchClash: MatchClash?
 
-    public init(_ kind: ControlErrorKind, _ message: String, detail: JSONValue? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case kind, message, detail
+    }
+
+    public init(_ kind: ControlErrorKind, _ message: String, detail: JSONValue? = nil, matchClash: MatchClash? = nil) {
         self.kind = kind
         self.message = message
         self.detail = detail
+        self.matchClash = matchClash
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(ControlErrorKind.self, forKey: .kind)
+        message = try container.decode(String.self, forKey: .message)
+        detail = try container.decodeIfPresent(JSONValue.self, forKey: .detail)
+        matchClash = nil
     }
 }

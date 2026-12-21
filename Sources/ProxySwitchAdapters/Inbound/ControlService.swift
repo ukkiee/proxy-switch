@@ -390,16 +390,18 @@ public struct ControlService: Sendable {
         var answer: JSONValue = .null
         switch test.decision {
         case .forward(let forwarding):
-            let host: String = switch forwarding.headers.host {
-            case .keepOriginal: "original"
-            case .set: "target"
+            // Host and Origin are what the target is told: nothing when no request reaches it.
+            let host: JSONValue = switch test.sentRequest?.host {
+            case .keepOriginal?: .string("original")
+            case .set?: .string("target")
+            case nil: .null
             }
             answer = .object([
                 "kind": .string("forward"),
                 "target": .string(forwarding.destination.url),
                 "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
-                "hostHeader": .string(host),
-                "rewritesOrigin": .bool(forwarding.headers.originRewrite != nil),
+                "hostHeader": host,
+                "rewritesOrigin": .bool(test.sentRequest?.originRewrite != nil),
                 "cors": .bool(forwarding.response.cors != nil),
                 "cacheOff": .bool(forwarding.response.cacheOff),
                 "responseHeaderNames": .array(forwarding.response.set.map { .string($0.name) }),
@@ -407,13 +409,13 @@ public struct ControlService: Sendable {
                 "delayMilliseconds": forwarding.delayMilliseconds.map(JSONValue.int) ?? .null,
                 "forcedStatus": forwarding.forcedStatus.map(JSONValue.int) ?? .null,
                 "forcedBodyBytes": forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null,
-            ].merging(rewriteJSON(test.sentRequest, forwarding.response)) { first, _ in first })
+            ].merging(rewriteJSON(test, forwarding.response)) { first, _ in first })
         case .passthrough(_, _, let response):
             answer = .object([
                 "kind": .string("passthrough"),
                 "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
                 "responseHeaderNames": .array(response.set.map { .string($0.name) }),
-            ].merging(rewriteJSON(test.sentRequest, response)) { first, _ in first })
+            ].merging(rewriteJSON(test, response)) { first, _ in first })
         case .noMatch, .undecidable:
             break
         }
@@ -464,19 +466,21 @@ public struct ControlService: Sendable {
     }
 
     /// What a rule's rewrites do to this request, names and sizes only:
-    /// request cookie values stay hidden like request header values.
-    /// `request` is `AddressTest.sentRequest`: nil when no request leaves,
-    /// and its body is the one sent for the method that leaves.
-    static func rewriteJSON(_ request: HeaderPlan?, _ response: ResponsePlan) -> [String: JSONValue] {
+    /// request cookie values stay hidden like request header values. The
+    /// request side is `AddressTest.sentRequest`, empty when no request
+    /// leaves; its body is the one sent for the method that leaves.
+    static func rewriteJSON(_ test: AddressTest, _ response: ResponsePlan) -> [String: JSONValue] {
         let strings = { (names: [String]) in JSONValue.array(names.map(JSONValue.string)) }
+        let request = test.sentRequest
         return [
+            "sentMethod": test.sentRequestMethod.map(JSONValue.string) ?? .null,
             "dropHeaderNames": strings(request?.drop ?? []),
             "requestCookieNames": strings(request?.cookies.set.map(\.name) ?? []),
             "dropCookieNames": strings(request?.cookies.drop ?? []),
             "requestBodyBytes": request?.body.map { .int($0.text.utf8.count) } ?? .null,
-            "dropResponseHeaderNames": strings(response.drop),
+            "dropResponseHeaderNames": strings(test.droppedResponseHeaders),
             "responseCookieNames": strings(response.cookies.addedNames),
-            "dropResponseCookieNames": strings(response.cookies.drop),
+            "dropResponseCookieNames": strings(test.droppedResponseCookies),
             "responseBodyBytes": response.body.map { .int($0.utf8.count) } ?? .null,
         ]
     }

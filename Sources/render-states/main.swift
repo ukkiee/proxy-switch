@@ -609,6 +609,25 @@ func allCases() -> [RenderCase] { [
             store.form.showsAdvanced = false
         }
     },
+    // The other-server choice with "passthrough" typed in the field: the save
+    // reads it as the real server, so the warning sits under the field.
+    RenderCase(name: "09l-edit-typed-passthrough-request-body", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-2")
+            store.form.targetMode = .server
+            store.form.target = "passthrough"
+            store.form.showsAdvanced = false
+        }
+    },
+    // Under the saved rules' total alone, over it with the project rules in
+    // force: the total is said under the form.
+    RenderCase(name: "09m-add-body-total-with-project", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.openAdd(pattern: "app.example.com/api")
+            store.form.target = "localhost:3000"
+            store.formErrors.add(.general, Copy.bodiesTooLargeWithProject)
+        }
+    },
     // Every Advanced field on with two header rows, a two-line pxs line and
     // the cookie warning: past the cap, so the middle scrolls (08d, the same
     // without rewrites, stays under it).

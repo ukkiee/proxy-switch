@@ -8,9 +8,11 @@ extension Controller {
         await change {
             let wanted = source ?? project
             if power == .on {
+                // A project given is checked before it is compared with the one in force:
+                // rules equal by value can still differ in bytes (Unicode-equal text), so
+                // "the same project" may not skip the total. A refusal leaves routing as it was.
+                if source != nil, case .failure(let error) = Self.checkProject(config, wanted) { return .failure(error) }
                 if wanted != project {
-                    // Checked before the project changes, so a refusal leaves routing as it was.
-                    if case .failure(let error) = Self.checkProject(config, wanted) { return .failure(error) }
                     let previous = project
                     project = wanted
                     if case .failure(let error) = await rulesChanged() {
