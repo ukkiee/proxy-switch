@@ -45,7 +45,7 @@ import Testing
 
     @Test func advancedErrorsLandUnderTheirFields() {
         var headers = form("app.example.com", "3000")
-        headers.headers = [HeaderField(name: "Host", value: "x"), HeaderField(name: "X-Forwarded-For", value: "1")]
+        headers.request.headers = [RewriteRow(name: "Host", value: "x"), RewriteRow(name: "X-Forwarded-For", value: "1")]
         #expect(errors(headers).of(.headers) == [Copy.headerForbidden("Host"), Copy.headerForbidden("X-Forwarded-For")])
 
         var regex = form("https://app\\.example\\.com/.*", "3000")
@@ -88,7 +88,7 @@ import Testing
 
     @Test func blankHeaderRowsAreLeftOut() throws {
         var withBlank = form("app.example.com", "3000")
-        withBlank.headers = [HeaderField(), HeaderField(name: "X-Debug", value: "1")]
+        withBlank.request.headers = [RewriteRow(), RewriteRow(name: "X-Debug", value: "1")]
         let rule = try RuleFormCheck.check(withBlank, id: "r", source: .app, others: []).get()
         #expect(rule.headers == [HeaderSetting(name: "X-Debug", value: "1")])
     }
@@ -121,17 +121,18 @@ import Testing
     }
 
     // Advanced has room for one pxs line, so both settings share it, and a
-    // target kind that ignores them shows none.
+    // target kind that ignores them shows none. Response headers are in the
+    // editor, so the line leaves them out.
     @Test func whatOnlyPxsSetsShowsAsOneLine() {
         var form = RuleForm(rule: Rule(id: "r", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)))
         #expect(form.setWithPxsNote == nil)
-        form.responseHeaders = [ResponseHeader(name: "X-A", value: "1")]
-        #expect(form.setWithPxsNote == Copy.responseHeadersSetWithPxs(1))
+        form.response.headers = [RewriteRow(name: "X-A", value: "1")]
+        #expect(form.setWithPxsNote == nil)
         form.keepResponseAddresses = true
-        let both = form.setWithPxsNote
-        #expect(both != nil && both != Copy.responseHeadersSetWithPxs(1) && both != Copy.responseAddressesKeptWithPxs)
-        form.responseHeaders = []
         #expect(form.setWithPxsNote == Copy.responseAddressesKeptWithPxs)
+        form.delayMilliseconds = 1500
+        let both = form.setWithPxsNote
+        #expect(both != nil && both != Copy.delaySetWithPxs(1500) && both != Copy.responseAddressesKeptWithPxs)
         form.targetMode = .passthrough
         #expect(form.setWithPxsNote == nil)
     }
@@ -142,7 +143,7 @@ import Testing
         kept.keepHost = true
         kept.rewriteOrigin = true
         kept.strip = true
-        kept.headers = [HeaderField(name: "X-Debug", value: "1")]
+        kept.request.headers = [RewriteRow(name: "X-Debug", value: "1")]
         #expect(try checked(kept) == Rule(id: "new", match: .pattern("app.example.com/login", stripPath: false), target: .passthrough,
                                           headers: [HeaderSetting(name: "X-Debug", value: "1")]))
 

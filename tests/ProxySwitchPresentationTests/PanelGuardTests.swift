@@ -106,11 +106,11 @@ import Testing
         #expect(!Language.$bound.withValue(.english) { Copy.passthroughExplained }.contains("as they are"))
     }
 
-    /// Opened, the rule shows the warning and Advanced, whose line names the
-    /// body; switched to from another server, it shows the warning too.
+    /// Opened, the rule shows the warning and the editor with the body on
+    /// the same screen; switched to from another server, it shows the warning too.
     @Test func aSetRequestBodyOnTheRealServerIsWarnedAbout() throws {
         let form = RuleForm(rule: sendingBody(.passthrough))
-        #expect(form.showsAdvanced)
+        #expect(form.rewriteLayout == .inline)
         let korean = try #require(Language.$bound.withValue(.korean) { form.passthroughRequestBodyWarning })
         #expect(korean.contains("요청 본문") && korean.contains("실서버") && korean.contains("로그인"))
         let english = try #require(Language.$bound.withValue(.english) { form.passthroughRequestBodyWarning })
@@ -144,7 +144,7 @@ import Testing
     }
 
     /// A group that could not be turned on says which values are missing and
-    /// where each is filled: header values in the form, the rest with pxs.
+    /// where they are filled: the rule's editor, or pxs.
     /// The error is shaped as `Controller.groupError` shapes it: the ids in its detail.
     @Test(arguments: [MissingRequestValue.headerValue, .cookieValue, .requestBody])
     func aGroupMissingValuesSaysWhereToFillThem(_ kind: MissingRequestValue) {
@@ -160,23 +160,24 @@ import Testing
         let korean = Language.$bound.withValue(.korean) { Copy.groupFailure(error, rules: [rule]) }
         switch kind {
         case .headerValue:
-            #expect(english.contains("header values") && !english.contains("pxs"))
-            #expect(korean.contains("헤더 값") && !korean.contains("pxs"))
+            #expect(english.contains("header values") && !english.contains("cookie"))
+            #expect(korean.contains("헤더 값") && !korean.contains("쿠키"))
         case .cookieValue:
-            #expect(english.contains("cookie values") && english.contains("pxs") && !english.contains("header"))
-            #expect(korean.contains("쿠키 값") && korean.contains("pxs") && !korean.contains("헤더"))
+            #expect(english.contains("cookie values") && !english.contains("header"))
+            #expect(korean.contains("쿠키 값") && !korean.contains("헤더"))
         case .requestBody:
-            #expect(english.contains("request body") && english.contains("pxs") && !english.contains("header"))
-            #expect(korean.contains("요청 본문") && korean.contains("pxs") && !korean.contains("헤더"))
+            #expect(english.contains("request body") && !english.contains("header"))
+            #expect(korean.contains("요청 본문") && !korean.contains("헤더"))
         }
+        #expect(english.contains("Modify request and response") && english.contains("pxs rules set"))
+        #expect(korean.contains("요청·응답 수정") && korean.contains("pxs rules set"))
         // An invalid-rule error naming no rule that misses a value is worded as any other failure.
         #expect(Copy.groupFailure(ControlError(.invalidRule, "x"), rules: [rule]) == Copy.failure(ControlError(.invalidRule, "x")))
     }
 
     // MARK: Headers a replaced body takes out
 
-    /// A request header is in the form's rows, so its error sits there; a
-    /// response header is set with pxs, so its error sits under the form.
+    /// Each header's error sits under the editor section it is set in.
     @Test func aHeaderTheReplacedBodyTakesOutIsRefusedWhereItIsSet() throws {
         var request = sendingBody(.local(port: 3000))
         request.headers = [HeaderSetting(name: "Content-Encoding", value: "gzip")]
@@ -188,7 +189,7 @@ import Testing
         response.replaceResponseBody = "{}"
         response.responseHeaders = [ResponseHeader(name: "ETag", value: "\"v1\"")]
         let responseErrors = try #require(refused(RuleForm(rule: response), id: "r", others: []))
-        #expect(responseErrors.of(.general).contains { $0.contains("ETag") })
-        #expect(responseErrors.of(.headers).isEmpty)
+        #expect(responseErrors.of(.responseHeaders).contains { $0.contains("ETag") })
+        #expect(responseErrors.of(.headers).isEmpty && responseErrors.of(.general).isEmpty)
     }
 }

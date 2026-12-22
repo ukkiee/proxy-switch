@@ -5,6 +5,9 @@ public enum PanelScreen: Hashable, Sendable {
     case main
     case add
     case edit(ruleID: String)
+    /// Over the add or edit screen: its request and response editor. Going
+    /// back keeps what was typed; the form below saves it.
+    case rewrites
     case settings
     case importPreview
     case log
@@ -20,6 +23,17 @@ public struct PanelNavigation: Equatable, Sendable {
     public init() {}
 
     public var screen: PanelScreen { stack.last ?? .main }
+
+    /// The add or edit screen in the stack: the top one, or the one under
+    /// the editor's own screen. nil when no rule form is open.
+    public var formScreen: PanelScreen? {
+        stack.last { screen in
+            switch screen {
+            case .add, .edit: true
+            case .main, .rewrites, .settings, .importPreview, .log, .phone: false
+            }
+        }
+    }
 
     public mutating func push(_ screen: PanelScreen) {
         guard screen != self.screen else { return }
@@ -45,7 +59,7 @@ public struct PanelNavigation: Equatable, Sendable {
     /// with what was typed; any other screen goes back to the main one.
     public mutating func panelClosed() {
         switch screen {
-        case .add, .edit: break
+        case .add, .edit, .rewrites: break
         case .main, .settings, .importPreview, .log, .phone: reset()
         }
     }

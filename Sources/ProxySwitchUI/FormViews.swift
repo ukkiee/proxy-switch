@@ -4,11 +4,11 @@ import ProxySwitchCore
 import ProxySwitchPresentation
 
 /// A place the form scrolls to so it can be seen: a field and its errors, a
-/// header row, or the errors under the whole form.
+/// row of the request and response editor, its tabs, or the errors under the whole form.
 enum FormSpot: Hashable {
     case field(FormField)
-    case headerRow(HeaderField.ID)
-    case headerErrors
+    case rewriteRow(RewriteRow.ID)
+    case rewriteTabs
     case formErrors
 }
 
@@ -71,12 +71,21 @@ struct RuleFormScreen: View {
         }
     }
 
-    /// The spots that hold an error, top to bottom.
+    /// The spots that hold an error, top to bottom. The editor's are on its
+    /// tab shown under the target, or on the row that leads to its screen.
     private var errorSpots: [FormSpot] {
-        var spots = [FormField.pattern, .regexHosts, .target, .note]
+        var spots = [FormField.pattern, .regexHosts, .target]
             .filter { !store.formErrors.of($0).isEmpty || ($0 == .pattern && !store.formErrors.of(.match).isEmpty) }
             .map(FormSpot.field)
-        if !store.formErrors.of(.headers).isEmpty { spots.append(.headerErrors) }
+        switch store.form.rewriteLayout {
+        case .inline:
+            spots += RewriteSection.allCases.map { FormField.rewrite($0, store.form.rewriteTab) }
+                .filter { !store.formErrors.of($0).isEmpty }
+                .map(FormSpot.field)
+        case .separate:
+            if store.formErrors.any(on: .request) || store.formErrors.any(on: .response) { spots.append(.rewriteTabs) }
+        }
+        if !store.formErrors.of(.note).isEmpty { spots.append(.field(.note)) }
         if !store.formErrors.of(.general).isEmpty || store.formFailure != nil { spots.append(.formErrors) }
         return spots
     }
@@ -89,7 +98,6 @@ struct RuleFormScreen: View {
             .onChange(of: store.form.target) { store.formErrors.edited(.target) }
             .onChange(of: store.form.targetMode) { store.formErrors.edited(.target) }
             .onChange(of: store.form.note) { store.formErrors.edited(.note) }
-            .onChange(of: store.form.headers) { store.formErrors.edited(.headers) }
             // Core's method problems (a replaced request body no chosen method sends) sit under the whole form.
             .onChange(of: store.form.methods) { store.formMethodsChanged() }
     }
@@ -145,13 +153,13 @@ struct RuleFormScreen: View {
                         }
                     }
                 case .passthrough:
-                    Text(Copy.passthroughExplained)
+                    Text(store.form.rewriteLayout == .inline ? Copy.passthroughExplained : Copy.passthroughExplainedWithRow)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                // Under either choice and outside Advanced, so it shows while
-                // Advanced is closed and when "passthrough" is typed in the field.
+                // Under either choice, so it shows when "passthrough" is typed
+                // in the field and while the body is on another screen.
                 if let warning = store.form.passthroughRequestBodyWarning {
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
@@ -160,11 +168,36 @@ struct RuleFormScreen: View {
                 }
             }
             .id(FormSpot.field(.target))
+            switch store.form.rewriteLayout {
+            case .inline: RewriteEditor(store: store, reveal: reveal, boxed: true)
+            case .separate: RewriteRowLink(store: store).id(FormSpot.rewriteTabs)
+            }
             FieldBlock(label: Copy.noteLabel, errors: store.formErrors.of(.note)) {
                 TextField(Copy.notePlaceholder, text: $store.form.note)
                     .panelField(label: Copy.noteLabel)
             }
             .id(FormSpot.field(.note))
+            if store.form.hasAdvanced {
+                advancedFold(reveal)
+            }
+            // A stack only while there is something in it: an empty one
+            // would still take the stack's spacing.
+            if !store.formErrors.of(.general).isEmpty || store.formFailure != nil {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(store.formErrors.of(.general), id: \.self) { message in
+                        ErrorLine(message)
+                    }
+                    if let failure = store.formFailure {
+                        ErrorLine(failure)
+                    }
+                }
+                .id(FormSpot.formErrors)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func advancedFold(_ reveal: FormReveal) -> some View {
             Button {
                 // Fields appear at once and the surface grows over them: a
                 // text field fading in draws a black box for a moment.
@@ -183,22 +216,8 @@ struct RuleFormScreen: View {
             }
             .buttonStyle(HoverButtonStyle(color: .primary))
             if store.form.showsAdvanced {
-                AdvancedFields(store: store, reveal: reveal)
+                AdvancedFields(store: store)
             }
-            // A stack only while there is something in it: an empty one
-            // would still take the stack's spacing.
-            if !store.formErrors.of(.general).isEmpty || store.formFailure != nil {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(store.formErrors.of(.general), id: \.self) { message in
-                        ErrorLine(message)
-                    }
-                    if let failure = store.formFailure {
-                        ErrorLine(failure)
-                    }
-                }
-                .id(FormSpot.formErrors)
-            }
-        }
     }
 
     private var passthroughChosen: Binding<Bool> {
@@ -217,7 +236,8 @@ struct RuleFormScreen: View {
             Button(Copy.cancel) { store.back() }
             Button(Copy.save) { store.actions?.saveForm() }
                 .buttonStyle(PanelButtonStyle(prominent: true))
-                .keyboardShortcut(.defaultAction)
+                // Return types a line break in a body field.
+                .keyboardShortcut(store.editingBody ? nil : .defaultAction)
                 .disabled(store.busy)
         }
     }
@@ -318,9 +338,6 @@ struct HintedToggle: View {
 
 struct AdvancedFields: View {
     @Bindable var store: PanelStore
-    let reveal: FormReveal
-    /// The header row whose name field has the keyboard.
-    @FocusState private var focusedHeader: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -337,19 +354,10 @@ struct AdvancedFields: View {
                 HintedToggle(title: Copy.cacheOff, hint: Copy.cacheOffHint, isOn: $store.form.cacheOff)
             }
             if let note = store.form.setWithPxsNote {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(note)
-                        .foregroundStyle(.secondary)
-                    if let warning = store.form.responseCookieWarning {
-                        Label(warning, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                    }
-                }
-                .font(.caption)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            if store.form.targetMode.uses(.headers) {
-                headerRows
+                Text(note)
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .toggleStyle(PanelCheckboxStyle())
@@ -357,51 +365,6 @@ struct AdvancedFields: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private var headerRows: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(Copy.headersLabel)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            ForEach($store.form.headers) { $header in
-                HStack(spacing: 6) {
-                    TextField(Copy.headerNamePlaceholder, text: $header.name)
-                        .panelField(label: Copy.headerNameLabel)
-                        .frame(width: 120)
-                        .focused($focusedHeader, equals: header.id)
-                    TextField(Copy.headerValuePlaceholder, text: $header.value)
-                        .panelField(label: Copy.headerValueLabel)
-                    Button {
-                        store.removeHeaderRow(header.id)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                    }
-                    .buttonStyle(HoverButtonStyle(inset: 3))
-                    .accessibilityLabel(Copy.removeHeader)
-                }
-                .id(FormSpot.headerRow(header.id))
-            }
-            Button {
-                // One unnamed row at a time: asking again goes to it.
-                let unnamed = store.form.headers.first { $0.name.trimmingCharacters(in: .whitespaces).isEmpty }
-                let row = unnamed?.id ?? store.addHeaderRow()
-                // The new row's field exists only after this update.
-                DispatchQueue.main.async { focusedHeader = row }
-                reveal(.headerRow(row))
-            } label: {
-                Label(Copy.addHeader, systemImage: "plus")
-                    .font(.callout)
-            }
-            .buttonStyle(HoverButtonStyle())
-            let errors = store.formErrors.of(.headers)
-            if !errors.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(errors, id: \.self) { ErrorLine($0) }
-                }
-                .id(FormSpot.headerErrors)
-            }
-        }
     }
 }
 

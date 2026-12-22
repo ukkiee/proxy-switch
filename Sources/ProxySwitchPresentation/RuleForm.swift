@@ -2,18 +2,6 @@ import Foundation
 import ProxySwitchApplication
 import ProxySwitchCore
 
-public struct HeaderField: Equatable, Identifiable, Sendable {
-    public let id: UUID
-    public var name: String
-    public var value: String
-
-    public init(id: UUID = UUID(), name: String = "", value: String = "") {
-        self.id = id
-        self.name = name
-        self.value = value
-    }
-}
-
 /// Where a rule sends what it matches: another server, written in the target
 /// field, or the real server the request was going to.
 public enum TargetMode: Equatable, Sendable {
@@ -42,11 +30,12 @@ public enum TargetMode: Equatable, Sendable {
 
 /// The settings a rule carries beside its match and target.
 public enum RuleOption: CaseIterable, Sendable {
-    case keepHost, rewriteOrigin, headers
+    case keepHost, rewriteOrigin
+    /// In the request and response editor, like `responseHeaders`.
+    case headers
     /// Set with pxs: `stripPath` or `stripPrefix`.
     case stripPath
     case cors, cacheOff
-    /// Set with pxs only.
     case responseHeaders
     /// Set with pxs only: `Rule.keepResponseAddresses`.
     case keepResponseAddresses
@@ -58,7 +47,9 @@ public enum RuleOption: CaseIterable, Sendable {
     case forcedBody
 }
 
-/// One thing only pxs sets, as the Advanced line names it (`Copy.setWithPxs`).
+/// One setting as the Advanced line (`Copy.setWithPxs`) and the address
+/// test name it. The Advanced line holds only what pxs alone sets
+/// (`RuleForm.setWithPxs`); the address test lists the rewrites too.
 public enum PxsSetting: Equatable, Sendable {
     case droppedHeaders(Int)
     case requestCookies(Int)
@@ -93,20 +84,23 @@ public struct RuleForm: Equatable, Sendable {
     public var stripPrefix = ""
     public var keepHost = false
     public var rewriteOrigin = false
-    public var headers: [HeaderField] = []
     public var cors = false
     public var cacheOff = false
-    /// Set with pxs; the panel only says how many there are and keeps them
-    /// while the target kind applies them.
-    public var responseHeaders: [ResponseHeader] = []
-    /// Set with pxs, like `responseHeaders`: the panel only says it is on and
-    /// keeps it while the target kind applies it.
+    /// The request and response editor's two sides: headers, cookies and bodies.
+    public var request = MessageRewrite()
+    public var response = MessageRewrite()
+    /// Where the editor sits, fixed when the form opens so it does not move while typing.
+    public var rewriteLayout = RewriteLayout.separate
+    /// The editor's tab.
+    public var rewriteTab = MessageSide.request
+    /// Set with pxs: the panel only says it is on and keeps it while the
+    /// target kind applies it.
     public var keepResponseAddresses = false
-    /// Set with pxs, like `responseHeaders`.
+    /// Set with pxs, like `keepResponseAddresses`.
     public var delayMilliseconds: Int?
-    /// Set with pxs, like `responseHeaders`.
+    /// Set with pxs, like `keepResponseAddresses`.
     public var forcedStatus: Int?
-    /// Set with pxs, like `responseHeaders`.
+    /// Set with pxs, like `keepResponseAddresses`.
     public var forcedBody: String?
     /// `Rule.methods`: nil takes every method. `toggle(_:)` never leaves an
     /// empty set, which Core refuses (`methodsEmpty`).
@@ -117,14 +111,22 @@ public struct RuleForm: Equatable, Sendable {
     public var group: String?
     public var enabled = true
     /// The rule the form was filled from. The saved rule starts as a copy of
-    /// it, so what the form has no field for is kept as it is: the request
-    /// and response rewrites, which pxs alone sets, are read from here.
+    /// it, so what the form has no field for is kept as it is.
     public var base: Rule?
     /// The rule this form duplicates. Saving on its pattern is refused: the
     /// copy would sit behind it on the same requests.
     public var duplicating: Rule?
 
     public init() {}
+
+    /// The add screen the "modify request and response" choice opens: the
+    /// real server chosen and the editor under the target.
+    public static func rewriting() -> RuleForm {
+        var form = RuleForm()
+        form.targetMode = .passthrough
+        form.rewriteLayout = .inline
+        return form
+    }
 
     /// The add screen filled with every setting of `rule`, for a new rule.
     /// The name is left out: names are unique and the panel has no field to
@@ -155,10 +157,13 @@ public struct RuleForm: Equatable, Sendable {
         }
         keepHost = rule.keepHost
         rewriteOrigin = rule.rewriteOrigin
-        headers = rule.headers.map { HeaderField(name: $0.name, value: $0.value ?? "") }
         cors = rule.cors
         cacheOff = rule.cacheOff
-        responseHeaders = rule.responseHeaders
+        request = MessageRewrite(request: rule)
+        response = MessageRewrite(response: rule)
+        // A real-server rule that rewrites is what the editor-first screen makes.
+        rewriteLayout = rule.target == .passthrough && rule.rewrites ? .inline : .separate
+        rewriteTab = request.count.total == 0 && response.count.total > 0 ? .response : .request
         keepResponseAddresses = rule.keepResponseAddresses
         delayMilliseconds = rule.delayMilliseconds
         forcedStatus = rule.forcedStatus
@@ -168,10 +173,7 @@ public struct RuleForm: Equatable, Sendable {
         group = rule.group
         note = rule.note ?? ""
         enabled = rule.enabled
-        // Open too for response cookies, whose warning lives in Advanced, and
-        // for a real-server rule's request body, which the line there names.
-        showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) } || !rule.responseCookies.isEmpty
-            || (targetMode == .passthrough && rule.replaceRequestBody != nil)
+        showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) }
     }
 
     /// The methods menu's choice: `method` in or out; none left is every method.
@@ -181,48 +183,47 @@ public struct RuleForm: Equatable, Sendable {
         methods = chosen.isEmpty ? nil : chosen
     }
 
-    /// What only pxs sets and this target kind applies, request side first.
-    /// The rewrites apply to every target kind.
+    /// What only pxs sets and this target kind applies. The panel has no
+    /// field for these; they are kept from the rule the form opened.
     public var setWithPxs: [PxsSetting] {
         var settings: [PxsSetting] = []
-        let kept = base
-        if let kept {
-            if !kept.dropHeaders.isEmpty { settings.append(.droppedHeaders(kept.dropHeaders.count)) }
-            if !kept.cookies.isEmpty { settings.append(.requestCookies(kept.cookies.count)) }
-            if !kept.dropCookies.isEmpty { settings.append(.droppedCookies(kept.dropCookies.count)) }
-            if let body = kept.replaceRequestBody { settings.append(.requestBody(bytes: body.text?.utf8.count)) }
-        }
-        if targetMode.uses(.responseHeaders), !responseHeaders.isEmpty { settings.append(.responseHeaders(responseHeaders.count)) }
-        if let kept {
-            if !kept.dropResponseHeaders.isEmpty { settings.append(.droppedResponseHeaders(kept.dropResponseHeaders.count)) }
-            if !kept.responseCookies.isEmpty { settings.append(.responseCookies(kept.responseCookies.count)) }
-            if !kept.dropResponseCookies.isEmpty { settings.append(.droppedResponseCookies(kept.dropResponseCookies.count)) }
-        }
         if targetMode.uses(.keepResponseAddresses), keepResponseAddresses { settings.append(.keptAddresses) }
         if targetMode.uses(.delay), let delayMilliseconds { settings.append(.delay(milliseconds: delayMilliseconds)) }
         if targetMode.uses(.forcedStatus), let forcedStatus { settings.append(.forcedStatus(forcedStatus)) }
         if targetMode.uses(.forcedBody), let forcedBody { settings.append(.forcedBody(bytes: forcedBody.utf8.count)) }
-        if let body = kept?.replaceResponseBody { settings.append(.responseBody(bytes: body.utf8.count)) }
         return settings
     }
 
     /// The one line Advanced shows for `setWithPxs`, or nil when there is none.
     public var setWithPxsNote: String? { Copy.setWithPxs(setWithPxs) }
 
-    /// Shown under that line while the rule sets response cookies: they
-    /// outlive the rule, unlike everything else it changes.
-    public var responseCookieWarning: String? {
-        base?.responseCookies.isEmpty == false ? Copy.responseCookiesStay : nil
+    /// The Advanced fold has something to show for this target kind: a
+    /// switch it acts on, or the pxs line. Hidden otherwise.
+    public var hasAdvanced: Bool {
+        RuleOption.advancedSwitches.contains(where: targetMode.uses) || setWithPxsNote != nil
     }
 
-    /// Shown under the real-server choice while the rule replaces the request
-    /// body: the real server gets that text from the signed-in person, which
-    /// the target line alone does not say. Read from the choice, so switching
-    /// another rule to the real server shows it too.
+    /// Shown under the response cookies while the rule sets one: they
+    /// outlive the rule, unlike everything else it changes.
+    public var responseCookieWarning: String? {
+        response.cookies.contains { $0.action == .set && !$0.isBlank } ? Copy.responseCookiesStay : nil
+    }
+
+    /// Shown under the real-server choice while the form replaces the request
+    /// body with text: the real server gets that text from the signed-in
+    /// person, which the target line alone does not say. Read from what is
+    /// typed, so switching another rule to the real server shows it too.
     public var passthroughRequestBodyWarning: String? {
         // By the target the save reads, so "passthrough" typed with the other choice counts.
-        // A body an export left without its text has nothing to send.
-        readTarget == .passthrough && base?.replaceRequestBody?.text != nil ? Copy.passthroughSendsRequestBody : nil
+        // A body with no text, typed or left out by an export, has nothing to send.
+        readTarget == .passthrough && request.body.replaces && !request.body.text.isEmpty ? Copy.passthroughSendsRequestBody : nil
+    }
+
+    /// The editor's line on the form: what each side changes, or none.
+    public var rewriteSummary: String { Copy.rewriteSummary(request: request.count, response: response.count) }
+
+    public func rewrite(_ side: MessageSide) -> MessageRewrite {
+        side == .request ? request : response
     }
 
     /// The target a save writes: the real server for that choice, else the
@@ -234,26 +235,65 @@ public struct RuleForm: Equatable, Sendable {
         }
     }
 
-    /// Whether the panel's field for `option` holds something set. Path
-    /// stripping, response headers and kept addresses have no field.
+    /// Whether Advanced's field for `option` holds something set. Headers
+    /// are in the editor; path stripping and what pxs alone sets have no field.
     func shows(_ option: RuleOption) -> Bool {
         switch option {
         case .keepHost: keepHost
         case .rewriteOrigin: rewriteOrigin
-        case .headers: !headers.isEmpty
         case .cors: cors
         case .cacheOff: cacheOff
-        case .stripPath, .responseHeaders, .keepResponseAddresses, .delay, .forcedStatus, .forcedBody: false
+        case .headers, .stripPath, .responseHeaders, .keepResponseAddresses, .delay, .forcedStatus, .forcedBody: false
         }
     }
 }
 
+/// Where the request and response editor sits on the add and edit screens.
+public enum RewriteLayout: Equatable, Sendable {
+    /// Under the target, with its tabs: the screen for a rule that only changes messages.
+    case inline
+    /// On a screen of its own, reached from one row of the form.
+    case separate
+}
+
+extension RuleOption {
+    /// The switches Advanced holds, top to bottom.
+    public static let advancedSwitches: [RuleOption] = [.keepHost, .rewriteOrigin, .cors, .cacheOff]
+}
+
 public enum FormField: Hashable, Sendable {
-    case pattern, target, note, regexHosts, headers, general
+    case pattern, target, note, regexHosts, general
     /// The pattern and methods together take requests another rule takes.
     /// Shown under the pattern; kept apart from `.pattern` so a change of
     /// methods can judge it again without touching the pattern's own errors.
     case match
+    /// The request and response editor's sections. `headers` is the request's.
+    case headers, cookies, requestBody
+    case responseHeaders, responseCookies, responseBody
+
+    /// The editor's field for `section` on `side`.
+    public static func rewrite(_ section: RewriteSection, _ side: MessageSide) -> FormField {
+        switch (section, side) {
+        case (.headers, .request): .headers
+        case (.cookies, .request): .cookies
+        case (.body, .request): .requestBody
+        case (.headers, .response): .responseHeaders
+        case (.cookies, .response): .responseCookies
+        case (.body, .response): .responseBody
+        }
+    }
+
+    /// The editor tab the field sits on; nil for the form's own fields.
+    public var side: MessageSide? {
+        switch self {
+        case .headers, .cookies, .requestBody: .request
+        case .responseHeaders, .responseCookies, .responseBody: .response
+        case .pattern, .target, .note, .regexHosts, .general, .match: nil
+        }
+    }
+
+    /// The editor's fields, request side first, each side top to bottom.
+    public static let rewriteFields: [FormField] = MessageSide.allCases.flatMap { side in RewriteSection.allCases.map { rewrite($0, side) } }
 }
 
 public struct FormErrors: Error, Equatable, Sendable {
@@ -281,6 +321,16 @@ public struct FormErrors: Error, Equatable, Sendable {
 
     public var isEmpty: Bool { messages.isEmpty }
     public func of(_ field: FormField) -> [String] { messages[field] ?? [] }
+
+    /// Whether a field on the editor's `side` holds an error.
+    public func any(on side: MessageSide) -> Bool {
+        messages.contains { $0.key.side == side && !$0.value.isEmpty }
+    }
+
+    /// Whether a field outside the editor holds an error.
+    public var onForm: Bool {
+        messages.contains { $0.key.side == nil && !$0.value.isEmpty }
+    }
 }
 
 public enum RuleFormCheck {
@@ -295,9 +345,18 @@ public enum RuleFormCheck {
         if target == nil { errors.add(.target, Copy.targetInvalid) }
         // By the target as read, so "passthrough" typed in the field counts too.
         let mode = target.map(TargetMode.init) ?? form.targetMode
-        let headers = !mode.uses(.headers) ? [] : form.headers
-            .filter { !($0.name.isEmpty && $0.value.isEmpty) }
-            .map { HeaderSetting(name: $0.name.trimmingCharacters(in: .whitespaces), value: $0.value) }
+        // Blank rows are left out; a row with something in it but no name is
+        // said under its section and left out too, so the save is refused.
+        func named(_ rows: [RewriteRow], _ field: FormField) -> (set: [RewriteRow], drop: [String]) {
+            let typed = rows.filter { !$0.isBlank }
+            if typed.contains(where: { $0.trimmedName.isEmpty }) { errors.add(field, Copy.rewriteNameMissing) }
+            let kept = typed.filter { !$0.trimmedName.isEmpty }
+            return (kept.filter { $0.action == .set }, kept.filter { $0.action == .drop }.map(\.trimmedName))
+        }
+        let requestHeaders = named(form.request.headers, .headers)
+        let requestCookies = named(form.request.cookies, .cookies)
+        let responseHeaders = named(form.response.headers, .responseHeaders)
+        let responseCookies = named(form.response.cookies, .responseCookies)
         func built(stripping: Bool) -> Rule {
             let match: RuleMatch
             let stripping = stripping && mode.uses(.stripPath)
@@ -319,10 +378,22 @@ public enum RuleFormCheck {
             rule.target = target ?? .passthrough
             rule.keepHost = mode.uses(.keepHost) && form.keepHost
             rule.rewriteOrigin = mode.uses(.rewriteOrigin) && form.rewriteOrigin
-            rule.headers = headers
+            rule.headers = !mode.uses(.headers) ? [] : requestHeaders.set.map { HeaderSetting(name: $0.trimmedName, value: $0.savedValue) }
+            rule.dropHeaders = requestHeaders.drop
+            rule.cookies = requestCookies.set.map { CookieSetting(name: $0.trimmedName, value: $0.savedValue) }
+            rule.dropCookies = requestCookies.drop
+            let requestBody = form.request.body
+            rule.replaceRequestBody = !requestBody.replaces ? nil
+                : RequestBodySetting(text: requestBody.textMissing && requestBody.text.isEmpty ? nil : requestBody.text)
             rule.cors = mode.uses(.cors) && form.cors
             rule.cacheOff = mode.uses(.cacheOff) && form.cacheOff
-            rule.responseHeaders = mode.uses(.responseHeaders) ? form.responseHeaders : []
+            rule.responseHeaders = !mode.uses(.responseHeaders) ? [] : responseHeaders.set.map { ResponseHeader(name: $0.trimmedName, value: $0.value) }
+            rule.dropResponseHeaders = responseHeaders.drop
+            // The name as typed: Core reads a Set-Cookie line's name without
+            // surrounding spaces, and an opened line comes back byte for byte.
+            rule.responseCookies = responseCookies.set.map { $0.name + "=" + $0.value }
+            rule.dropResponseCookies = responseCookies.drop
+            rule.replaceResponseBody = form.response.body.replaces ? form.response.body.text : nil
             rule.keepResponseAddresses = mode.uses(.keepResponseAddresses) && form.keepResponseAddresses
             rule.delayMilliseconds = mode.uses(.delay) ? form.delayMilliseconds : nil
             rule.forcedStatus = mode.uses(.forcedStatus) ? form.forcedStatus : nil
@@ -421,12 +492,22 @@ public enum RuleFormCheck {
         case .headerDuplicate(let name): (.headers, Copy.headerDuplicate(name))
         case .headerValueInvalid(let name): (.headers, Copy.headerValueInvalid(name))
         case .headerValueMissing(let name): (.headers, Copy.headerValueMissing(name))
+        case .droppedHeader, .tooMany(.dropHeaders): (.headers, Copy.ruleProblem(reason))
+        case .cookie, .cookieHeaderWithCookies, .tooMany(.cookies), .tooMany(.dropCookies): (.cookies, Copy.ruleProblem(reason))
+        case .responseHeader, .responseHeadersTooMany, .droppedResponseHeader, .tooMany(.dropResponseHeaders):
+            (.responseHeaders, Copy.ruleProblem(reason))
+        case .responseCookie, .tooMany(.responseCookies), .tooMany(.dropResponseCookies): (.responseCookies, Copy.ruleProblem(reason))
+        // Chosen methods that send no body are fixed in the methods menu as
+        // much as in the body, and a methods change clears the form's own line.
+        case .requestBody(.noMethodSendsBody): (.general, Copy.ruleProblem(reason))
+        case .requestBody: (.requestBody, Copy.ruleProblem(reason))
+        case .responseBody: (.responseBody, Copy.ruleProblem(reason))
+        case .headerClearedByBody(_, let header, _): (header == .request ? .headers : .responseHeaders, Copy.ruleProblem(reason))
         // The panel has no fields for these; they come from pxs or a file.
-        case .responseHeader, .responseHeadersTooMany, .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed,
-             .forcedStatusNeedsHeader, .forcedBody, .methodsEmpty, .forcedBodiesTooLarge, .droppedHeader, .droppedResponseHeader, .cookie,
-             .responseCookie, .tooMany, .cookieHeaderWithCookies, .requestBody, .responseBody: (.general, Copy.ruleProblem(reason))
-        // A request header is in the form's header rows; a response header is set with pxs.
-        case .headerClearedByBody(_, let header, _): (header == .request ? .headers : .general, Copy.ruleProblem(reason))
+        // The header a forced status needs is added among the response headers.
+        case .forcedStatusNeedsHeader: (.responseHeaders, Copy.ruleProblem(reason))
+        case .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed, .forcedBody, .methodsEmpty,
+             .forcedBodiesTooLarge: (.general, Copy.ruleProblem(reason))
         }
     }
 }

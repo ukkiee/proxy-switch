@@ -122,6 +122,9 @@ public final class PanelStore {
     /// Listening ports offered under the add form's target field.
     public var portChips: [PortChip] = []
     public var formErrors = FormErrors()
+    /// A body field has the keys: Return types a line break there, so the
+    /// save button does not take it.
+    public var editingBody = false
     public var formFailure: String?
     /// Set while `formFailure` is the Controller's match judgment, so a change
     /// of methods that ends the clash can take it away; nil for any other failure.
@@ -228,7 +231,7 @@ public final class PanelStore {
     /// The id the edit screen was opened on, whether or not the list still
     /// has that rule: a save from it is an edit of that rule, never a new one.
     public var editingID: String? {
-        guard case .edit(let id) = navigation.screen else { return nil }
+        guard case .edit(let id)? = navigation.formScreen else { return nil }
         return id
     }
 
@@ -269,7 +272,17 @@ public final class PanelStore {
     }
 
     public func openAdd(pattern: String = "") {
-        form = RuleForm()
+        openAdd(RuleForm(), pattern: pattern)
+    }
+
+    /// The add screen for a rule that changes requests and responses: the
+    /// real server chosen and the editor under the target.
+    public func openAddRewrite() {
+        openAdd(RuleForm.rewriting(), pattern: "")
+    }
+
+    private func openAdd(_ start: RuleForm, pattern: String) {
+        form = start
         form.pattern = pattern
         clearFormMessages()
         portChips = []
@@ -384,27 +397,53 @@ public final class PanelStore {
         navigation.pop()
     }
 
-    /// The new row's id.
+    /// The editor on its own screen, over the add or edit screen.
+    public func openRewrites() {
+        navigation.push(.rewrites)
+    }
+
+    /// A new row at the end of the section; its id. One unnamed row at a
+    /// time: asking again gives the empty one back.
     @discardableResult
-    public func addHeaderRow() -> UUID {
-        let row = HeaderField()
-        form.headers.append(row)
+    public func addRewriteRow(_ section: RewriteSection, _ side: MessageSide) -> UUID {
+        if let unnamed = rows(section, side).first(where: { $0.trimmedName.isEmpty }) { return unnamed.id }
+        let row = RewriteRow()
+        updateRows(section, side) { $0.append(row) }
         return row.id
     }
 
-    public func removeHeaderRow(_ id: UUID) {
-        form.headers.removeAll { $0.id == id }
+    public func removeRewriteRow(_ id: UUID, _ section: RewriteSection, _ side: MessageSide) {
+        updateRows(section, side) { $0.removeAll { $0.id == id } }
+    }
+
+    private func rows(_ section: RewriteSection, _ side: MessageSide) -> [RewriteRow] {
+        let message = form.rewrite(side)
+        return section == .cookies ? message.cookies : message.headers
+    }
+
+    private func updateRows(_ section: RewriteSection, _ side: MessageSide, _ change: (inout [RewriteRow]) -> Void) {
+        switch (section, side) {
+        case (.cookies, .request): change(&form.request.cookies)
+        case (.cookies, .response): change(&form.response.cookies)
+        case (_, .request): change(&form.request.headers)
+        case (_, .response): change(&form.response.headers)
+        }
+    }
+
+    /// Errors a save found, shown where they are: the form's own fields stay
+    /// in view; an error only in the editor opens the tab that holds it, and
+    /// the editor's screen when it has one.
+    public func showFormErrors(_ errors: FormErrors) {
+        formErrors = errors
+        guard let side = MessageSide.allCases.first(where: errors.any(on:)) else { return }
+        form.rewriteTab = side
+        if form.rewriteLayout == .separate, !errors.onForm, navigation.screen != .rewrites { navigation.push(.rewrites) }
     }
 
     /// For the empty state's example line.
     public func openAddWithExample() {
-        form = RuleForm()
-        form.pattern = Copy.emptyExamplePattern
+        openAdd(pattern: Copy.emptyExamplePattern)
         form.target = Copy.emptyExampleTarget
-        clearFormMessages()
-        portChips = []
-        navigation.push(.add)
-        actions?.suggestPorts()
     }
 
     private func clearFormMessages() {

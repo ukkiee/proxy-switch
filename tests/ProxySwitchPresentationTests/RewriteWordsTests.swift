@@ -16,35 +16,33 @@ import Testing
              replaceRequestBody: RequestBodySetting(text: "{\"q\":1}"), replaceResponseBody: "{\"plan\":\"pro\"}")
     }
 
-    /// The Advanced line lists every rewrite, request side first, on both
-    /// target kinds; the cookie warning comes with response cookies alone,
-    /// and opens Advanced so it is seen.
+    /// The editor holds every rewrite, so the Advanced line names none of
+    /// them on either target kind; the form's row sums them up, request side
+    /// first. The cookie warning comes with response cookies alone.
     @Test(arguments: [RuleTarget.local(port: 3000), .passthrough])
-    func theAdvancedLineListsTheRewritesOnEitherTarget(_ target: RuleTarget) {
+    func theEditorRowSumsUpTheRewritesOnEitherTarget(_ target: RuleTarget) {
         let form = RuleForm(rule: rewriting("w", target: target))
-        #expect(Language.$bound.withValue(.english) { form.setWithPxsNote } == "Set with pxs: 1 request header removed, 1 request cookie, "
-            + "1 request cookie removed, request body replaced (7 bytes), 1 response header removed, 1 response cookie, "
-            + "1 response cookie removed, response body replaced (14 bytes)")
+        #expect(form.setWithPxsNote == nil)
+        #expect(Language.$bound.withValue(.english) { form.rewriteSummary } == "1 request header · 2 request cookies · request body · "
+            + "1 response header · 2 response cookies · response body")
         #expect(Language.$bound.withValue(.english) { form.responseCookieWarning } == Language.$bound.withValue(.english) { Copy.responseCookiesStay })
-        #expect(form.showsAdvanced)
+        #expect(!form.showsAdvanced)
 
         var quiet = rewriting("q", target: target)
         quiet.responseCookies = []
         #expect(RuleForm(rule: quiet).responseCookieWarning == nil)
-        // A real-server rule's request body opens Advanced on its own; with
-        // the body gone too, nothing does.
-        #expect(RuleForm(rule: quiet).showsAdvanced == (target == .passthrough))
-        quiet.replaceRequestBody = nil
-        #expect(!RuleForm(rule: quiet).showsAdvanced)
     }
 
-    @Test func oneRewriteGetsItsSentence() {
-        let rule = Rule(id: "b", match: .pattern("app.example.com", stripPath: false), target: .passthrough, replaceResponseBody: "{}")
-        #expect(Language.$bound.withValue(.korean) { RuleForm(rule: rule).setWithPxsNote } == "대상의 응답 본문을 2바이트 글로 바꿔요 (pxs 로 설정)")
+    @Test func theRowSaysWhenNothingIsChanged() {
+        let rule = Rule(id: "b", match: .pattern("app.example.com", stripPath: false), target: .passthrough)
+        #expect(Language.$bound.withValue(.korean) { RuleForm(rule: rule).rewriteSummary } == "바꾸는 것 없음")
+        var body = rule
+        body.replaceResponseBody = "{}"
+        #expect(Language.$bound.withValue(.korean) { RuleForm(rule: body).rewriteSummary } == "응답 본문")
     }
 
-    /// The form has no fields for them; saving it, on either target kind and
-    /// after switching between them, keeps them as they were.
+    /// Saving the form, on either target kind and after switching between
+    /// them, keeps the rewrites as they were.
     @Test func savingTheFormKeepsTheRewrites() throws {
         let rule = rewriting("w", target: .local(port: 3000))
         var form = RuleForm(rule: rule)
@@ -73,9 +71,9 @@ import Testing
         let line = try #require(Language.$bound.withValue(.english) { try? ImportPreview.make(data: omitted, current: []).get().additions.first })
         #expect(line.options.contains("Replaces the request body (text left out)"))
         // The rule has request cookies and a body but no request header: the
-        // note names those two and sends them to pxs, the form having no field.
+        // note names those two and where to fill them in.
         let note = try #require(line.note)
-        #expect(note.contains("cookie values") && note.contains("request body") && note.contains("pxs"))
+        #expect(note.contains("cookie values") && note.contains("request body") && note.contains("Modify request and response"))
         #expect(!note.contains("header"))
     }
 

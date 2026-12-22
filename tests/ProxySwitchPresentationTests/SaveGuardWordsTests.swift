@@ -78,16 +78,12 @@ extension PanelGuardTests {
         #expect(rule.missingRequestValues == kinds)
         let korean = Language.$bound.withValue(.korean) { Copy.importNeedsValues(rule.missingRequestValues) }
         let english = Language.$bound.withValue(.english) { Copy.importNeedsValues(rule.missingRequestValues) }
-        #expect(korean.contains("헤더 값은 규칙을 열어"))
-        #expect(english.contains("header values in the rule"))
+        #expect(korean.contains("요청·응답 수정"))
+        #expect(english.contains("Modify request and response"))
         #expect(korean.contains("쿠키") == kinds.contains(.cookieValue))
         #expect(korean.contains("본문") == kinds.contains(.requestBody))
         #expect(english.contains("cookie") == kinds.contains(.cookieValue))
         #expect(english.contains("body") == kinds.contains(.requestBody))
-        if kinds.count == 3 {
-            #expect(korean.contains("요청 쿠키 값과 요청 본문은 pxs rules set"))
-            #expect(english.contains("request cookie values and the request body with pxs rules set"))
-        }
     }
 
     /// A group whose rules miss different kinds is told about each kind once,
@@ -100,8 +96,8 @@ extension PanelGuardTests {
         let error = ControlError(.invalidRule, "x", detail: .array([.string("h"), .string("b")]))
         let korean = Language.$bound.withValue(.korean) { Copy.groupFailure(error, rules: [header, body]) }
         let english = Language.$bound.withValue(.english) { Copy.groupFailure(error, rules: [header, body]) }
-        #expect(korean.contains("헤더 값은 규칙을 열어") && korean.contains("요청 본문은 pxs") && !korean.contains("쿠키"))
-        #expect(english.contains("header values in the rule") && english.contains("the request body with pxs") && !english.contains("cookie"))
+        #expect(korean.contains("헤더 값") && korean.contains("요청 본문") && !korean.contains("쿠키"))
+        #expect(english.contains("header values") && english.contains("the request body") && !english.contains("cookie"))
     }
 
     /// The import preview tells a cookie whose value the file left out from

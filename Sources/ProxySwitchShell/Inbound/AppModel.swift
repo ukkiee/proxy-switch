@@ -402,10 +402,7 @@ final class AppModel: PanelActions {
     func saveForm() {
         switch store.checkForm(newID: environment.newID) {
         case .failure(let errors):
-            store.formErrors = errors
-            if !errors.of(.headers).isEmpty {
-                store.form.showsAdvanced = true
-            }
+            store.showFormErrors(errors)
         case .success(let save):
             store.formErrors = FormErrors()
             store.formFailure = nil

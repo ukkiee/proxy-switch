@@ -45,7 +45,7 @@ Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on.
 
 The menu next to Pattern limits the rule to the methods you pick, such as POST or QUERY. `ANY` takes every method.
 
-To keep sending requests to the original server and change only the headers, choose "Original" next to Target.
+"Add rule" opens a menu with two starting points. "Change target server" sends matching requests to another server. "Modify request and response" keeps them going to the original server and shows Request and Response tabs right under Target, each with headers, cookies and a body to change. Either one saves the same kind of rule: a rule that goes to another server can change requests and responses too, from the "Modify request and response" row on its screen.
 
 Under Advanced, "Allow CORS" adds CORS headers to responses so the browser doesn't block requests from pages on another origin. It allows only requests from the sites in your rules and from localhost. Turn on "Disable caching" when your changes don't show up. It can't clear files the browser saved before you turned it on, so hard-reload once. Neither option applies to rules set to "Original".
 
@@ -72,7 +72,7 @@ pxs status                    # show status
 pxs off                       # turn off
 ```
 
-`pxs map` and `pxs rules set` take `--cors` and `--cache-off` for the same two options, and `--response-header K=V` (repeat it for more) to add or replace a response header. Response headers are set only with `pxs`, and they work on "Original" rules too.
+`pxs map` and `pxs rules set` take `--cors` and `--cache-off` for the same two options, and `--response-header K=V` (repeat it for more) to add or replace a response header. In the panel, response headers are set on the Response tab of "Modify request and response", and they work on "Original" rules too.
 
 They also take `--delay MS` (up to 60000) to wait before asking the target, and `--status CODE` to answer with that status and an empty body without asking the target. Use them to try out a slow or failing server. Neither applies to "Original" rules.
 
@@ -104,7 +104,7 @@ pxs map account.example.com/api/me passthrough --replace-response-body '{"plan":
 pxs map app.example.com passthrough --response-cookie 'beta=1; Path=/'                         # turn a feature flag on
 ```
 
-In the panel these are set only with `pxs`: Advanced lists them in one line, and saving the rule keeps them. `pxs rules set` removes each with its `--no-` option, such as `--no-cookies` or `--no-replace-request-body`.
+The panel edits all of these under "Modify request and response": a header is set or removed, a cookie set or removed (a response cookie's value takes its attributes, such as `on; Path=/; Max-Age=3600`), and a body is kept or replaced whole, saved exactly as typed. `pxs rules set` removes each with its `--no-` option, such as `--no-cookies` or `--no-replace-request-body`. A forced status, a forced body, a delay, kept addresses, a name and a group are set only with `pxs`.
 
 ```sh
 pxs ports                                   # ports your dev servers are listening on

@@ -109,6 +109,18 @@ enum Fake {
              replaceResponseBody: #"{"name":"Test User","plan":"expired"}"#),
     ] }
 
+    /// A rule imported without its request values (`Rule.withoutRequestValues`),
+    /// off as an import leaves it.
+    static var missingValueRules: [Rule] {
+        var rule = rewriteRules[0].withoutRequestValues()
+        rule.id = "v-1"
+        rule.enabled = false
+        rule.headers = [HeaderSetting(name: "Authorization", value: nil)]
+        rule.replaceRequestBody = RequestBodySetting(text: nil)
+        rule.methods = [.POST]
+        return [rule]
+    }
+
     /// Many methods, a long remote target and a delay: more than one row holds.
     static var longMethodRule: Rule {
         Rule(id: "h-4", match: .pattern("api.example.com/orders", stripPath: false), target: .remote("https://orders-staging.acme.test"),
@@ -441,7 +453,7 @@ func allCases() -> [RenderCase] { [
         }
     },
     // Every advanced field open with the target still empty, so the port
-    // line shows too: the tallest the add form gets with two header rows.
+    // line shows too, and the request and response row carries an error.
     // Two suggestions: a folder name too long to show whole, and a port a
     // rule already sends to, quieter and after it. No line for what only pxs
     // sets: the add form starts empty and has no field for those, and the
@@ -458,7 +470,7 @@ func allCases() -> [RenderCase] { [
             store.form.rewriteOrigin = true
             store.form.cors = true
             store.form.cacheOff = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
             store.portChips = PortChips.chips(.success(Fake.sockets.filter { [3000, 7007].contains($0.port) }), status: Fake.status(.off))
         }
@@ -471,7 +483,7 @@ func allCases() -> [RenderCase] { [
             store.form.targetMode = .passthrough
             store.form.showsAdvanced = true
             store.form.keepHost = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1")]
         }
     },
     RenderCase(name: "08-add-advanced", height: .underCap) {
@@ -483,12 +495,12 @@ func allCases() -> [RenderCase] { [
             store.form.useRegex = true
             store.form.regexHosts = "app.example.com"
             store.form.rewriteOrigin = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
     },
     // Every advanced field open and set, the response settings included: the
-    // tallest the form gets short of more header rows.
+    // tallest the add screen for another server gets.
     RenderCase(name: "08a-add-advanced-response", height: .underCap) {
         panel(Fake.status(.off)) { store in
             store.openAdd()
@@ -502,32 +514,23 @@ func allCases() -> [RenderCase] { [
             store.form.rewriteOrigin = true
             store.form.cors = true
             store.form.cacheOff = true
-            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
+            store.form.response.headers = [RewriteRow(name: "X-Frame-Options", value: "DENY"), RewriteRow(name: "X-Debug", value: "1")]
             store.form.keepResponseAddresses = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
     },
-    // More header rows than fit under the cap: the middle scrolls while the
-    // title and the buttons stay put.
+    // The add screen for changing requests and responses with more rows than
+    // fit under the cap: the middle scrolls while the title and the buttons stay put.
     RenderCase(name: "08b-add-overflow", height: .atCap) {
         panel(Fake.status(.off)) { store in
-            store.openAdd()
-            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
-            store.form.target = "localhost:8080"
-            store.form.note = Language.current.text("결제 화면을 로컬에서 고칠 때", "While fixing the checkout page locally")
-            store.form.showsAdvanced = true
-            store.form.useRegex = true
-            store.form.regexHosts = "app.example.com"
-            store.form.keepHost = true
-            store.form.rewriteOrigin = true
-            store.form.cors = true
-            store.form.cacheOff = true
-            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
-            store.form.keepResponseAddresses = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "X-Tenant", value: "acme"),
-                                  HeaderField(name: "Accept-Language", value: "ko-KR"), HeaderField(name: "Connection", value: "close")]
-            store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
+            store.openAddRewrite()
+            store.form.pattern = "app.example.com/api"
+            store.form.note = Language.current.text("가입 화면에 새 요금제 보이기", "Show the new plan on the sign-up page")
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Tenant", value: "acme"),
+                                          RewriteRow(name: "Accept-Language", value: "ko-KR"), RewriteRow(name: "X-Request-Id", action: .drop)]
+            store.form.request.cookies = [RewriteRow(name: "beta", value: "1"), RewriteRow(name: "tracking", action: .drop)]
+            store.form.request.body = RewriteBody(replaces: true, text: #"{"fields":["name","plan"]}"#)
         }
     },
     RenderCase(name: "09-edit", height: .underCap) {
@@ -575,9 +578,9 @@ func allCases() -> [RenderCase] { [
             store.form.cors = true
             store.form.cacheOff = true
             store.form.methods = [.PUT, .PATCH, .DELETE]
-            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
+            store.form.response.headers = [RewriteRow(name: "X-Frame-Options", value: "DENY"), RewriteRow(name: "X-Debug", value: "1")]
             store.form.keepResponseAddresses = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
     },
@@ -628,10 +631,9 @@ func allCases() -> [RenderCase] { [
             store.formErrors.add(.general, Copy.bodiesTooLargeWithProject)
         }
     },
-    // Every Advanced field on with two header rows, a two-line pxs line and
-    // the cookie warning: past the cap, so the middle scrolls (08d, the same
-    // without rewrites, stays under it).
-    RenderCase(name: "09h-edit-rewrites-tallest", height: .atCap) {
+    // Every Advanced field on, the pxs line, and rewrites on both sides
+    // behind their one row: the tallest edit screen, under the cap.
+    RenderCase(name: "09h-edit-rewrites-tallest", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
             store.openEdit("w-1")
             store.form.useRegex = true
@@ -642,9 +644,9 @@ func allCases() -> [RenderCase] { [
             store.form.cors = true
             store.form.cacheOff = true
             store.form.methods = [.PUT, .PATCH, .DELETE]
-            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY")]
+            store.form.response.headers = [RewriteRow(name: "X-Frame-Options", value: "DENY")]
             store.form.keepResponseAddresses = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "X-Tenant", value: "acme")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Tenant", value: "acme")]
         }
     },
     // A rule for some methods: the menu beside the pattern says which.
@@ -678,6 +680,105 @@ func allCases() -> [RenderCase] { [
             store.openEdit("h-1")
             store.form.methods = nil
             store.formErrors.add(.match, Copy.matchTaken)
+        }
+    },
+    // "요청·응답 수정" from the add menu: the real server chosen and the
+    // editor's tabs right under the target, nothing set yet.
+    RenderCase(name: "07e-add-rewrite-empty", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+        }
+    },
+    // The request tab filled in: a header set and one removed, a cookie put
+    // in and one taken out, a replaced body. The body warning sits under the target.
+    RenderCase(name: "07f-add-rewrite-request", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.methods = [.POST]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Request-Id", action: .drop)]
+            store.form.request.cookies = [RewriteRow(name: "beta", value: "1"), RewriteRow(name: "tracking", action: .drop)]
+            store.form.request.body = RewriteBody(replaces: true, text: "{\n  \"fields\": [\"name\", \"plan\"]\n}")
+        }
+    },
+    // The response tab filled in: the request tab's count still shows, and
+    // the cookie warning sits under the response cookies.
+    RenderCase(name: "07g-add-rewrite-response", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1")]
+            store.form.response.headers = [RewriteRow(name: "Content-Security-Policy", action: .drop)]
+            store.form.response.cookies = [RewriteRow(name: "plan", value: "pro; Path=/; Max-Age=3600"), RewriteRow(name: "ab", action: .drop)]
+            store.form.response.body = RewriteBody(replaces: true, text: #"{"name":"Test User","plan":"expired"}"#)
+            store.form.rewriteTab = .response
+        }
+    },
+    // A save refused by Core's checks, as the save button shows it: a row
+    // with no name, a forbidden header, a bad Set-Cookie line and an empty
+    // body. The request tab opens, and both tabs mark their errors.
+    RenderCase(name: "07h-add-rewrite-errors", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.request.headers = [RewriteRow(name: "Host", value: "x"), RewriteRow(name: "", value: "1")]
+            store.form.request.body = RewriteBody(replaces: true)
+            store.form.response.cookies = [RewriteRow(name: "plan", value: "pro\u{01}")]
+            store.form.rewriteTab = .response
+            if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
+        }
+    },
+    // The edit screen of a rule sent to this Mac that rewrites: the editor is
+    // one row under the target, with what it changes.
+    RenderCase(name: "09o-edit-rewrite-row", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+        }
+    },
+    // That row opened: the editor on its own screen, the response tab chosen.
+    RenderCase(name: "09p-rewrites-screen", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.openRewrites()
+            store.form.rewriteTab = .response
+        }
+    },
+    // A rule imported without its request values: the row says so, and the
+    // editor shows which fields are empty (09r).
+    RenderCase(name: "09q-edit-missing-values", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.missingValueRules)) { store in
+            store.openEdit("v-1")
+        }
+    },
+    RenderCase(name: "09r-rewrites-screen-missing-values", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.missingValueRules)) { store in
+            store.openEdit("v-1")
+            store.openRewrites()
+        }
+    },
+    // A save refused for the editor's fields only, from the edit screen: the
+    // editor's screen opens on the tab that holds them.
+    RenderCase(name: "09s-rewrites-screen-errors", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.form.response.headers = [RewriteRow(name: "Set-Cookie", value: "a=1"), RewriteRow(name: "X-Frame-Options", value: "DENY"),
+                                           RewriteRow(name: "x-frame-options", value: "SAMEORIGIN")]
+            if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
+        }
+    },
+    // The tallest editor screen: every section on the request side with
+    // rows, and a body. The middle scrolls under the cap.
+    RenderCase(name: "09t-rewrites-screen-tallest", height: .atCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.openRewrites()
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Tenant", value: "acme"),
+                                          RewriteRow(name: "Accept-Language", value: "ko-KR"), RewriteRow(name: "X-Request-Id", action: .drop),
+                                          RewriteRow(name: "Authorization", value: "Bearer test-token"), RewriteRow(name: "X-Client", value: "panel"),
+                                          RewriteRow(name: "X-Trace", action: .drop), RewriteRow(name: "X-Feature", value: "new-plan")]
+            store.form.request.cookies = [RewriteRow(name: "beta", value: "1"), RewriteRow(name: "tracking", action: .drop),
+                                          RewriteRow(name: "region", value: "kr"), RewriteRow(name: "consent", action: .drop)]
+            store.form.request.body = RewriteBody(replaces: true, text: "{\n  \"fields\": [\"name\", \"plan\"]\n}")
         }
     },
     // The rule was deleted while its edit screen was open: the save is refused, not made a new rule.
