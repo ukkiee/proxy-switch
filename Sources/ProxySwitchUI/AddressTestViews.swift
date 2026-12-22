@@ -14,8 +14,11 @@ struct AddressTestSection: View {
                 .foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 Picker(Copy.addressTestMethodLabel, selection: $store.addressTestMethod) {
-                    ForEach(RuleMethod.allCases, id: \.self) { method in
-                        Text(method.rawValue).tag(method)
+                    ForEach(Copy.methodMenuGroups, id: \.self) { group in
+                        if group != Copy.methodMenuGroups.first { Divider() }
+                        ForEach(group, id: \.self) { method in
+                            Text(method.rawValue).tag(method)
+                        }
                     }
                 }
                 .pickerStyle(.menu)

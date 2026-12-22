@@ -84,4 +84,9 @@ import Testing
         }
         #expect(errors.of(.general) == [Copy.ruleProblem(.forcedBodiesTooLarge)])
     }
+
+    /// A method missing from the menus could be set only with pxs; one listed twice would show twice.
+    @Test func theMenusOfferEveryMethodOnce() {
+        #expect(Copy.methodMenuGroups.flatMap { $0 }.sorted() == RuleMethod.allCases)
+    }
 }

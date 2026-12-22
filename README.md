@@ -43,7 +43,7 @@ Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on.
 | Target | The server address or port to send requests to | `3000`, `localhost:3000`, `https://staging.example.com` |
 | Note | A name shown above the pattern in the rule list | Local dev, Staging test |
 
-The menu next to Pattern limits the rule to the methods you pick, such as POST or QUERY. Pick none and it takes every method.
+The menu next to Pattern limits the rule to the methods you pick, such as POST or QUERY. `ANY` takes every method.
 
 To keep sending requests to the original server and change only the headers, choose "Original" next to Target.
 

@@ -536,7 +536,17 @@ public enum Copy {
     }
     public static var methodsLabel: String { t("메서드", "Methods") }
     /// The methods menu with nothing chosen: the rule takes every method.
+    /// The same in both languages, in capitals like the method names around it.
+    public static let methodsAny = "ANY"
+    /// What VoiceOver says for `methodsAny`.
     public static var methodsAll: String { t("모든 메서드", "All methods") }
+    /// The method menus, top to bottom, a divider between groups: the methods
+    /// that carry an API's work, QUERY beside GET as the other read, then the rest.
+    /// Only the menus' order; lists of methods are written in `allCases` order.
+    public static let methodMenuGroups: [[RuleMethod]] = [
+        [.GET, .QUERY, .POST, .PUT, .PATCH, .DELETE],
+        [.HEAD, .OPTIONS],
+    ]
     public static var methodsHelp: String {
         t("고른 메서드의 요청만 이 규칙이 받아요. 고르지 않으면 모든 메서드예요", "The rule takes only requests with the chosen methods, or every method when none is chosen")
     }

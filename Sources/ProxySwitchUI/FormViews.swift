@@ -415,14 +415,17 @@ struct MethodMenu: View {
             Button {
                 form.methods = nil
             } label: {
-                if form.methods == nil { Label(Copy.methodsAll, systemImage: "checkmark") } else { Text(Copy.methodsAll) }
+                if form.methods == nil { Label(Copy.methodsAny, systemImage: "checkmark") } else { Text(Copy.methodsAny) }
             }
-            Divider()
-            ForEach(RuleMethod.allCases, id: \.self) { method in
-                Toggle(method.rawValue, isOn: Binding { form.methods?.contains(method) == true } set: { _ in form.toggle(method) })
+            .accessibilityLabel(Copy.methodsAll)
+            ForEach(Copy.methodMenuGroups, id: \.self) { group in
+                Divider()
+                ForEach(group, id: \.self) { method in
+                    Toggle(method.rawValue, isOn: Binding { form.methods?.contains(method) == true } set: { _ in form.toggle(method) })
+                }
             }
         } label: {
-            Text(form.methods.map(Copy.methodsShort) ?? Copy.methodsAll)
+            Text(form.methods.map(Copy.methodsShort) ?? Copy.methodsAny)
                 .font(.system(size: 11, weight: .medium))
         }
         .menuStyle(.borderlessButton)
