@@ -33,6 +33,21 @@ import Testing
         #expect(RuleForm(rule: quiet).responseCookieWarning == nil)
     }
 
+    /// Over the limit the size says by how many bytes, which a size rounded
+    /// to a tenth of a KB hides; at the limit and under it, it does not.
+    @Test func aBodyOverTheLimitSaysByHowMuch() {
+        let limit = RuleBook.forcedBodyLimit
+        for (language, at, one, many) in [(Language.korean, "64KB / 64KB", "64KB / 64KB, 1바이트 넘음", "70KB / 64KB, 6,144바이트 넘음"),
+                                          (.english, "64KB / 64KB", "64KB / 64KB, 1 byte over", "70KB / 64KB, 6,144 bytes over")] {
+            Language.$bound.withValue(language) {
+                #expect(Copy.bodySizeOfLimit(limit - 1) == at)
+                #expect(Copy.bodySizeOfLimit(limit) == at)
+                #expect(Copy.bodySizeOfLimit(limit + 1) == one)
+                #expect(Copy.bodySizeOfLimit(70 * 1024) == many)
+            }
+        }
+    }
+
     @Test func theRowSaysWhenNothingIsChanged() {
         let rule = Rule(id: "b", match: .pattern("app.example.com", stripPath: false), target: .passthrough)
         #expect(Language.$bound.withValue(.korean) { RuleForm(rule: rule).rewriteSummary } == "바꾸는 것 없음")

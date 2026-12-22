@@ -584,22 +584,23 @@ func allCases() -> [RenderCase] { [
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
     },
-    // Rewrites set with pxs on a rule sent to this Mac: the Advanced line lists
-    // them, and the response cookie's warning sits under it. Advanced opens by itself.
+    // A rule sent to this Mac that rewrites, as it opens: what it changes is on
+    // the editor's row, and Advanced stays closed with nothing of its own set.
     RenderCase(name: "09f-edit-rewrites", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
             store.openEdit("w-1")
         }
     },
-    // A real-server rule with rewrites and methods: the line shows there too.
+    // A real-server rule with rewrites and methods: the editor sits under the
+    // target, and there is no Advanced to open.
     RenderCase(name: "09g-edit-passthrough-rewrites", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
             store.openEdit("w-2")
             store.form.showsAdvanced = true
         }
     },
-    // A real-server rule that replaces the request body, as it opens: Advanced
-    // opens by itself and the warning sits under the real-server line.
+    // A real-server rule that replaces the request body, as it opens: the
+    // warning sits under the real-server line.
     RenderCase(name: "09i-edit-passthrough-request-body", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
             store.openEdit("w-2")
@@ -631,11 +632,12 @@ func allCases() -> [RenderCase] { [
             store.formErrors.add(.general, Copy.bodiesTooLargeWithProject)
         }
     },
-    // Every Advanced field on, the pxs line, and rewrites on both sides
-    // behind their one row: the tallest edit screen, under the cap.
+    // Advanced open with every field on, the pxs line, and rewrites on both
+    // sides behind their one row: the tallest edit screen, under the cap.
     RenderCase(name: "09h-edit-rewrites-tallest", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
             store.openEdit("w-1")
+            store.form.showsAdvanced = true
             store.form.useRegex = true
             store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
             store.form.regexHosts = "app.example.com"
@@ -645,7 +647,12 @@ func allCases() -> [RenderCase] { [
             store.form.cacheOff = true
             store.form.methods = [.PUT, .PATCH, .DELETE]
             store.form.response.headers = [RewriteRow(name: "X-Frame-Options", value: "DENY")]
+            // A forced status answers without the target, so there is no body of its to replace.
+            store.form.response.body = RewriteBody()
             store.form.keepResponseAddresses = true
+            store.form.delayMilliseconds = 1500
+            store.form.forcedStatus = 503
+            store.form.forcedBody = #"{"error":"maintenance","message":"Back soon."}"#
             store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Tenant", value: "acme")]
         }
     },
@@ -763,6 +770,14 @@ func allCases() -> [RenderCase] { [
             store.openEdit("w-1")
             store.form.response.headers = [RewriteRow(name: "Set-Cookie", value: "a=1"), RewriteRow(name: "X-Frame-Options", value: "DENY"),
                                            RewriteRow(name: "x-frame-options", value: "SAMEORIGIN")]
+            if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
+        }
+    },
+    // A body over the limit: its size says by how many bytes, and the save's error is under it.
+    RenderCase(name: "09u-rewrites-screen-body-over-limit", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.form.request.body = RewriteBody(replaces: true, text: "[" + String(repeating: "0,", count: RuleBook.forcedBodyLimit / 2) + "0]")
             if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
         }
     },

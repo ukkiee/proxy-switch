@@ -26,19 +26,14 @@ struct RewriteEditor: View {
                 .id(FormSpot.rewriteTabs)
             rowsSection(.headers)
             rowsSection(.cookies)
+            // A body area of its own per side, as with the rows below.
             BodySection(store: store, side: side)
-                .id(FormSpot.field(.rewrite(.body, side)))
+                .id(FormField.rewrite(.body, side))
         }
         .font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(boxed ? 10 : 0)
         .background(boxed ? Color.primary.opacity(0.04) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onChange(of: store.form.request.headers) { store.formErrors.edited(.headers) }
-        .onChange(of: store.form.request.cookies) { store.formErrors.edited(.cookies) }
-        .onChange(of: store.form.request.body) { store.formErrors.edited(.requestBody) }
-        .onChange(of: store.form.response.headers) { store.formErrors.edited(.responseHeaders) }
-        .onChange(of: store.form.response.cookies) { store.formErrors.edited(.responseCookies) }
-        .onChange(of: store.form.response.body) { store.formErrors.edited(.responseBody) }
     }
 
     private func rows(_ section: RewriteSection) -> Binding<[RewriteRow]> {
@@ -47,6 +42,14 @@ struct RewriteEditor: View {
         case (.cookies, .response): $store.form.response.cookies
         case (_, .request): $store.form.request.headers
         case (_, .response): $store.form.response.headers
+        }
+    }
+
+    /// The row by its id. The field of a deleted row still reads and writes
+    /// once as it goes: by its place it would reach past the end and crash.
+    private func binding(_ row: RewriteRow, in rows: Binding<[RewriteRow]>) -> Binding<RewriteRow> {
+        Binding { rows.wrappedValue.first { $0.id == row.id } ?? row } set: { new in
+            if let index = rows.wrappedValue.firstIndex(where: { $0.id == row.id }) { rows.wrappedValue[index] = new }
         }
     }
 
@@ -63,9 +66,9 @@ struct RewriteEditor: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(rows) { $row in
+            ForEach(rows.wrappedValue) { row in
                 let number = (rows.wrappedValue.firstIndex { $0.id == row.id } ?? 0) + 1
-                RewriteRowView(row: $row, section: section, side: side, number: number, focusedRow: $focusedRow) {
+                RewriteRowView(row: binding(row, in: rows), section: section, side: side, number: number, focusedRow: $focusedRow) {
                     store.removeRewriteRow(row.id, section, side)
                 }
                 .id(FormSpot.rewriteRow(row.id))
@@ -86,9 +89,10 @@ struct RewriteEditor: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(store.formErrors.of(field), id: \.self) { ErrorLine($0) }
+            ErrorLines(field, store.formErrors.of(field))
         }
-        .id(FormSpot.field(field))
+        // One side's fields never turn into the other's: each keeps its own keys and text.
+        .id(field)
     }
 }
 
@@ -240,7 +244,7 @@ struct BodySection: View {
                                 selection: body_.replaces)
             }
             if current.replaces {
-                BodyTextView(text: body_.text, label: Copy.bodyTextLabel(side), editing: $store.editingBody)
+                BodyTextView(text: body_.text, label: Copy.bodyTextLabel(side), keysChanged: store.bodyArea)
                     .frame(height: 80)
                     .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -261,7 +265,7 @@ struct BodySection: View {
                 }
                 .font(.caption)
             }
-            ForEach(store.formErrors.of(field), id: \.self) { ErrorLine($0) }
+            ErrorLines(field, store.formErrors.of(field))
         }
     }
 }
@@ -269,11 +273,16 @@ struct BodySection: View {
 /// A plain-text area for a body. JSON is typed here, so every automatic
 /// change macOS makes to text is off: quotes, dashes, replacements,
 /// corrections. Return types a line break; Tab moves on, Option-Tab types a tab.
+///
+/// `text` always holds what the area shows, a syllable an input method has
+/// not finished included. A text that lagged behind would be set back over the
+/// syllable at the next redraw, and lost when the area goes.
 struct BodyTextView: NSViewRepresentable {
     @Binding var text: String
     let label: String
-    /// True while the area has the keys: the save button gives up Return then.
-    @Binding var editing: Bool
+    /// The area got (true) or lost the keys, or is gone: the save button
+    /// gives up Return while it has them.
+    let keysChanged: @MainActor (ObjectIdentifier, Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -318,14 +327,23 @@ struct BodyTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let view = scroll.documentView as? NSTextView else { return }
-        // Only a change from outside: setting the same text again would move the caret.
-        if view.string != text { view.string = text }
+        // Only a change from outside: setting the same text again would move
+        // the caret. By bytes: "==" takes a composed and a decomposed syllable as one.
+        if !view.string.utf8.elementsEqual(text.utf8) { context.coordinator.show(text, in: view) }
         view.setAccessibilityLabel(label)
+    }
+
+    /// The window drops a removed view's keys without telling it.
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.leave()
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: BodyTextView
+        /// Set while the text comes from outside, and once the area is gone:
+        /// what the view says then is not something typed.
+        private var silent = false
 
         init(_ parent: BodyTextView) {
             self.parent = parent
@@ -333,7 +351,24 @@ struct BodyTextView: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
-            parent.text = view.string
+            typed(view.string)
+        }
+
+        func typed(_ text: String) {
+            guard !silent, !parent.text.utf8.elementsEqual(text.utf8) else { return }
+            parent.text = text
+        }
+
+        func show(_ text: String, in view: NSTextView) {
+            silent = true
+            defer { silent = false }
+            view.finishComposing()
+            view.string = text
+        }
+
+        func leave() {
+            silent = true
+            keys(false)
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -349,26 +384,33 @@ struct BodyTextView: NSViewRepresentable {
             }
         }
 
-        func focusChanged(_ focused: Bool) {
-            if parent.editing != focused { parent.editing = focused }
-        }
+        func keys(_ has: Bool) { parent.keysChanged(ObjectIdentifier(self), has) }
     }
 }
 
-/// Reports when it gains and loses the keys, which NSTextViewDelegate does not.
+/// Reports when it gains and loses the keys and what is being composed, which
+/// NSTextViewDelegate does not.
 final class BodyNSTextView: NSTextView {
     weak var coordinator: BodyTextView.Coordinator?
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became { coordinator?.focusChanged(true) }
+        if became { coordinator?.keys(true) }
         return became
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { coordinator?.focusChanged(false) }
+        if resigned {
+            finishComposing()
+            coordinator?.keys(false)
+        }
         return resigned
+    }
+
+    override func setMarkedText(_ text: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(text, selectedRange: selectedRange, replacementRange: replacementRange)
+        coordinator?.typed(string)
     }
 }
 
@@ -441,12 +483,9 @@ struct RewriteScreen: View {
             ScrollViewReader { proxy in
                 let reveal = FormReveal(proxy: proxy, reduceMotion: reduceMotion)
                 RewriteEditor(store: store, reveal: reveal)
-                    .onChange(of: errorSpots) { old, new in
-                        if let spot = new.first(where: { !old.contains($0) }) { reveal(spot) }
-                    }
-                    .onAppear {
-                        // Opened by a refused save: the first error is in view.
-                        if let spot = errorSpots.first { reveal(spot) }
+                    // At once too: a refused save opens this screen.
+                    .onChange(of: store.refusedSaves, initial: true) {
+                        if let spot = errorSpots.first { reveal(spot, anchor: .center) }
                     }
             }
         } bottom: {
@@ -464,6 +503,6 @@ struct RewriteScreen: View {
     private var errorSpots: [FormSpot] {
         RewriteSection.allCases.map { FormField.rewrite($0, store.form.rewriteTab) }
             .filter { !store.formErrors.of($0).isEmpty }
-            .map(FormSpot.field)
+            .map(FormSpot.error)
     }
 }

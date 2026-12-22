@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import ProxySwitchApplication
 import ProxySwitchCore
@@ -118,13 +118,23 @@ public final class PanelStore {
     public var reachAnswers: [String: Bool] = [:]
     /// The last read of the requests per rule; nil while routing is not on.
     public var ruleHits: RuleHitsSeen?
-    public var form = RuleForm()
+    public var form = RuleForm() {
+        didSet { formChanged(from: oldValue) }
+    }
     /// Listening ports offered under the add form's target field.
     public var portChips: [PortChip] = []
     public var formErrors = FormErrors()
-    /// A body field has the keys: Return types a line break there, so the
+    /// How many saves were refused. The form scrolls to its first error at
+    /// each, so the same error said again is shown again.
+    public private(set) var refusedSaves = 0
+    /// The body area that has the keys. It says so itself, and only it can
+    /// take that back: one taken down late says goodbye after the next has the keys.
+    private var bodyWithKeys: ObjectIdentifier?
+    /// A body area has the keys: Return types a line break there, so the
     /// save button does not take it.
-    public var editingBody = false
+    public var editingBody: Bool { bodyWithKeys != nil }
+    /// The window the panel's fields are in (`FieldWindow`), nil without one.
+    @ObservationIgnored weak var fieldWindow: NSWindow?
     public var formFailure: String?
     /// Set while `formFailure` is the Controller's match judgment, so a change
     /// of methods that ends the clash can take it away; nil for any other failure.
@@ -238,28 +248,45 @@ public final class PanelStore {
     /// The form checked against the list as the panel has it, and the save
     /// it asks the Controller for. `newID` is called only for an add.
     public func checkForm(newID: () -> String) -> Result<FormSave, FormErrors> {
+        finishComposing()
         let id = editingID
-        let others = situation.status.rules.filter { $0.id != id }
-        let source = editingRule?.source ?? (id == nil ? nil : form.base?.source) ?? .app
-        let project = situation.status.projectRules?.rules ?? []
+        let (source, others, project) = judgedWith
         let form = form
         return RuleFormCheck.check(form, id: id ?? newID(), source: source, others: others, project: project).map { rule in
             if let id { .replace(id: id, rule, opened: form.base) } else { .add(rule, duplicate: form.duplicating != nil) }
         }
     }
 
-    /// The methods menu changed the form: a clash with another rule is
-    /// judged again against the list as saved, as `saveForm` would judge it.
-    /// The Controller's refusal under the form stays while the same kind of
-    /// clash does, and takes the words of the clash there is now otherwise.
+    /// Any change of the form, whichever screen made it. Errors a refused
+    /// save showed are judged again against the list as saved.
+    private func formChanged(from old: RuleForm) {
+        // The field is still on screen here: SwiftUI takes it down after this.
+        if form.hidesFields(shownFor: old) { finishComposing() }
+        guard !formErrors.isEmpty else { return }
+        let (source, others, project) = judgedWith
+        let errors = RuleFormCheck.edited(formErrors, from: old, to: form, id: judgedID, source: source, others: others, project: project)
+        if errors != formErrors { formErrors = errors }
+    }
+
+    /// What the form is checked with, at a save and between saves alike: the
+    /// saved rule's source and the lists around it as the panel has them.
+    private var judgedWith: (source: RuleSource, others: [Rule], project: [Rule]) {
+        let id = editingID
+        return (editingRule?.source ?? (id == nil ? nil : form.base?.source) ?? .app,
+                situation.status.rules.filter { $0.id != id }, situation.status.projectRules?.rules ?? [])
+    }
+
+    /// The id the form is judged under between saves: the edited rule's, or a
+    /// placeholder, since a new rule gets its id at the save.
+    private var judgedID: String { editingID ?? "form" }
+
+    /// The methods menu changed the form: the Controller's refusal under the
+    /// form stays while the same kind of clash does, takes the words of the
+    /// clash there is now when that is another, and goes when none is left.
     public func formMethodsChanged() {
-        let editing = editingRule
-        let others = situation.status.rules.filter { $0.id != editing?.id }
-        let id = editing?.id ?? "form"
-        let source = editing?.source ?? .app
-        formErrors = RuleFormCheck.methodsChanged(formErrors, form: form, id: id, source: source, others: others)
         guard let shown = formFailureClash else { return }
-        switch (shown, RuleFormCheck.matchClash(form, id: id, source: source, others: others)) {
+        let (source, others, _) = judgedWith
+        switch (shown, RuleFormCheck.matchClash(form, id: judgedID, source: source, others: others)) {
         case (_, nil):
             formFailure = nil
             formFailureClash = nil
@@ -282,9 +309,10 @@ public final class PanelStore {
     }
 
     private func openAdd(_ start: RuleForm, pattern: String) {
+        leaveFields()
+        clearFormMessages()
         form = start
         form.pattern = pattern
-        clearFormMessages()
         portChips = []
         navigation.push(.add)
         actions?.suggestPorts()
@@ -292,8 +320,9 @@ public final class PanelStore {
 
     public func openEdit(_ id: String) {
         guard let rule = situation.status.rules.first(where: { $0.id == id }) else { return }
-        form = RuleForm(rule: rule)
+        leaveFields()
         clearFormMessages()
+        form = RuleForm(rule: rule)
         portChips = []
         navigation.push(.edit(ruleID: id))
     }
@@ -303,8 +332,9 @@ public final class PanelStore {
     /// edit screen was opened from, and nothing is made until it is saved.
     public func openDuplicate() {
         guard let rule = editingRule else { return }
-        form = RuleForm(duplicating: rule)
+        leaveFields()
         clearFormMessages()
+        form = RuleForm(duplicating: rule)
         portChips = []
         navigation.replaceTop(with: .add)
     }
@@ -391,6 +421,7 @@ public final class PanelStore {
     }
 
     public func back() {
+        leaveFields()
         confirmingExport = false
         confirmingCertificateRemoval = false
         confirmingCertificateRenewal = false
@@ -399,7 +430,40 @@ public final class PanelStore {
 
     /// The editor on its own screen, over the add or edit screen.
     public func openRewrites() {
+        leaveFields()
         navigation.push(.rewrites)
+    }
+
+    /// The panel closed (`PanelNavigation.panelClosed`). A form that stays
+    /// keeps what its field was still composing.
+    public func panelClosed() {
+        finishComposing()
+        navigation.panelClosed()
+    }
+
+    /// A syllable an input method has not finished is on screen but not yet
+    /// in the form: SwiftUI's fields report it only when they lose the keys.
+    /// It is taken as typed, before the form is read or its field goes away.
+    private func finishComposing() {
+        (fieldWindow?.firstResponder as? NSTextView)?.finishComposing()
+    }
+
+    /// The screen's fields are about to go: what was being composed is kept
+    /// and no field has the keys. A leaving screen stays in the window while
+    /// it fades, and would go on taking what is typed.
+    private func leaveFields() {
+        finishComposing()
+        if fieldWindow?.firstResponder is NSTextView { fieldWindow?.makeFirstResponder(nil) }
+        bodyWithKeys = nil
+    }
+
+    /// The body area `area` got or lost the keys, or is gone.
+    func bodyArea(_ area: ObjectIdentifier, hasKeys: Bool) {
+        if hasKeys {
+            if bodyWithKeys != area { bodyWithKeys = area }
+        } else if bodyWithKeys == area {
+            bodyWithKeys = nil
+        }
     }
 
     /// A new row at the end of the section; its id. One unnamed row at a
@@ -434,10 +498,18 @@ public final class PanelStore {
     /// in view; an error only in the editor opens the tab that holds it, and
     /// the editor's screen when it has one.
     public func showFormErrors(_ errors: FormErrors) {
+        let side = MessageSide.allCases.first(where: errors.any(on:))
+        if let side { form.rewriteTab = side }
         formErrors = errors
-        guard let side = MessageSide.allCases.first(where: errors.any(on:)) else { return }
-        form.rewriteTab = side
-        if form.rewriteLayout == .separate, !errors.onForm, navigation.screen != .rewrites { navigation.push(.rewrites) }
+        refusedSaves += 1
+        if side != nil, form.rewriteLayout == .separate, !errors.onForm, navigation.screen != .rewrites { openRewrites() }
+    }
+
+    /// The Controller refused a save the form's own check passed; said under the form.
+    public func saveRefused(_ words: String, clash: MatchClash?) {
+        formFailure = words
+        formFailureClash = clash
+        refusedSaves += 1
     }
 
     /// For the empty state's example line.

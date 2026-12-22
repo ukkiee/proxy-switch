@@ -52,9 +52,10 @@ extension PanelGuardTests {
         let original = onAPI("r", [.GET])
         let others = [original, onAPI("form", [.POST])]
         var copy = RuleForm(duplicating: original)
+        let opened = copy
         let errors = try #require(refused(copy, id: "c", others: others))
         copy.methods = [.POST]
-        let rejudged = RuleFormCheck.methodsChanged(errors, form: copy, id: "form", source: .app, others: others)
+        let rejudged = RuleFormCheck.edited(errors, from: opened, to: copy, id: "form", source: .app, others: others)
         let saved = try #require(refused(copy, id: "c", others: others))
         #expect(!saved.of(.match).isEmpty)
         #expect(rejudged.of(.match) == saved.of(.match))

@@ -101,6 +101,7 @@ public struct PanelRootView: View {
                 .onGeometryChange(for: CGSize.self, of: { $0.size }, action: fitChanged)
                 .layoutValue(key: SurfaceProbeKey.self, value: true)
         }
+        .background(FieldWindow(store: store))
         .clipShape(RoundedRectangle(cornerRadius: PanelLook.cornerRadius, style: .continuous))
         .modifier(PanelSurfaceModifier(surface: store.surface))
         .animation(PanelLook.screenAnimation, value: store.navigation.screen)

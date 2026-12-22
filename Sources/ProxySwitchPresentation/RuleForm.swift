@@ -79,7 +79,8 @@ public struct RuleForm: Equatable, Sendable {
     public var useRegex = false
     public var regexHosts = ""
     /// Path stripping is set with pxs; the panel has no field for it and
-    /// keeps what the rule being edited has while it still applies (`RuleFormCheck`).
+    /// keeps what the rule being edited has, as it is, while it still applies
+    /// (`RuleFormCheck`).
     public var strip = false
     public var stripPrefix = ""
     public var keepHost = false
@@ -235,6 +236,18 @@ public struct RuleForm: Equatable, Sendable {
         }
     }
 
+    /// Whether a text field shown for `old` is gone for this form, by a tab,
+    /// a choice or a row's action. What such a field was still composing has
+    /// to reach the form before the field goes.
+    public func hidesFields(shownFor old: RuleForm) -> Bool {
+        func actions(_ form: RuleForm) -> [[RewriteAction]] {
+            [form.request.headers, form.request.cookies, form.response.headers, form.response.cookies].map { $0.map(\.action) }
+        }
+        return rewriteTab != old.rewriteTab || targetMode != old.targetMode || useRegex != old.useRegex
+            || request.body.replaces != old.request.body.replaces || response.body.replaces != old.response.body.replaces
+            || actions(self) != actions(old)
+    }
+
     /// Whether Advanced's field for `option` holds something set. Headers
     /// are in the editor; path stripping and what pxs alone sets have no field.
     func shows(_ option: RuleOption) -> Bool {
@@ -308,11 +321,9 @@ public struct FormErrors: Error, Equatable, Sendable {
         messages[field, default: []].append(message)
     }
 
-    /// The field was edited: what was said about its old text no longer
-    /// holds, nor does anything said about the form as a whole.
+    /// The field was edited: what was said about its old text no longer holds.
     public mutating func edited(_ field: FormField) {
         messages[field] = nil
-        messages[.general] = nil
         if field == .pattern {
             messages[.match] = nil
             matchClash = nil
@@ -357,27 +368,45 @@ public enum RuleFormCheck {
         let requestCookies = named(form.request.cookies, .cookies)
         let responseHeaders = named(form.response.headers, .responseHeaders)
         let responseCookies = named(form.response.cookies, .responseCookies)
+        // One line holds the name and the value, so a name Core reads back as
+        // another ("plan=pro" as "plan") would save a cookie nobody typed.
+        // Such a row is left out as a nameless one is.
+        let responseCookieLines = responseCookies.set.compactMap { row -> String? in
+            // The name as typed: Core reads a Set-Cookie line's name without
+            // surrounding spaces, and an opened line comes back byte for byte.
+            let line = row.name + "=" + row.value
+            guard ResponseCookieEdit(add: [line]).addedNames == [row.trimmedName] else {
+                errors.add(.responseCookies, Copy.ruleProblem(.responseCookie(row.trimmedName, .nameInvalid)))
+                return nil
+            }
+            return line
+        }
+        // The real server acts on none of these and the form hides them, so a
+        // rule that was there already keeps them for a later change of target.
+        let kept = mode == .passthrough && form.base?.target == .passthrough ? form.base : nil
+        // A placeholder lets the other checks run while the target is wrong. It
+        // is another server's, as the target field is: under the real server
+        // Core would also refuse options this rule may have.
+        let written = target ?? .local(port: 80)
         func built(stripping: Bool) -> Rule {
             let match: RuleMatch
-            let stripping = stripping && mode.uses(.stripPath)
+            let stripping = stripping && (mode.uses(.stripPath) || kept != nil)
             if form.useRegex {
                 let hosts = form.regexHosts.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
-                let prefix = form.stripPrefix.trimmingCharacters(in: .whitespaces)
-                match = .regex(form.pattern, hosts: hosts, stripPrefix: stripping && !prefix.isEmpty ? prefix : nil)
+                match = .regex(form.pattern, hosts: hosts, stripPrefix: stripping && !form.stripPrefix.isEmpty ? form.stripPrefix : nil)
             } else {
                 match = .pattern(form.pattern, stripPath: stripping && form.strip)
             }
-            // A placeholder target lets the other checks run while the target is wrong.
-            var rule = form.base ?? Rule(id: id, match: match, target: .passthrough)
+            var rule = form.base ?? Rule(id: id, match: match, target: written)
             rule.id = id
             rule.name = form.name
             rule.note = RuleBook.normalizedNote(form.note)
             rule.enabled = form.enabled
             rule.source = source
             rule.match = match
-            rule.target = target ?? .passthrough
-            rule.keepHost = mode.uses(.keepHost) && form.keepHost
-            rule.rewriteOrigin = mode.uses(.rewriteOrigin) && form.rewriteOrigin
+            rule.target = written
+            rule.keepHost = mode.uses(.keepHost) ? form.keepHost : kept?.keepHost ?? false
+            rule.rewriteOrigin = mode.uses(.rewriteOrigin) ? form.rewriteOrigin : kept?.rewriteOrigin ?? false
             rule.headers = !mode.uses(.headers) ? [] : requestHeaders.set.map { HeaderSetting(name: $0.trimmedName, value: $0.savedValue) }
             rule.dropHeaders = requestHeaders.drop
             rule.cookies = requestCookies.set.map { CookieSetting(name: $0.trimmedName, value: $0.savedValue) }
@@ -389,9 +418,7 @@ public enum RuleFormCheck {
             rule.cacheOff = mode.uses(.cacheOff) && form.cacheOff
             rule.responseHeaders = !mode.uses(.responseHeaders) ? [] : responseHeaders.set.map { ResponseHeader(name: $0.trimmedName, value: $0.value) }
             rule.dropResponseHeaders = responseHeaders.drop
-            // The name as typed: Core reads a Set-Cookie line's name without
-            // surrounding spaces, and an opened line comes back byte for byte.
-            rule.responseCookies = responseCookies.set.map { $0.name + "=" + $0.value }
+            rule.responseCookies = responseCookieLines
             rule.dropResponseCookies = responseCookies.drop
             rule.replaceResponseBody = form.response.body.replaces ? form.response.body.text : nil
             rule.keepResponseAddresses = mode.uses(.keepResponseAddresses) && form.keepResponseAddresses
@@ -428,18 +455,26 @@ public enum RuleFormCheck {
         return errors.isEmpty ? .success(rule) : .failure(errors)
     }
 
-    /// `errors` after the methods menu changed `form`: what was said about
-    /// the match is judged again, and the rest stays as it was until the next save.
-    public static func methodsChanged(_ errors: FormErrors, form: RuleForm, id: String, source: RuleSource, others: [Rule]) -> FormErrors {
+    /// `errors`, which a refused save showed, after `old` became `form`: a
+    /// field typed in loses what was said about its old text, and every other
+    /// error stays only while a save would still say it, so one caused by
+    /// another field goes with its cause. A clash takes the words of the
+    /// clash there is now. Nothing the save did not say is added.
+    public static func edited(_ errors: FormErrors, from old: RuleForm, to form: RuleForm, id: String, source: RuleSource,
+                              others: [Rule], project: [Rule] = []) -> FormErrors {
         var errors = errors
-        errors.messages[.general] = nil
-        guard !errors.of(.match).isEmpty else { return errors }
-        errors.messages[.match] = nil
-        errors.matchClash = nil
-        if case .failure(let found) = check(form, id: id, source: source, others: others), !found.of(.match).isEmpty {
-            errors.messages[.match] = found.of(.match)
-            errors.matchClash = found.matchClash
+        if form.pattern != old.pattern || form.useRegex != old.useRegex { errors.edited(.pattern) }
+        if form.regexHosts != old.regexHosts { errors.edited(.regexHosts) }
+        if form.target != old.target || form.targetMode != old.targetMode { errors.edited(.target) }
+        if form.note != old.note { errors.edited(.note) }
+        guard !errors.isEmpty else { return errors }
+        var found = FormErrors()
+        if case .failure(let now) = check(form, id: id, source: source, others: others, project: project) { found = now }
+        for (field, said) in errors.messages {
+            let left = field == .match ? found.of(.match) : said.filter(found.of(field).contains)
+            errors.messages[field] = left.isEmpty ? nil : left
         }
+        errors.matchClash = errors.of(.match).isEmpty ? nil : found.matchClash
         return errors
     }
 
@@ -498,7 +533,7 @@ public enum RuleFormCheck {
             (.responseHeaders, Copy.ruleProblem(reason))
         case .responseCookie, .tooMany(.responseCookies), .tooMany(.dropResponseCookies): (.responseCookies, Copy.ruleProblem(reason))
         // Chosen methods that send no body are fixed in the methods menu as
-        // much as in the body, and a methods change clears the form's own line.
+        // much as in the body.
         case .requestBody(.noMethodSendsBody): (.general, Copy.ruleProblem(reason))
         case .requestBody: (.requestBody, Copy.ruleProblem(reason))
         case .responseBody: (.responseBody, Copy.ruleProblem(reason))

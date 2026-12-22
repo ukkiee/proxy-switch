@@ -412,6 +412,7 @@ struct LogScreen: View {
     @Bindable var store: PanelStore
     /// Bumped to bring the list back to its top.
     @State private var topRequest = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let rows = store.logRows
@@ -492,7 +493,7 @@ struct LogScreen: View {
                     .padding(.horizontal, -LogLook.inset)
                     // Scrolled down, the person is reading: new rows wait (`PanelStore.logHolds`).
                     .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).minY < -1 }) { store.logScrolledDown = $0 }
-                    .onChange(of: topRequest) { withAnimation(PanelLook.screenAnimation) { reader.scrollTo(LogLook.topAnchor, anchor: .top) } }
+                    .onChange(of: topRequest) { withAnimation(reduceMotion ? nil : PanelLook.screenAnimation) { reader.scrollTo(LogLook.topAnchor, anchor: .top) } }
                 }
             }
         }

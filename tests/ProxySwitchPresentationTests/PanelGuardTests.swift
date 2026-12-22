@@ -69,21 +69,22 @@ import Testing
     }
 
     /// Choosing methods that no longer overlap takes the clash away before
-    /// the next save; a clash that stays is still said, and the pattern's
-    /// own errors are left as they were.
+    /// the next save; a clash that stays is still said, and another field's
+    /// error is left as it was.
     @Test func changingTheMethodsJudgesTheClashAgain() throws {
         let original = onAPI("w", [.POST])
         var copy = RuleForm(duplicating: original)
-        var errors = try #require(refused(copy, id: "c", others: [original]))
-        errors.add(.pattern, "pattern problem")
+        copy.target = "nowhere"
+        let opened = copy
+        let errors = try #require(refused(copy, id: "c", others: [original]))
         copy.toggle(.QUERY)
-        let still = RuleFormCheck.methodsChanged(errors, form: copy, id: "c", source: .app, others: [original])
+        let still = RuleFormCheck.edited(errors, from: opened, to: copy, id: "c", source: .app, others: [original])
         #expect(!still.of(.match).isEmpty)
-        #expect(still.of(.pattern) == ["pattern problem"])
+        #expect(still.of(.target) == [Copy.targetInvalid])
         copy.toggle(.POST)
-        let cleared = RuleFormCheck.methodsChanged(errors, form: copy, id: "c", source: .app, others: [original])
+        let cleared = RuleFormCheck.edited(errors, from: opened, to: copy, id: "c", source: .app, others: [original])
         #expect(cleared.of(.match).isEmpty)
-        #expect(cleared.of(.pattern) == ["pattern problem"])
+        #expect(cleared.of(.target) == [Copy.targetInvalid])
     }
 
     /// The duplicate's message says the methods are a way out too.

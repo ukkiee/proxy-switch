@@ -86,6 +86,55 @@ import Testing
         #expect(!typed.request.lacksBody)
     }
 
+    /// A rule opened on the real server keeps what that target does not act
+    /// on and the panel hides, whatever else the edit changes. Turning a rule
+    /// for another server to the real server saves without them.
+    @Test(arguments: [RuleMatch.pattern("app.example.com/api", stripPath: true),
+                      .regex("https://app\\.example\\.com/api/.*", hosts: ["app.example.com"], stripPrefix: "/api")])
+    func aRealServerRuleKeepsItsHiddenOptions(_ match: RuleMatch) throws {
+        var rule = Rule(id: "w", source: .cli, match: match, target: .passthrough, keepHost: true, rewriteOrigin: true,
+                        responseCookies: ["plan=pro"])
+        #expect(RuleBook.saveProblems(in: ConfigFile(rules: [rule])).isEmpty)
+        #expect(try saved(RuleForm(rule: rule)) == rule)
+
+        // Looked at the other choice and came back, touching a switch there.
+        var form = RuleForm(rule: rule)
+        form.targetMode = .server
+        form.keepHost = false
+        form.targetMode = .passthrough
+        form.note = "edited"
+        rule.note = "edited"
+        #expect(try saved(form) == rule)
+
+        rule.target = .local(port: 3000)
+        var turned = RuleForm(rule: rule)
+        turned.targetMode = .passthrough
+        let off = try saved(turned)
+        #expect(off.target == .passthrough && !off.keepHost && !off.rewriteOrigin)
+        switch off.match {
+        case .pattern(_, let strip): #expect(!strip)
+        case .regex(_, _, let prefix): #expect(prefix == nil)
+        }
+    }
+
+    /// A pattern with no path leaves nothing to strip, and the panel has no
+    /// field to say so in: the edit saves without the stripping, here too.
+    @Test func aRealServerRuleLosesStrippingOnlyWhenItsPathGoes() throws {
+        let rule = Rule(id: "w", source: .cli, match: .pattern("app.example.com/api", stripPath: true), target: .passthrough, keepHost: true)
+        var form = RuleForm(rule: rule)
+        form.pattern = "app.example.com"
+        let back = try saved(form)
+        #expect(back.match == .pattern("app.example.com", stripPath: false) && back.keepHost)
+    }
+
+    /// The path prefix has no field, so it is not trimmed: Core takes one
+    /// that ends in a tab, and without the tab it would strip other paths.
+    @Test func aPathPrefixComesBackByteForByte() throws {
+        let rule = Rule(id: "w", source: .cli, match: .regex(".*", hosts: ["app.example.com"], stripPrefix: "/api\t"), target: .local(port: 3000))
+        #expect(RuleBook.saveProblems(in: ConfigFile(rules: [rule])).isEmpty)
+        #expect(try saved(RuleForm(rule: rule)) == rule)
+    }
+
     // MARK: B. A duplicate and a target switch keep every value
 
     @Test func aDuplicateCarriesEveryRewrite() throws {
@@ -148,6 +197,28 @@ import Testing
                 #expect(errors.any(on: side) && !errors.onForm)
             }
         }
+    }
+
+    /// A Set-Cookie line's name ends at its first "=" or ";", so a name field
+    /// holding one would save another cookie than the one typed. Values may hold them.
+    @Test(arguments: ["plan=pro", "plan;x", "plan=", "=plan"])
+    func aResponseCookieNameCoreReadsOtherwiseIsRefused(_ name: String) throws {
+        var form = RuleForm.rewriting()
+        form.pattern = "app.example.com/api"
+        form.response.cookies = [RewriteRow(name: name, value: "on"), RewriteRow(name: " flag ", value: "a=b; Path=/")]
+        let errors = try #require(refused(form))
+        #expect(errors.messages == [.responseCookies: [Copy.ruleProblem(.responseCookie(name, .nameInvalid))]])
+
+        form.response.cookies.removeFirst()
+        #expect(try saved(form).responseCookies == [" flag =a=b; Path=/"])
+    }
+
+    /// A target that does not read is said alone: the options of a rule for
+    /// another server are not refused as if it were the real server's.
+    @Test func aWrongTargetIsTheOnlyErrorOfARuleWithOptions() throws {
+        var form = RuleForm(rule: Rule(id: "w", match: Self.api, target: .local(port: 3000), cors: true, delayMilliseconds: 5))
+        form.target = "nowhere"
+        #expect(try #require(refused(form)).messages == [.target: [Copy.targetInvalid]])
     }
 
     /// Core's own checks judge the rows, and their words land under the

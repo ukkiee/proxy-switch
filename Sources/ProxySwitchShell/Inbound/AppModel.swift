@@ -221,7 +221,7 @@ final class AppModel: PanelActions {
         }
         store.reachAnswers = [:]
         store.actionFailure = nil
-        store.navigation.panelClosed()
+        store.panelClosed()
         store.confirmingExport = false
         store.confirmingCertificateRemoval = false
     }
@@ -432,8 +432,7 @@ final class AppModel: PanelActions {
                 if store.navigation.screen == below {
                     store.form = form
                     store.navigation.push(screen)
-                    store.formFailure = save.failure(error)
-                    store.formFailureClash = error.matchClash
+                    store.saveRefused(save.failure(error), clash: error.matchClash)
                 } else {
                     store.actionFailure = Copy.failure(error)
                 }

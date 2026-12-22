@@ -649,8 +649,14 @@ public enum Copy {
         side == .request ? t("바꿀 요청 본문", "Replacement request body") : t("바꿀 응답 본문", "Replacement response body")
     }
     /// "12바이트 / 64KB": the body's size against `RuleBook.forcedBodyLimit`.
+    /// Over it, how many bytes too many to the byte: the sizes are rounded, so
+    /// a body one byte over reads "64KB / 64KB".
     public static func bodySizeOfLimit(_ bytes: Int) -> String {
-        "\(bodySize(bytes)) / \(bodySize(RuleBook.forcedBodyLimit))"
+        let limit = RuleBook.forcedBodyLimit
+        let size = "\(bodySize(bytes)) / \(bodySize(limit))"
+        guard bytes > limit else { return size }
+        let over = (bytes - limit).formatted(.number.locale(Locale(identifier: "en_US")))
+        return size + t(", \(over)바이트 넘음", bytes - limit == 1 ? ", 1 byte over" : ", \(over) bytes over")
     }
     /// The form row's words for what the editor changes, request side first.
     public static func rewriteSummary(request: RewriteCount, response: RewriteCount) -> String {

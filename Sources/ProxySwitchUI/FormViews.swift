@@ -3,28 +3,31 @@ import ProxySwitchApplication
 import ProxySwitchCore
 import ProxySwitchPresentation
 
-/// A place the form scrolls to so it can be seen: a field and its errors, a
-/// row of the request and response editor, its tabs, or the errors under the whole form.
+/// A place the form scrolls to so it can be seen: the first error said under
+/// a field, a row of the request and response editor, its tabs, or the errors
+/// under the whole form.
 enum FormSpot: Hashable {
-    case field(FormField)
+    case error(FormField)
     case rewriteRow(RewriteRow.ID)
     case rewriteTabs
     case formErrors
 }
 
-/// Scrolls the form the least that shows the spot whole. Waits a turn: the
-/// spot is often a view that only exists after this update.
+/// Scrolls the form the least that shows the spot whole, or puts it at
+/// `anchor`. An error goes to the middle: at an edge it would sit under the
+/// fade (`EdgeFade`), away from the row it is about. Waits a turn: the spot is
+/// often a view that only exists after this update.
 @MainActor
 struct FormReveal {
     let proxy: ScrollViewProxy
     let reduceMotion: Bool
 
-    func callAsFunction(_ spot: FormSpot) {
+    func callAsFunction(_ spot: FormSpot, anchor: UnitPoint? = nil) {
         DispatchQueue.main.async {
             if reduceMotion {
-                proxy.scrollTo(spot)
+                proxy.scrollTo(spot, anchor: anchor)
             } else {
-                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(spot) }
+                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(spot, anchor: anchor) }
             }
         }
     }
@@ -62,8 +65,9 @@ struct RuleFormScreen: View {
             ScrollViewReader { proxy in
                 let reveal = FormReveal(proxy: proxy, reduceMotion: reduceMotion)
                 fields(reveal)
-                    .onChange(of: errorSpots) { old, new in
-                        if let spot = new.first(where: { !old.contains($0) }) { reveal(spot) }
+                    // At once too: the form comes back with the Controller's refusal.
+                    .onChange(of: store.refusedSaves, initial: true) {
+                        if let spot = errorSpots.first { reveal(spot, anchor: .center) }
                     }
             }
         } bottom: {
@@ -76,29 +80,22 @@ struct RuleFormScreen: View {
     private var errorSpots: [FormSpot] {
         var spots = [FormField.pattern, .regexHosts, .target]
             .filter { !store.formErrors.of($0).isEmpty || ($0 == .pattern && !store.formErrors.of(.match).isEmpty) }
-            .map(FormSpot.field)
+            .map(FormSpot.error)
         switch store.form.rewriteLayout {
         case .inline:
             spots += RewriteSection.allCases.map { FormField.rewrite($0, store.form.rewriteTab) }
                 .filter { !store.formErrors.of($0).isEmpty }
-                .map(FormSpot.field)
+                .map(FormSpot.error)
         case .separate:
             if store.formErrors.any(on: .request) || store.formErrors.any(on: .response) { spots.append(.rewriteTabs) }
         }
-        if !store.formErrors.of(.note).isEmpty { spots.append(.field(.note)) }
+        if !store.formErrors.of(.note).isEmpty { spots.append(.error(.note)) }
         if !store.formErrors.of(.general).isEmpty || store.formFailure != nil { spots.append(.formErrors) }
         return spots
     }
 
     private func fields(_ reveal: FormReveal) -> some View {
         fieldStack(reveal)
-            .onChange(of: store.form.pattern) { store.formErrors.edited(.pattern) }
-            .onChange(of: store.form.useRegex) { store.formErrors.edited(.pattern) }
-            .onChange(of: store.form.regexHosts) { store.formErrors.edited(.regexHosts) }
-            .onChange(of: store.form.target) { store.formErrors.edited(.target) }
-            .onChange(of: store.form.targetMode) { store.formErrors.edited(.target) }
-            .onChange(of: store.form.note) { store.formErrors.edited(.note) }
-            // Core's method problems (a replaced request body no chosen method sends) sit under the whole form.
             .onChange(of: store.form.methods) { store.formMethodsChanged() }
     }
 
@@ -119,15 +116,13 @@ struct RuleFormScreen: View {
                     // A duplicate is saved only on a new pattern, so the keys start there.
                     .panelField(label: Copy.patternLabel, focusedOnAppear: store.form.duplicating != nil)
                     .font(.system(.body, design: store.form.useRegex ? .monospaced : .default))
-                ForEach(store.formErrors.of(.pattern) + store.formErrors.of(.match), id: \.self) { ErrorLine($0) }
+                ErrorLines(.pattern, store.formErrors.of(.pattern) + store.formErrors.of(.match))
             }
-            .id(FormSpot.field(.pattern))
             if store.form.useRegex {
-                FieldBlock(label: Copy.regexHostsLabel, errors: store.formErrors.of(.regexHosts), hint: Copy.regexHostsHint) {
+                FieldBlock(label: Copy.regexHostsLabel, field: .regexHosts, errors: store.formErrors.of(.regexHosts), hint: Copy.regexHostsHint) {
                     TextField(Copy.regexHostsPlaceholder, text: $store.form.regexHosts)
                         .panelField(label: Copy.regexHostsLabel, hint: Copy.regexHostsHint)
                 }
-                .id(FormSpot.field(.regexHosts))
             }
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -147,7 +142,7 @@ struct RuleFormScreen: View {
                     VStack(alignment: .leading, spacing: 4) {
                         TextField(Copy.targetPlaceholder, text: $store.form.target)
                             .panelField(label: Copy.targetLabel, hint: hint)
-                        FieldNotes(errors: store.formErrors.of(.target), hint: hint)
+                        FieldNotes(field: .target, errors: store.formErrors.of(.target), hint: hint)
                         if offersPorts {
                             PortChipRow(chips: store.portChips) { store.form.target = $0.target }
                         }
@@ -167,16 +162,14 @@ struct RuleFormScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .id(FormSpot.field(.target))
             switch store.form.rewriteLayout {
             case .inline: RewriteEditor(store: store, reveal: reveal, boxed: true)
             case .separate: RewriteRowLink(store: store).id(FormSpot.rewriteTabs)
             }
-            FieldBlock(label: Copy.noteLabel, errors: store.formErrors.of(.note)) {
+            FieldBlock(label: Copy.noteLabel, field: .note, errors: store.formErrors.of(.note)) {
                 TextField(Copy.notePlaceholder, text: $store.form.note)
                     .panelField(label: Copy.noteLabel)
             }
-            .id(FormSpot.field(.note))
             if store.form.hasAdvanced {
                 advancedFold(reveal)
             }
@@ -207,7 +200,7 @@ struct RuleFormScreen: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(store.form.showsAdvanced ? 90 : 0))
-                        .animation(PanelLook.screenAnimation, value: store.form.showsAdvanced)
+                        .animation(reduceMotion ? nil : PanelLook.screenAnimation, value: store.form.showsAdvanced)
                         .accessibilityHidden(true)
                     Text(Copy.advanced)
                         .font(.callout.weight(.medium))
@@ -425,8 +418,8 @@ enum SegmentLook {
     static let cornerRadius: CGFloat = 5
 }
 
-/// A choice among a few options whose highlight slides to the chosen one.
-/// Each segment is as wide as its title.
+/// A choice among a few options whose highlight slides to the chosen one, or
+/// is there at once with reduced motion. Each segment is as wide as its title.
 struct SegmentedSwitch<Value: Hashable>: View {
     let label: String
     let options: [(value: Value, title: String)]
@@ -435,6 +428,7 @@ struct SegmentedSwitch<Value: Hashable>: View {
     /// The option under the pointer.
     @State private var hovered: Value?
     @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
@@ -443,7 +437,7 @@ struct SegmentedSwitch<Value: Hashable>: View {
             }
         }
         .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: SegmentLook.cornerRadius, style: .continuous))
-        .animation(.snappy(duration: 0.22), value: selection)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
@@ -516,19 +510,20 @@ extension View {
     func compactPanelField(label: String) -> some View { modifier(PanelField(label: label, vertical: 3)) }
 }
 
-struct FieldBlock<Field: View>: View {
+struct FieldBlock<Input: View>: View {
     let label: String
+    let field: FormField
     let errors: [String]
     var hint: String?
-    @ViewBuilder var field: Field
+    @ViewBuilder var input: Input
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
-            field
-            FieldNotes(errors: errors, hint: hint)
+            input
+            FieldNotes(field: field, errors: errors, hint: hint)
         }
     }
 }
@@ -537,6 +532,7 @@ struct FieldBlock<Field: View>: View {
 /// The field reads the hint itself (`panelField(label:hint:)`), so VoiceOver
 /// skips the line here instead of reading it twice.
 struct FieldNotes: View {
+    let field: FormField
     let errors: [String]
     var hint: String?
 
@@ -548,7 +544,26 @@ struct FieldNotes: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityHidden(true)
         }
-        ForEach(errors, id: \.self) { ErrorLine($0) }
+        ErrorLines(field, errors)
+    }
+}
+
+/// What is said under `field`, line by line. A refused save scrolls to the first.
+struct ErrorLines: View {
+    let field: FormField
+    let messages: [String]
+
+    init(_ field: FormField, _ messages: [String]) {
+        self.field = field
+        self.messages = messages
+    }
+
+    var body: some View {
+        if let first = messages.first {
+            ErrorLine(first).id(FormSpot.error(field))
+        }
+        // By place: two rows wrong in the same way are said twice.
+        ForEach(Array(messages.enumerated().dropFirst()), id: \.offset) { ErrorLine($0.element) }
     }
 }
 
