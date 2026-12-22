@@ -104,7 +104,7 @@ public final class PanelStore {
             // The shown answer follows the rules it was worked out from.
             if let tested = addressTested, situation.status.rules != oldValue.status.rules
                 || situation.status.projectRules != oldValue.status.projectRules {
-                addressTestShown = AddressTestShown.run(tested.text, method: tested.method, status: situation.status)
+                addressTestShown = AddressTestShown.run(tested.text, method: tested.method, graphQL: tested.graphQL, status: situation.status)
             }
         }
     }
@@ -112,9 +112,11 @@ public final class PanelStore {
     /// The address test's field and method, as typed; worked out only by `runAddressTest()`.
     public var addressTestText = ""
     public var addressTestMethod: RuleMethod = .GET
-    /// The last answer, and the address and method it was for.
+    /// The GraphQL name field, there only while the answer hangs on one (`AddressTestLines.asksGraphQLName`).
+    public var addressTestGraphQL = ""
+    /// The last answer, and the address, method and name it was for.
     public private(set) var addressTestShown: AddressTestShown?
-    private var addressTested: (text: String, method: RuleMethod)?
+    private var addressTested: (text: String, method: RuleMethod, graphQL: String)?
     public var reachAnswers: [String: Bool] = [:]
     /// The last read of the requests per rule; nil while routing is not on.
     public var ruleHits: RuleHitsSeen?
@@ -224,8 +226,8 @@ public final class PanelStore {
             addressTestShown = nil
             return
         }
-        addressTested = (text, addressTestMethod)
-        addressTestShown = AddressTestShown.run(text, method: addressTestMethod, status: situation.status)
+        addressTested = (text, addressTestMethod, addressTestGraphQL)
+        addressTestShown = AddressTestShown.run(text, method: addressTestMethod, graphQL: addressTestGraphQL, status: situation.status)
     }
 
     public var header: HeaderModel { HeaderModel(situation) }
@@ -313,6 +315,7 @@ public final class PanelStore {
     private func formChanged(from old: RuleForm) {
         // The field is still on screen here: SwiftUI takes it down after this.
         if form.hidesFields(shownFor: old) { finishComposing() }
+        if RuleFormCheck.changesMatch(from: old, to: form) { judgeRefusal() }
         guard !formErrors.isEmpty else { return }
         let (source, others, project) = judgedWith
         let errors = RuleFormCheck.edited(formErrors, from: old, to: listed(form), id: judgedID, source: source, others: others, project: project)
@@ -331,18 +334,27 @@ public final class PanelStore {
     /// placeholder, since a new rule gets its id at the save.
     private var judgedID: String { editingID ?? "form" }
 
-    /// The methods menu changed the form: the Controller's refusal under the
-    /// form stays while the same kind of clash does, takes the words of the
-    /// clash there is now when that is another, and goes when none is left.
-    public func formMethodsChanged() {
+    /// Times the methods menu asked for the GraphQL names' field; each puts the keys in it.
+    public private(set) var graphQLFieldAsks = 0
+
+    /// The methods menu's "GraphQL 이름…".
+    public func askForGraphQLNames() {
+        form.showsGraphQL = true
+        graphQLFieldAsks += 1
+    }
+
+    /// What the form's rule matches changed: the Controller's refusal for a clash
+    /// stays while the same clash does, takes the words of the clash there is
+    /// now when that is another, and goes when none is left.
+    private func judgeRefusal() {
         guard let refusal = formRefusal, let shown = refusal.error.matchClash else { return }
         let (source, others, _) = judgedWith
         switch (shown, RuleFormCheck.matchClash(listed(form), id: judgedID, source: source, others: others)) {
         case (_, nil):
             formRefusal = nil
-        case (.sameGroup, .sameGroup?), (.otherGroups, .otherGroups?):
-            break
         case (_, let now?):
+            // Of the same kind too: the words are those of the rule in the way.
+            if now == shown { break }
             formRefusal = FormRefusal(save: refusal.save, error: ControlError(refusal.error.kind, refusal.error.message, matchClash: now))
         }
     }
@@ -360,6 +372,7 @@ public final class PanelStore {
     private func openAdd(_ start: RuleForm, pattern: String) {
         leaveFields()
         clearFormMessages()
+        graphQLFieldAsks = 0
         form = start
         form.pattern = pattern
         portChips = []
@@ -371,6 +384,7 @@ public final class PanelStore {
         guard let rule = situation.status.rules.first(where: { $0.id == id }) else { return }
         leaveFields()
         clearFormMessages()
+        graphQLFieldAsks = 0
         form = RuleForm(rule: rule)
         portChips = []
         navigation.push(.edit(ruleID: id))
@@ -469,11 +483,15 @@ public final class PanelStore {
         return situation.status.projectRules?.rules.contains { $0.id == id } ?? false
     }
 
-    /// The add form with the request's host in the pattern; saving or
+    /// The add form with the request's host in the pattern, and its GraphQL
+    /// name when it has one; saving or
     /// cancelling comes back to the log.
     public func addRule(from row: RequestRow) {
         guard let pattern = row.newRulePattern else { return }
-        openAdd(pattern: pattern)
+        var form = RuleForm()
+        form.graphQLNames = row.graphQL ?? ""
+        form.showsGraphQL = row.graphQL != nil
+        openAdd(form, pattern: pattern)
     }
 
     public func back() {
@@ -604,6 +622,8 @@ public final class PanelStore {
         let side = MessageSide.allCases.first(where: errors.any(on:))
         if let side { form.rewriteTab = side }
         formErrors = errors
+        // The clash there is now is said under the pattern.
+        if !errors.of(.match).isEmpty, formRefusal?.error.matchClash != nil { formRefusal = nil }
         refusedSaves += 1
         if side != nil, form.rewriteLayout == .separate, !errors.onForm, navigation.screen != .rewrites { openRewrites() }
     }

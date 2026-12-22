@@ -62,6 +62,8 @@ public struct RuleProblem: Equatable, Sendable {
         case forcedBody(ForcedBodyProblem)
         /// A method list with no method in it: the rule could match nothing.
         case methodsEmpty
+        /// GraphQL operation names the rule may not carry, and why.
+        case graphQLOperations(GraphQLNameError)
         /// This rule's bodies take the bodies of the list (`RuleBook.bodyBytes`:
         /// forced, request and response bodies), counted from the top, over
         /// `RuleBook.forcedBodyTotalLimit`. Each body may be within
@@ -421,12 +423,83 @@ public struct RuleBook: Sendable {
     }
 
     /// Whether the two rules could take the same request: their patterns or
-    /// regexes read the same and their methods overlap. Import, `pxs map`,
+    /// regexes read the same and their methods and GraphQL names overlap. Import, `pxs map`,
     /// `pxs rules copy`, groups and the panel's duplicate compare rules so.
     /// False when either fails its checks.
     public static func sameMatch(_ one: Rule, _ other: Rule) -> Bool {
         guard let key = matchKey(one) else { return false }
-        return matchKey(other) == key && methodsOverlap(one.methods, other.methods)
+        return matchKey(other) == key && conditionsOverlap(one, other)
+    }
+
+    /// Whether the methods and the GraphQL names of two rules on one match
+    /// let both take the same request.
+    static func conditionsOverlap(_ one: Rule, _ other: Rule) -> Bool {
+        methodsOverlap(one.methods, other.methods) && graphQLOverlap(one.graphQLOperations, other.graphQLOperations)
+    }
+
+    /// Unlike a method list, names are not compared with "every name": the
+    /// names a rule leaves out cannot be listed, so a rule for one name above
+    /// a rule for the rest is the only way to write that. Names overlap only
+    /// with names, and a rule without any only with another without.
+    static func graphQLOverlap(_ one: Set<String>?, _ other: Set<String>?) -> Bool {
+        guard let one, let other else { return one == nil && other == nil }
+        return !one.isDisjoint(with: other)
+    }
+
+    /// Where a new rule goes into `rules`: at the end, except that a rule
+    /// with GraphQL names goes right above the first rule without them that
+    /// would take its requests before it.
+    public static func position(of rule: Rule, in rules: [Rule]) -> Int {
+        guard rule.graphQLOperations != nil, let key = matchKey(rule) else { return rules.count }
+        return rules.firstIndex { hides(rule, key: key, under: $0, key: matchKey($0)) } ?? rules.count
+    }
+
+    /// Whether `other`, above `rule`, takes requests `rule` names first: it is
+    /// on the same match with a method in common, and takes every name.
+    private static func hides(_ rule: Rule, key: String, under other: Rule, key otherKey: @autoclosure () -> String?) -> Bool {
+        rule.graphQLOperations != nil && other.graphQLOperations == nil && methodsOverlap(rule.methods, other.methods) && otherKey() == key
+    }
+
+    /// A rule with GraphQL names and a rule above it that takes its
+    /// requests first, each with its index in the list.
+    public struct Shadowed: Equatable, Sendable {
+        public let rule: Rule
+        public let index: Int
+        public let by: Rule
+        public let byIndex: Int
+        /// The methods `by` takes first; nil when they are all that `rule` takes.
+        public let methods: Set<RuleMethod>?
+    }
+
+    /// The rules of a list that sit below where `position` would put them,
+    /// one entry for each rule that is on and the first to take the requests of
+    /// some method. A list keeps such an order when a person or a file set it,
+    /// so it is told, not changed.
+    public static func shadowed(in rules: [Rule]) -> [Shadowed] {
+        guard rules.contains(where: { $0.graphQLOperations != nil }) else { return [] }
+        let keys = rules.map(matchKey)
+        let every = Set(RuleMethod.allCases)
+        return rules.indices.flatMap { index -> [Shadowed] in
+            guard let key = keys[index] else { return [] }
+            let own = rules[index].methods ?? every
+            var left = own
+            var found: [Shadowed] = []
+            for above in rules[..<index].indices where rules[above].enabled && hides(rules[index], key: key, under: rules[above], key: keys[above]) {
+                let taken = left.intersection(rules[above].methods ?? every)
+                guard !taken.isEmpty else { continue }
+                found.append(Shadowed(rule: rules[index], index: index, by: rules[above], byIndex: above, methods: taken == own ? nil : taken))
+                left.subtract(taken)
+                if left.isEmpty { break }
+            }
+            return found
+        }
+    }
+
+    /// `rules` with `rule` put in at its `position`.
+    public static func adding(_ rule: Rule, to rules: [Rule]) -> [Rule] {
+        var list = rules
+        list.insert(rule, at: position(of: rule, in: rules))
+        return list
     }
 
     /// nil is every method, so it overlaps any list. Overlap is judged without
@@ -465,6 +538,7 @@ public struct RuleBook: Sendable {
         if let note = rule.note, !isValidNote(note) { reasons.append(.noteInvalid) }
         if let group = rule.group, !RuleGroups.isValidName(group) { reasons.append(.groupInvalid) }
         if rule.methods?.isEmpty == true { reasons.append(.methodsEmpty) }
+        if let problem = rule.graphQLOperations.flatMap(GraphQLOperation.problem) { reasons.append(.graphQLOperations(problem)) }
 
         var matcher: Matcher?
         var matchKey = ""

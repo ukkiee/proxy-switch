@@ -316,6 +316,7 @@ struct ImportPreviewScreen: View {
                         group(Copy.importConflicts(preview.conflicts.count), symbol: "exclamationmark.triangle.fill", color: .orange,
                               lines: preview.conflicts)
                     }
+                    if !preview.shadowed.isEmpty { shadowed(preview) }
                     if !preview.canImport { Note(Copy.importNothing) }
                 }
                 if let failure = store.importFailure { ErrorLine(failure) }
@@ -330,6 +331,26 @@ struct ImportPreviewScreen: View {
             }
         }
         .font(.callout)
+    }
+
+    private func shadowed(_ preview: ImportPreview) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(Copy.importShadowed(preview.shadowedRules), systemImage: "eye.slash")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(preview.shadowed.enumerated()), id: \.offset) { _, line in
+                    Text(line).fixedSize(horizontal: false, vertical: true)
+                }
+                Text(Copy.importShadowedHint)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.caption)
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
+        }
     }
 
     private func group(_ title: String, symbol: String, color: Color, lines: [ImportPreview.Line]) -> some View {
@@ -618,6 +639,8 @@ enum LogLook {
     static let columnGap: CGFloat = 6
     /// A longer host is cut in its middle, so the path keeps room for its end.
     static let hostMaxWidth: CGFloat = 170
+    /// A longer GraphQL name is cut in its middle, so where the request went stays readable.
+    static let graphQLMaxWidth: CGFloat = 110
     static let inset: CGFloat = 6
     static let topAnchor = "log-top"
 }
@@ -701,26 +724,18 @@ struct LogRowView: View {
                         .foregroundStyle(.tertiary)
                         .fixedSize()
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(row.method)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                    destination
-                    if let bodies = row.bodies {
-                        // The words are in the details and the row's spoken label.
-                        Image(systemName: "square.and.pencil")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
-                            .help(bodies)
+                Group {
+                    if row.graphQL == nil {
+                        route(showsRule: true)
+                    } else {
+                        // A name leaves the rule little room: it is cut only
+                        // while enough of it reads, and goes whole after that.
+                        // The opened row names it in full.
+                        ViewThatFits(in: .horizontal) {
+                            route(showsRule: true)
+                            route(showsRule: false)
+                        }
                     }
-                    Text("·").foregroundStyle(.tertiary)
-                    Text(Copy.logRule(row.rule))
-                        .foregroundStyle(row.rule == .none ? .tertiary : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 8)
-                    duration
                 }
                 .font(.system(size: 11))
                 if let reason = row.reason, !expanded {
@@ -736,6 +751,53 @@ struct LogRowView: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+    }
+
+    /// The second line: the method, the GraphQL name, where the request went, the rule and the time it took.
+    private func route(showsRule: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(row.method)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            if let name = row.graphQL {
+                WidthCap(cap: LogLook.graphQLMaxWidth) {
+                    Text(name)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .layoutPriority(1)
+            }
+            destination
+            if let bodies = row.bodies {
+                // The words are in the details and the row's spoken label.
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .help(bodies)
+            }
+            if showsRule {
+                Text("·").foregroundStyle(.tertiary)
+                if row.graphQL == nil {
+                    ruleName
+                } else {
+                    let name = Copy.logRule(row.rule)
+                    FitsAtLeast {
+                        ShortenedText(least: name.count > 10 ? name.prefix(8) + "…" : name) { ruleName }
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            duration
+        }
+    }
+
+    private var ruleName: some View {
+        Text(Copy.logRule(row.rule))
+            .foregroundStyle(row.rule == .none ? .tertiary : .secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     private var destination: some View {
@@ -798,6 +860,14 @@ struct LogRowView: View {
                             .font(.system(size: 11))
                     }
                     .buttonStyle(HoverButtonStyle(inset: 3))
+                }
+            }
+            if let name = row.graphQL {
+                GridRow {
+                    label(Copy.logDetailGraphQL)
+                    Text(name)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             GridRow {

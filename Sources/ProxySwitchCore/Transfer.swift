@@ -26,9 +26,11 @@ public enum RuleExport {
 }
 
 public enum ImportMode: Sendable {
-    /// Added after the current rules; duplicates skipped, conflicts held back.
+    /// Added after the current rules, or where `RuleBook.position` puts them;
+    /// duplicates skipped, conflicts held back.
     case append
-    /// `--replace`: the imported rules become the whole list.
+    /// `--replace`: the imported rules become the whole list, in the file's
+    /// order: an export put back is the list it came from, moves by hand included.
     case replace
 }
 
@@ -61,6 +63,8 @@ public struct ImportPlan: Equatable, Sendable {
     /// What `--replace` takes away: every current rule.
     public let removed: [Rule]
     public let result: [Rule]
+    /// The rules of `result` that another one above keeps requests from.
+    public var shadowed: [RuleBook.Shadowed] { RuleBook.shadowed(in: result) }
 
     /// Reads `data` with the settings file parser and the same rule checks,
     /// except that request values may be missing. `newID` names an addition
@@ -92,7 +96,7 @@ public struct ImportPlan: Equatable, Sendable {
             // Rules in different groups may share a match: switching groups is
             // how one site is sent to one target or another.
             if let clash = kept.first(where: {
-                $0.matchKey == candidate.matchKey && RuleBook.methodsOverlap($0.rule.methods, candidate.rule.methods)
+                $0.matchKey == candidate.matchKey && RuleBook.conditionsOverlap($0.rule, candidate.rule)
                     && $0.rule.group == candidate.rule.group
             }) {
                 conflicts.append(ImportConflict(incoming: candidate.rule, existing: clash.rule, reason: .sameMatchDifferentRule))
@@ -114,7 +118,7 @@ public struct ImportPlan: Equatable, Sendable {
                                      headers: candidate.headers))
         }
         return ImportPlan(mode: mode, additions: additions, duplicates: duplicates, conflicts: conflicts,
-                          needHeaderValues: additions.filter(\.lacksRequestValues).map(\.id), removed: [], result: existing + additions)
+                          needHeaderValues: additions.filter(\.lacksRequestValues).map(\.id), removed: [], result: additions.reduce(existing) { RuleBook.adding($1, to: $0) })
     }
 }
 
@@ -140,7 +144,7 @@ private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
     return rule
 }
 
-/// Same match, methods, group, target, path stripping, PAC hosts, Host and Origin
+/// Same match, methods, GraphQL names, group, target, path stripping, PAC hosts, Host and Origin
 /// options, headers, CORS, cache off, response headers, kept response
 /// addresses, delay, forced status, forced body, and every rewrite: headers
 /// and cookies taken out, cookies set, Set-Cookie lines and replaced bodies.
@@ -150,6 +154,7 @@ private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
 private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool {
     guard current.matchKey == incoming.matchKey,
           current.rule.methods == incoming.rule.methods,
+          current.rule.graphQLOperations == incoming.rule.graphQLOperations,
           current.rule.group == incoming.rule.group,
           current.target == incoming.target,
           current.stripPrefix == incoming.stripPrefix,

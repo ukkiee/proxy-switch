@@ -10,7 +10,7 @@ import Testing
     /// Every value an edit screen shows or writes back, away from what `localRule` has.
     let full = Rule(id: "r", note: "n", match: .pattern("app.example.com/b", stripPath: true), target: .local(port: 1), keepHost: true, rewriteOrigin: true,
                     headers: [HeaderSetting(name: "A", value: "1")], cors: true, cacheOff: true, responseHeaders: [ResponseHeader(name: "B", value: "1")],
-                    keepResponseAddresses: true, delayMilliseconds: 1, forcedStatus: 200, forcedBody: "f", methods: [.GET], dropHeaders: ["C"],
+                    keepResponseAddresses: true, delayMilliseconds: 1, forcedStatus: 200, forcedBody: "f", methods: [.GET], graphQLOperations: ["Q"], dropHeaders: ["C"],
                     dropResponseHeaders: ["D"], cookies: [CookieSetting(name: "E", value: "1")], dropCookies: ["F"], responseCookies: ["G=1"],
                     dropResponseCookies: ["H"], replaceRequestBody: RequestBodySetting(text: "q"), replaceResponseBody: "s")
 
@@ -18,7 +18,9 @@ import Testing
     @Test func everyValueOfARuleHasAName() {
         let undecided: Set = ["id", "name", "enabled", "source", "group"]
         let stored = Set(Mirror(reflecting: full).children.compactMap(\.label))
-        #expect(stored.subtracting(undecided) == Set(RuleValue.allCases.map(\.rawValue)))
+        // The names are the stored keys, which one property spells otherwise.
+        let keys = Set(stored.subtracting(undecided).map { $0 == "graphQLOperations" ? "graphqlOperations" : $0 })
+        #expect(keys == Set(RuleValue.allCases.map(\.rawValue)))
         #expect(StaleEdit(opened: localRule("r", "app.example.com/a"), now: full).values == RuleValue.allCases)
     }
 

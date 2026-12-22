@@ -281,6 +281,8 @@ public struct RuleUpdate: Equatable, Sendable {
     public var group: String??
     /// .some(nil) takes every method again.
     public var methods: Set<RuleMethod>??
+    /// .some(nil) takes every request again, GraphQL or not.
+    public var graphQLOperations: Set<String>??
     /// Each replaces its whole list; an empty list clears it.
     public var dropHeaders: [String]?
     public var dropResponseHeaders: [String]?

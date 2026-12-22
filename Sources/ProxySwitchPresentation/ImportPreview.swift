@@ -33,6 +33,11 @@ public struct ImportPreview: Equatable, Sendable {
     public let additions: [Line]
     public let skipped: [Line]
     public let conflicts: [Line]
+    /// `ImportPlan.shadowed` in words, a line for each, numbered as in the
+    /// list after the import. Rules already in the list are told too.
+    public let shadowed: [String]
+    /// How many rules those lines are about: one below two others has two.
+    public let shadowedRules: Int
 
     public var canImport: Bool { !additions.isEmpty }
 
@@ -46,6 +51,11 @@ public struct ImportPreview: Equatable, Sendable {
             let note = conflict.reason == .nameTaken ? Copy.importConflictName : Copy.importConflictSameMatch
             return Self.line(conflict.incoming, note: note, current: RuleRows.targetText(conflict.existing.target))
         }
+        shadowed = plan.shadowed.map {
+            Copy.importShadowed(Copy.numberedRule($0.rule, position: $0.index + 1), by: Copy.numberedRule($0.by, position: $0.byIndex + 1),
+                                methods: $0.methods.map(RuleMethod.text))
+        }
+        shadowedRules = Set(plan.shadowed.map(\.index)).count
     }
 
     /// Reads the file with the settings parser and Core's import judgment,
@@ -63,6 +73,7 @@ public struct ImportPreview: Equatable, Sendable {
         let scope = RuleScope(rule)
         var options: [String] = []
         if let methods = scope.methods { options.append(Copy.methodsPhrase(RuleMethod.text(methods))) }
+        if let names = scope.graphQLOperations { options.append(Copy.graphQLPhrase(GraphQLOperation.text(names))) }
         if scope.keepHost { options.append(Copy.keepHost) }
         if scope.rewriteOrigin { options.append(Copy.importRewritesOrigin) }
         if let strip = scope.stripPath { options.append(Copy.importStrips(strip)) }

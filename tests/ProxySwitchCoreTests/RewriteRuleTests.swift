@@ -231,8 +231,8 @@ import Testing
         #expect(RuleBook.saveProblems(in: ConfigFile(rules: fits + [over])) == [RuleProblem(index: 4, id: "o", reason: .forcedBodiesTooLarge)])
     }
 
-    /// The keys a rule wrote before these fields existed. With keys sorted,
-    /// a file that uses none of the rewrites is written byte for byte as before.
+    /// The keys a rule wrote before these fields existed. With keys sorted, a
+    /// file that uses none of the rewrites and no GraphQL names is written byte for byte as before.
     static let olderKeys: Set<String> = [
         "id", "name", "note", "enabled", "source", "match", "target", "keepHost", "rewriteOrigin", "headers", "cors", "cacheOff",
         "responseHeaders", "keepResponseAddresses", "delayMilliseconds", "forcedStatus", "forcedBody", "group", "methods",
@@ -240,6 +240,7 @@ import Testing
 
     @Test func aRuleWithoutRewritesWritesNoNewKey() throws {
         var older = fullRule
+        older.graphQLOperations = nil
         older.dropHeaders = []
         older.dropResponseHeaders = []
         older.cookies = []
@@ -259,7 +260,7 @@ import Testing
         let rule = try #require((object["rules"] as? [[String: Any]])?.first)
         #expect(Set(rule.keys).subtracting(Self.olderKeys) == [
             "dropHeaders", "dropResponseHeaders", "cookies", "dropCookies", "responseCookies", "dropResponseCookies",
-            "replaceRequestBody", "replaceResponseBody",
+            "replaceRequestBody", "replaceResponseBody", "graphqlOperations",
         ])
         #expect(rule["cookies"] as? [[String: String]] == [["name": "flag", "value": "on"]])
         #expect(rule["replaceRequestBody"] as? [String: String] == ["text": #"{"amount":1}"#])

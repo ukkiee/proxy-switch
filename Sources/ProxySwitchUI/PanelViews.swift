@@ -824,9 +824,25 @@ struct RuleRowView<Handle: View>: View {
                     // Whole first; then the count goes; only then the target is
                     // cut, never past its tail.
                     ViewThatFits(in: .horizontal) {
-                        RuleDetailLine(row: row, activity: row.activityShort, whole: true)
-                        RuleDetailLine(row: row, activity: row.activityTime, whole: true)
-                        RuleDetailLine(row: row, activity: row.activityTime, whole: false)
+                        RuleDetailLine(row: row, activity: row.activityShort, cut: .nothing)
+                        RuleDetailLine(row: row, activity: row.activityTime, cut: .nothing)
+                        if row.graphQLShown == nil {
+                            RuleDetailLine(row: row, activity: row.activityTime, cut: .target)
+                        } else {
+                            // Without its names a rule would read as one for every
+                            // request, so they outlast the pattern and the counts.
+                            // They leave the rest little room: each part is cut
+                            // only while enough of it reads, then gives way whole.
+                            if row.note != nil {
+                                RuleDetailLine(row: row, activity: row.activityTime, cut: .pattern)
+                                RuleDetailLine(row: row, activity: row.activityTime, cut: .wholePattern)
+                            }
+                            RuleDetailLine(row: row, activity: nil, cut: .wholePattern)
+                            RuleDetailLine(row: row, activity: nil, cut: .target)
+                            RuleDetailLine(row: row, activity: nil, cut: .names)
+                            RuleDetailLine(row: row, activity: nil, cut: .methods)
+                            RuleDetailLine(row: row, activity: nil, cut: .response)
+                        }
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -865,63 +881,99 @@ struct RuleRowView<Handle: View>: View {
     }
 }
 
-/// A rule row's second line: methods, the pattern when a note took the first
+/// A rule row's second line: methods, GraphQL names, the pattern when a note took the first
 /// line, the target, what the rule makes of the answer, and the counts.
 private struct RuleDetailLine: View {
     let row: RuleRow
     let activity: String?
-    /// Every part at its full width, so `ViewThatFits` takes this line only
-    /// when all of it fits. Otherwise the pattern gives up width first, then
-    /// the target down to its tail.
-    let whole: Bool
+    let cut: Cut
+
+    /// What gives up width, each with those before it. Everything else keeps
+    /// its full width, so `ViewThatFits` takes a line only when that fits.
+    /// Only `target` is for a rule without GraphQL names.
+    enum Cut: Int {
+        case nothing
+        /// The pattern, down to its start.
+        case pattern
+        /// The pattern, gone.
+        case wholePattern
+        /// The target down to its tail. Without GraphQL names, the pattern
+        /// first, all of it if need be.
+        case target
+        /// The first GraphQL name, in its middle.
+        case names
+        /// The methods to the first and a count, and that name to its start.
+        case methods
+        /// What the rule makes of the answer.
+        case response
+
+        func reaches(_ other: Cut) -> Bool { rawValue >= other.rawValue }
+    }
+
+    private var whole: Bool { cut == .nothing }
 
     var body: some View {
         HStack(spacing: 4) {
             if row.note != nil {
-                if let methods = row.methodsShown {
+                if let methods {
                     Text(methods)
                         .fixedSize()
                 }
-                // Gives up width first, all of it if need be: the note above
-                // already names the rule, and nothing else on the line can shrink
-                // to nothing, so the row never grows past the panel.
-                Text(row.pattern)
-                    .font(.system(size: 11, design: row.isRegex ? .monospaced : .default))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: whole, vertical: false)
+                if let names = row.graphQLShown { graphQL(names) }
+                if row.graphQLShown == nil || whole {
+                    // Gives up width first, all of it if need be: the note above
+                    // already names the rule, and nothing else on the line can shrink
+                    // to nothing, so the row never grows past the panel.
+                    FitsAtLeast {
+                        pattern
+                            .fixedSize(horizontal: whole, vertical: false)
+                    }
                     .layoutPriority(-1)
+                } else if cut == .pattern {
+                    FitsAtLeast {
+                        ShortenedText(least: row.pattern.count > 14 ? row.pattern.prefix(12) + "…" : row.pattern) { pattern }
+                    }
+                    .layoutPriority(-1)
+                }
                 Text("→")
                     .fixedSize()
             } else {
-                if let methods = row.methodsShown {
-                    Text(methods + " ·")
+                if let methods {
+                    Text(row.graphQLShown == nil ? methods + " ·" : methods)
                         .fixedSize()
                 }
+                if let names = row.graphQLShown { graphQL(names, end: " ·") }
                 Image(systemName: "arrow.turn.down.right")
                     .font(.system(size: 9))
                     .accessibilityHidden(true)
             }
             // A target that is all tail (the real server) is never cut: the
             // hidden "…" below would only leave a gap after it.
-            if whole || row.target == row.targetTail {
+            if !cut.reaches(.target) || row.target == row.targetTail {
                 Text(row.target)
+                    .fixedSize()
+            } else if row.graphQLShown != nil {
+                Text("…" + row.targetTail)
                     .fixedSize()
             } else {
                 // Cut from the front, never past its tail: the hidden tail
                 // holds the least width the target may take.
-                ZStack(alignment: .leading) {
-                    Text("…" + row.targetTail)
-                        .fixedSize()
-                        .hidden()
-                    Text(row.target)
-                        .lineLimit(1)
-                        .truncationMode(.head)
+                FitsAtLeast {
+                    ZStack(alignment: .leading) {
+                        Text("…" + row.targetTail)
+                            .fixedSize()
+                            .hidden()
+                        Text(row.target)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
                 }
             }
             if let response = row.response {
                 Text("· " + response)
-                    .fixedSize()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: cut != .response, vertical: false)
             }
             if let activity {
                 Text("· " + activity)
@@ -931,6 +983,70 @@ private struct RuleDetailLine: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
+    }
+
+    private var methods: String? { cut.reaches(.methods) ? row.methodsShortest : row.methodsShown }
+
+    private var pattern: some View {
+        Text(row.pattern)
+            .font(.system(size: 11, design: row.isRegex ? .monospaced : .default))
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    /// Only the first name is cut; the count of the others behind it and `end` stay whole.
+    @ViewBuilder
+    private func graphQL(_ names: String, end: String = "") -> some View {
+        // A name has no space in it, so what follows one is the count.
+        let first = names.prefix { $0 != " " }, rest = names.dropFirst(first.count) + end
+        if cut.reaches(.methods), first.count > 8 {
+            Text(first.prefix(6) + "…" + rest)
+                .fixedSize()
+        } else if cut == .names, first.count > 12 {
+            HStack(spacing: 0) {
+                FitsAtLeast {
+                    ShortenedText(least: first.prefix(10) + "…") {
+                        Text(first)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Text(rest)
+                    .fixedSize()
+            }
+        } else {
+            Text(names + end)
+                .fixedSize()
+        }
+    }
+}
+
+/// A text that may be cut, but not to less than the width of `least`, its
+/// start as it still reads: narrower, only a letter or a part of one is left.
+struct ShortenedText<Content: View, Least: StringProtocol>: View {
+    let least: Least
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text(least)
+                .fixedSize()
+                .hidden()
+            content
+        }
+    }
+}
+
+/// One view that tells `ViewThatFits`, which asks for an ideal size, the
+/// least width it can do with: a line with something to cut then fits as
+/// long as what may not be cut does. Laid out for real, it takes what it is given.
+struct FitsAtLeast: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width ?? 0, height: proposal.height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

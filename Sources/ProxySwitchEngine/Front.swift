@@ -166,31 +166,44 @@ class Exchange {
     func clientEnded() {}
     func clientWritable() {}
     func cancel() {}
-    /// The request body stopped arriving. True when the exchange answered and
-    /// ended itself; false leaves the answer to the front.
-    func clientStalled() -> Bool { false }
+    /// The rest of the request body will not come: it stopped arriving, or
+    /// does not parse. True when the exchange answered and ended itself; false
+    /// leaves the answer to the front.
+    func clientFailed(_ why: RequestFailure) -> Bool { false }
+}
+
+extension RequestFailure {
+    /// What the client is told when its request body ended this way; nil when it is gone.
+    var toClient: (status: HTTPResponseStatus, body: String)? {
+        switch self {
+        case .requestBodyTimeout: (.requestTimeout, "request body timed out\n")
+        case .badRequestBody: (.badRequest, "bad request\n")
+        default: nil
+        }
+    }
 }
 
 /// Answers from the engine itself, sent once the request has been read whole.
 final class LocalExchange: Exchange {
     private let reply: () -> Void
     private let delay: (amount: TimeAmount, loop: EventLoop)?
-    /// Run when the client goes before a delayed answer was given.
-    private let cancelled: (() -> Void)?
+    /// Run in place of `reply` when the request ended before its answer: the
+    /// client went, or the rest of its body will not come.
+    private let ended: ((RequestFailure) -> Void)?
     private var timer: Scheduled<Void>?
     private var done = false
 
     init(reply: @escaping () -> Void) {
         self.reply = reply
         delay = nil
-        cancelled = nil
+        ended = nil
     }
 
     /// Answers `delay` after the request was read, when there is one.
-    init(after delay: TimeAmount?, on loop: EventLoop, reply: @escaping () -> Void, cancelled: @escaping () -> Void) {
+    init(after delay: TimeAmount?, on loop: EventLoop, reply: @escaping () -> Void, ended: @escaping (RequestFailure) -> Void) {
         self.reply = reply
         self.delay = delay.map { ($0, loop) }
-        self.cancelled = cancelled
+        self.ended = ended
     }
 
     override func clientEnded() {
@@ -212,7 +225,14 @@ final class LocalExchange: Exchange {
         done = true
         timer?.cancel()
         timer = nil
-        cancelled?()
+        ended?(.clientClosed)
+    }
+
+    override func clientFailed(_ why: RequestFailure) -> Bool {
+        guard !done, let ended else { return false }
+        done = true
+        ended(why)
+        return true
     }
 }
 
@@ -241,6 +261,50 @@ final class BodyExchange: Exchange {
 
     override func clientEnded() {
         reply(tooLong ? nil : body)
+    }
+}
+
+/// Holds a request body until its GraphQL operation name is known, or known
+/// to be missing or unreadable, then gives the name and the parts held, as
+/// they came, to whatever takes the request over.
+final class GraphQLNameExchange: Exchange {
+    private var reader = GraphQLBodyReader()
+    private var held: [HTTPServerRequestPart] = []
+    private var done = false
+    private let found: (GraphQLRequestName, [HTTPServerRequestPart]) -> Void
+    /// The request ended before its name did: the client went, or the rest of
+    /// its body will not come.
+    private let ended: (RequestFailure) -> Void
+
+    init(found: @escaping (GraphQLRequestName, [HTTPServerRequestPart]) -> Void, ended: @escaping (RequestFailure) -> Void) {
+        self.found = found
+        self.ended = ended
+    }
+
+    override func clientPart(_ part: HTTPServerRequestPart) {
+        guard !done else { return }
+        held.append(part)
+        let name: GraphQLRequestName? = switch part {
+        case .head: nil
+        case .body(let bytes): reader.take(bytes.readableBytesView)
+        case .end: reader.end()
+        }
+        guard let name else { return }
+        done = true
+        found(name, held)
+    }
+
+    override func clientFailed(_ why: RequestFailure) -> Bool {
+        guard !done else { return false }
+        done = true
+        ended(why)
+        return true
+    }
+
+    override func cancel() {
+        guard !done else { return }
+        done = true
+        ended(.clientClosed)
     }
 }
 
@@ -352,9 +416,19 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         bodyTimer = nil
         bodyDeadline = nil
         guard receiving, !closing, context != nil else { return }
-        if exchange?.clientStalled() == true { return }
+        endRequest(.requestBodyTimeout)
+    }
+
+    private func endRequest(_ why: RequestFailure) {
+        if exchange?.clientFailed(why) == true { return }
         exchange = nil
-        sendSimple(status: .requestTimeout, body: "request body timed out\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+        sendFailure(why)
+    }
+
+    /// Tells a client that is still there why its request ended.
+    func sendFailure(_ why: RequestFailure) {
+        guard let (status, body) = why.toClient else { return }
+        sendSimple(status: status, body: body, contentType: "text/plain; charset=utf-8", keepAlive: false)
     }
 
     // MARK: Reading
@@ -400,7 +474,8 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             exchange.clientPart(part)
             if case .end = part {
                 receiving = false
-                exchange.clientEnded()
+                // Not the one above: a part may hand the request to another exchange.
+                self.exchange?.clientEnded()
             }
             return
         }
@@ -428,11 +503,10 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
         // A request that does not parse gets a 400 when nothing was answered yet;
-        // anything else (a TLS alert, a reset) only ends the connection.
-        if error is HTTPParserError, exchange == nil || receiving, !closing {
-            exchange?.cancel()
-            exchange = nil
-            sendSimple(status: .badRequest, body: "bad request\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+        // anything else (a TLS alert, a reset) only ends the connection. So does a
+        // client that left in the middle of one, which the decoder calls an error too.
+        if error is HTTPParserError, context.channel.isActive, exchange == nil || receiving, !closing {
+            endRequest(.badRequestBody)
             return
         }
         exchange?.cancel()
@@ -624,7 +698,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             return
         }
         guard proxy.rules.routes(host: url.host) else {
-            refuse(method: head.method.rawValue, url: logURL(url))
+            refuse(head, url: logURL(url))
             return
         }
         if case .phone(let device) = mode { proxy.phone.access.note(.proxied, from: device) }
@@ -657,9 +731,13 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
         return hosts.count == 1 && hosts[0] == "\(address):\(port)"
     }
 
-    /// A Transfer-Encoding, or a Content-Length other than 0.
+    /// A Transfer-Encoding, or a Content-Length that is not the number 0: the
+    /// decoder takes "00" and "0 " as that too.
     private func carriesBody(_ headers: HTTPHeaders) -> Bool {
-        headers.contains(name: "transfer-encoding") || headers["content-length"].contains { $0 != "0" }
+        headers.contains(name: "transfer-encoding") || headers["content-length"].contains { length in
+            let digits = length.trimmingCharacters(in: .whitespaces)
+            return digits.isEmpty || digits.contains { $0 != "0" }
+        }
     }
 
     /// The phone listener's own paths. The admin paths are not among them,
@@ -853,77 +931,165 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     private func beginProxy(_ head: HTTPRequestHead, url: RequestURL) {
-        let started = DispatchTime.now()
+        let arrival = Arrival()
         if url.path == proxy.identity.verifyPath, !isPhone {
             let keepAlive = head.isKeepAlive
-            exchange = LocalExchange { [unowned self] in
+            answer(head, arrival: arrival, url: logURL(url), kind: .engine, rule: nil, status: 200) { [unowned self] in
                 self.sendJSON(.ok, AdminJSON.verified(engineID: self.proxy.identity.engineID), keepAlive: keepAlive)
-                self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: logURL(url), kind: .engine, rule: nil,
-                                                    target: nil, status: 200, durationMilliseconds: milliseconds(since: started), failure: nil))
             }
             return
         }
+        route(ProxyRequest(head: head, url: url, arrival: arrival, rules: proxy.rules))
+    }
+
+    /// Answers a request in the engine, once it has been read whole, and
+    /// records it exactly once: with `status`, or as ended before that when its
+    /// client went or the rest of its body will not come.
+    private func answer(_ head: HTTPRequestHead, arrival: Arrival, url: String, kind: RequestRecord.Kind, rule: RequestRecord.RuleName?, target: String? = nil,
+                        status: Int, failure: RequestFailure? = nil, graphQL name: GraphQLRequestName = .unread, toldToSend: Bool = false,
+                        after delay: TimeAmount? = nil, reply: @escaping () -> Void) {
+        guard let context else { return }
+        let log = proxy.log
+        func record(status: Int?, ended: RequestFailure?) {
+            log.append(RequestRecord(time: arrival.time, method: head.method.rawValue, url: url, kind: kind, rule: rule, target: target, status: status,
+                                     durationMilliseconds: arrival.millisecondsSince, failure: ended?.rawValue).with(graphQL: name), refusal: failure)
+        }
+        exchange = LocalExchange(after: delay, on: context.eventLoop, reply: {
+            // Before the reply, which goes on to run the requests waiting behind this one.
+            record(status: status, ended: failure)
+            reply()
+        }, ended: { [unowned self] why in
+            record(status: why.toClient.map { Int($0.status.code) }, ended: why)
+            self.sendFailure(why)
+        })
+        // The answer comes once the body is read, and no target will ask for it.
+        if head.waitsForContinue, !toldToSend { sendContinue() }
+    }
+
+    /// One request the rules decide on.
+    private struct ProxyRequest {
+        let head: HTTPRequestHead
+        let url: RequestURL
+        let arrival: Arrival
+        /// The rules as the request came in. A body held for its name is
+        /// judged by the ones that asked for it, whatever is saved meanwhile.
+        let rules: RuleBook
+        var name = GraphQLRequestName.unread
+        /// The client got its "100 Continue" so that its body could be read.
+        var toldToSend = false
+    }
+
+    /// The name when the head alone tells it, nil when the body has to be read.
+    private func graphQLNameInHead(of request: ProxyRequest) -> GraphQLRequestName? {
+        if isWebSocketUpgrade(request.head) { return .absent }
+        if GraphQLOperation.isInAddress(method: request.head.method.rawValue) { return .read(inAddress: request.url) }
+        return carriesBody(request.head.headers) ? nil : .absent
+    }
+
+    /// The name a rule asked for. Only a body that may hold one is waited
+    /// for; the request is then routed again with the name.
+    private func findGraphQLName(for request: ProxyRequest, askedBy ref: RuleRef) {
+        let head = request.head
+        var named = request
+        let codings = head.headers[canonicalForm: "content-encoding"].filter { $0.lowercased() != "identity" }
+        if let name = graphQLNameInHead(of: request) {
+            named.name = name
+        } else if !hasOnlyChunkedCoding(head.headers) {
+            refuseCoding(request, kind: .undecidable, rule: RequestRecord.RuleName(id: ref.id, name: ref.name), target: nil)
+            return
+        } else if !codings.isEmpty {
+            named.name = .unreadable(.encoded)
+        } else {
+            exchange = GraphQLNameExchange(found: { [unowned self] name, held in
+                named.name = name
+                self.route(named)
+                for part in held { self.exchange?.clientPart(part) }
+            }, ended: { [unowned self] why in
+                self.proxy.log.append(RequestRecord(time: request.arrival.time, method: head.method.rawValue, url: logURL(request.url), kind: .undecidable,
+                                                    rule: RequestRecord.RuleName(id: ref.id, name: ref.name), target: nil,
+                                                    status: why.toClient.map { Int($0.status.code) },
+                                                    durationMilliseconds: request.arrival.millisecondsSince, failure: why.rawValue))
+                self.sendFailure(why)
+            })
+            if head.waitsForContinue {
+                named.toldToSend = true
+                sendContinue()
+            }
+            return
+        }
+        route(named)
+    }
+
+    /// Answers a transfer coding the engine does not take off.
+    private func refuseCoding(_ request: ProxyRequest, kind: RequestRecord.Kind, rule: RequestRecord.RuleName?, target: String?) {
+        answer(request.head, arrival: request.arrival, url: logURL(request.url), kind: kind, rule: rule, target: target, status: 501,
+               failure: .unsupportedTransferCoding, graphQL: request.name, toldToSend: request.toldToSend) { [unowned self] in
+            self.sendSimple(status: .notImplemented, body: "only the chunked transfer coding is supported\n",
+                            contentType: "text/plain; charset=utf-8", keepAlive: false)
+        }
+    }
+
+    private func route(_ request: ProxyRequest) {
+        let (head, url) = (request.head, request.url)
         guard let context else { return }
         let plan: UpstreamPlan
-        switch UpstreamPlan.route(head, url: url, rules: proxy.rules, options: proxy.options, upstreamTLS: proxy.upstreamTLS, fromPhone: fromPhone) {
+        switch UpstreamPlan.route(head, url: url, graphQL: request.name, rules: request.rules, options: proxy.options,
+                                  upstreamTLS: proxy.upstreamTLS, fromPhone: fromPhone) {
         case .upstream(let routed):
             plan = routed
+        case .needsGraphQLName(let ref):
+            findGraphQLName(for: request, askedBy: ref)
+            return
         case .undecidable(let ref, let why):
+            if request.name == .unread, request.rules.hasGraphQLNames(ref), let name = graphQLNameInHead(of: request) {
+                // Its regex could not be run, but the name may rule it out without that.
+                var named = request
+                named.name = name
+                route(named)
+                return
+            }
             // A WebSocket request's decoder stopped at its end; the connection cannot carry another.
             let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
             let rule = ref.name ?? ref.id
             let (status, page, failure): (HTTPResponseStatus, Page, RequestFailure) = switch why {
             case .tooLong: (.uriTooLong, ErrorPage.urlTooLongForRegex(rule: rule, limit: RuleBook.regexInputLimit), .urlTooLongForRegex)
             case .timedOut: (.internalServerError, ErrorPage.regexTimedOut(rule: rule), .regexTimedOut)
+            // Larger than the engine reads, and a coding it does not read (RFC 9110 15.5.14, 15.5.16).
+            case .graphQL(.tooLarge):
+                (.payloadTooLarge, ErrorPage.graphQLBodyTooLarge(rule: rule, limit: GraphQLOperation.bodyLimit), .graphqlBodyTooLarge)
+            case .graphQL(.encoded): (.unsupportedMediaType, ErrorPage.graphQLBodyEncoded(rule: rule), .graphqlBodyEncoded)
             }
-            exchange = LocalExchange { [unowned self] in
+            answer(head, arrival: request.arrival, url: logURL(url), kind: .undecidable, rule: RequestRecord.RuleName(id: ref.id, name: ref.name),
+                   status: Int(status.code), failure: failure, graphQL: request.name, toldToSend: request.toldToSend) { [unowned self] in
                 self.sendPage(status: status, page, keepAlive: keepAlive)
-                self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: logURL(url), kind: .undecidable,
-                                                    rule: RequestRecord.RuleName(id: ref.id, name: ref.name), target: nil, status: Int(status.code),
-                                                    durationMilliseconds: milliseconds(since: started), failure: failure.rawValue))
             }
             return
         }
-        if let answer = plan.preflight {
+        if let headers = plan.preflight {
             let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
-            exchange = LocalExchange { [unowned self] in
-                self.sendHead(status: .noContent, headers: answer, keepAlive: keepAlive)
-                self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: plan.logURL, kind: .preflight, rule: plan.rule,
-                                                    target: nil, status: 204, durationMilliseconds: milliseconds(since: started), failure: nil))
+            answer(head, arrival: request.arrival, url: plan.logURL, kind: .preflight, rule: plan.rule, status: 204) { [unowned self] in
+                self.sendHead(status: .noContent, headers: headers, keepAlive: keepAlive)
             }
             return
         }
         guard hasOnlyChunkedCoding(head.headers) else {
-            exchange = LocalExchange { [unowned self] in
-                self.sendSimple(status: .notImplemented, body: "only the chunked transfer coding is supported\n",
-                                contentType: "text/plain; charset=utf-8", keepAlive: false)
-                self.proxy.log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: plan.logURL, kind: plan.kind, rule: plan.rule,
-                                                    target: plan.target, status: 501, durationMilliseconds: milliseconds(since: started),
-                                                    failure: RequestFailure.unsupportedTransferCoding.rawValue))
-            }
+            refuseCoding(request, kind: plan.kind, rule: plan.rule, target: plan.target)
             return
         }
         if let forced = plan.forced {
             // A WebSocket request's decoder stopped at its end; the connection cannot carry another.
             let keepAlive = head.isKeepAlive && !isWebSocketUpgrade(head)
-            let log = proxy.log
-            func record(status: Int?, failure: RequestFailure?) {
-                log.append(RequestRecord(time: Date(), method: head.method.rawValue, url: plan.logURL, kind: forced.body == nil ? .forced : .forcedBody, rule: plan.rule,
-                                         target: nil, status: status, durationMilliseconds: milliseconds(since: started), failure: failure?.rawValue))
-            }
-            exchange = LocalExchange(after: plan.delay, on: context.eventLoop, reply: { [unowned self] in
+            answer(head, arrival: request.arrival, url: plan.logURL, kind: forced.body == nil ? .forced : .forcedBody, rule: plan.rule,
+                   status: Int(forced.status.code), graphQL: request.name, toldToSend: request.toldToSend, after: plan.delay) { [unowned self] in
                 if let body = forced.body {
                     self.sendWhole(status: forced.status, headers: forced.headers, body: body, keepAlive: keepAlive)
                 } else {
                     self.sendHead(status: forced.status, headers: forced.headers, keepAlive: keepAlive)
                 }
-                record(status: Int(forced.status.code), failure: nil)
-            }, cancelled: { record(status: nil, failure: .clientClosed) })
-            // The answer comes once the body is read, and no target will ask for it.
-            if head.waitsForContinue { sendContinue() }
+            }
             return
         }
-        let proxied = ProxyExchange(front: self, plan: plan, clientHead: head, started: started)
+        let proxied = ProxyExchange(front: self, plan: plan, clientHead: head, arrival: request.arrival, toldToSend: request.toldToSend)
         exchange = proxied
         proxied.connect(on: context.eventLoop)
     }
@@ -938,7 +1104,7 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
             return
         }
         guard !host.contains(":"), proxy.rules.routes(host: host) else {
-            refuse(method: "CONNECT", url: "\(host.contains(":") ? "[" + host + "]" : host):\(port)")
+            refuse(head, url: "\(host.contains(":") ? "[" + host + "]" : host):\(port)")
             return
         }
         exchange = LocalExchange { [unowned self] in self.intercept(host: host, port: port) }
@@ -946,12 +1112,9 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
     /// A host the rules do not route. The port is open to every local account
     /// and process, so it is never a tunnel or proxy to anywhere else.
-    private func refuse(method: String, url: String) {
-        let started = DispatchTime.now()
-        exchange = LocalExchange { [unowned self] in
+    private func refuse(_ head: HTTPRequestHead, url: String) {
+        answer(head, arrival: Arrival(), url: url, kind: .refused, rule: nil, status: 403) { [unowned self] in
             self.sendSimple(status: .forbidden, body: "this proxy serves only its rule hosts\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
-            self.proxy.log.append(RequestRecord(time: Date(), method: method, url: url, kind: .refused, rule: nil, target: nil,
-                                                status: 403, durationMilliseconds: milliseconds(since: started), failure: nil))
         }
     }
 
@@ -1018,8 +1181,14 @@ func connectAuthority(_ uri: String) -> (host: String, port: Int)? {
     return (host, port)
 }
 
-func milliseconds(since start: DispatchTime) -> Int {
-    Int((DispatchTime.now().uptimeNanoseconds &- start.uptimeNanoseconds) / 1_000_000)
+/// When a request came in: the time its record shows, and the clock its
+/// duration runs on, which a change of the Mac's time does not move. Read
+/// together and once, so every record of the request agrees.
+struct Arrival {
+    let time = Date()
+    private let clock = DispatchTime.now()
+
+    var millisecondsSince: Int { Int((DispatchTime.now().uptimeNanoseconds &- clock.uptimeNanoseconds) / 1_000_000) }
 }
 
 /// scheme://host[:port]path; the query stays out of the log.

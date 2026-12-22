@@ -13,7 +13,7 @@ let fullRule = Rule(
     keepHost: true, rewriteOrigin: true, headers: [HeaderSetting(name: "X-Debug", value: "1")],
     cors: true, cacheOff: true, responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")],
     keepResponseAddresses: true, delayMilliseconds: 1500, forcedStatus: 503,
-    forcedBody: #"{"error":"maintenance"}"#, group: "staging", methods: [.POST],
+    forcedBody: #"{"error":"maintenance"}"#, group: "staging", methods: [.POST], graphQLOperations: ["SaveOrder"],
     dropHeaders: ["X-Old"], dropResponseHeaders: ["Server"], cookies: [CookieSetting(name: "flag", value: "on")],
     dropCookies: ["tracking"], responseCookies: ["seen=1; Path=/"], dropResponseCookies: ["ads"],
     replaceRequestBody: RequestBodySetting(text: #"{"amount":1}"#))

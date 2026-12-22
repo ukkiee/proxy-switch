@@ -111,6 +111,8 @@ public struct RequestRow: Identifiable, Equatable, Sendable {
     public let id: Int
     public let time: String
     public let method: String
+    /// The GraphQL operation name, when the engine read one.
+    public let graphQL: String?
     /// The whole URL as recorded: no query, which the engine never keeps.
     public let url: String
     /// Host, with the port when there is one.
@@ -145,10 +147,13 @@ public struct RequestRow: Identifiable, Equatable, Sendable {
     /// port when there was one. No path and no scheme: a rule usually means
     /// the whole site, and one request's first path segment rarely marks
     /// the part a person wants routed; the form narrows it in one edit.
+    /// With its path when the request has a GraphQL name, which the form gets
+    /// too: a rule with names reads the bodies of every request on its
+    /// pattern, so it should be on the GraphQL address alone.
     /// nil when a rule took the request.
     public var newRulePattern: String? {
         guard ruleID == nil, !destination.followedRule, !host.isEmpty, !path.isEmpty else { return nil }
-        return host
+        return graphQL == nil ? host : host + path
     }
 }
 
@@ -210,7 +215,7 @@ public enum RequestLog {
             let (host, path) = split(url)
             rows.append(RequestRow(
                 id: record["sequence"]?.int ?? index, time: date.map { clock.string(from: $0) } ?? "-", method: record["method"]?.string ?? "",
-                url: url, host: host, path: path,
+                graphQL: record["graphqlOperation"]?.string, url: url, host: host, path: path,
                 outcome: RequestOutcome(status: status, failure: failure),
                 status: failure == nil ? status.map(String.init) ?? "-" : Copy.logFailed,
                 reason: failure.map(Copy.logFailure),

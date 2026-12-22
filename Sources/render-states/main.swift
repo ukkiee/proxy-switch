@@ -81,6 +81,32 @@ enum Fake {
              methods: [.PUT, .PATCH, .DELETE]),
     ] }
 
+    /// One GraphQL address in rules apart by operation name: one name, a
+    /// mutation answered 500, several long names and the rest.
+    static var graphQLRules: [Rule] { [
+        Rule(id: "q-1", match: .pattern("api.example.com/graphql", stripPath: false), target: .passthrough, methods: [.POST],
+             graphQLOperations: ["GetUser"], replaceResponseBody: #"{"data":{"user":{"plan":"expired"}}}"#),
+        Rule(id: "q-2", note: Language.current.text("주문 저장 실패 화면 확인", "Check the failed-order screen"),
+             match: .pattern("api.example.com/graphql", stripPath: false), target: .local(port: 3000), forcedStatus: 500,
+             graphQLOperations: ["SaveOrder", "CancelOrder", "RefundOrder"]),
+        Rule(id: "q-3", match: .pattern("api.example.com/graphql", stripPath: false), target: .remote("https://orders-staging.acme.test"),
+             delayMilliseconds: 1500, methods: [.GET, .POST],
+             graphQLOperations: ["CheckoutSummaryWithShippingOptionsAndDiscounts", "CheckoutTotals"]),
+        Rule(id: "q-4", match: .pattern("api.example.com/graphql", stripPath: false), target: .local(port: 3000)),
+    ] }
+
+    /// The widest a row gets: two methods, a long name, the real server and a replaced body.
+    static var widestGraphQLRule: Rule {
+        Rule(id: "q-5", note: Language.current.text("결제 요약 바꿔 보기", "Try another checkout summary"),
+             match: .pattern("api.example.com/graphql", stripPath: false), target: .passthrough, methods: [.GET, .POST],
+             graphQLOperations: ["CheckoutSummaryWithShippingOptionsAndDiscounts", "CheckoutTotals"], replaceResponseBody: "{}")
+    }
+
+    static var graphQLHits: RuleHitsSeen {
+        RuleHitsSeen(hits: ["q-1": RuleHit(count: 12, lastAt: hitsReadAt.addingTimeInterval(-3 * 60)),
+                            "q-3": RuleHit(count: 1_284, lastAt: hitsReadAt.addingTimeInterval(-5 * 3600))], readAt: hitsReadAt)
+    }
+
     /// One site sent to this Mac in one group and to staging in another,
     /// plus a rule in no group; the "local" group is on.
     static var groupRules: [Rule] { [
@@ -343,6 +369,11 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "04q-on-methods-hits-delay") {
         panel(Fake.status(.on, rules: Fake.methodRules + [Fake.longMethodRule])) { store in store.ruleHits = Fake.methodHits }
     },
+    // Rules on one GraphQL address, apart by name: after the methods, several
+    // as the first and a count, a long one cut so the target's end stays.
+    RenderCase(name: "04v-on-graphql") {
+        panel(Fake.status(.on, rules: Fake.graphQLRules + [Fake.widestGraphQLRule])) { store in store.ruleHits = Fake.graphQLHits }
+    },
     // A rule that replaces the target's body: the row says so after the target, as a forced status.
     RenderCase(name: "04r-on-body-replaced") {
         panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.rewriteRules))
@@ -563,6 +594,52 @@ func allCases() -> [RenderCase] { [
             store.form.methods = [.POST, .QUERY]
         }
     },
+    // The names' field, asked for in the methods menu: right under the pattern, with the keys in it.
+    RenderCase(name: "07s-add-graphql", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "api.example.com/graphql"
+            store.form.target = "localhost:3000"
+            store.askForGraphQLNames()
+        }
+    },
+    // The tallest add screen (08d) with the names' field too, one of them wrong.
+    RenderCase(name: "08s-add-advanced-graphql", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
+            store.form.target = "localhost:8080"
+            store.form.note = Language.current.text("결제 화면을 로컬에서 고칠 때", "While fixing the checkout page locally")
+            store.form.showsAdvanced = true
+            store.form.useRegex = true
+            store.form.regexHosts = "app.example.com"
+            store.form.keepHost = true
+            store.form.rewriteOrigin = true
+            store.form.cors = true
+            store.form.cacheOff = true
+            store.form.methods = [.PUT, .PATCH, .DELETE]
+            store.askForGraphQLNames()
+            store.form.graphQLNames = "GetUser, Save-Order"
+            store.formErrors.add(.graphQL, Copy.ruleProblem(.graphQLOperations(.notAllowed("Save-Order"))))
+        }
+    },
+    // The same with every field refused: at the cap, the fields scroll and the buttons stay.
+    RenderCase(name: "08t-add-overflow-graphql", height: .atCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "("
+            store.form.target = "nowhere"
+            store.form.showsAdvanced = true
+            store.form.useRegex = true
+            store.form.graphQLNames = "Get-User"
+            store.form.showsGraphQL = true
+            store.formErrors.add(.pattern, Copy.regexDoesNotCompile)
+            store.formErrors.add(.graphQL, Copy.ruleProblem(.graphQLOperations(.notAllowed("Get-User"))))
+            store.formErrors.add(.regexHosts, Copy.regexHostsEmpty)
+            store.formErrors.add(.target, Copy.targetInvalid)
+            store.formErrors.add(.general, Copy.ruleProblem(.requestBody(.noMethodSendsBody)))
+        }
+    },
     // The tallest add screen (08a) with three methods chosen: still under the cap.
     RenderCase(name: "08d-add-advanced-methods", height: .underCap) {
         panel(Fake.status(.off)) { store in
@@ -662,6 +739,10 @@ func allCases() -> [RenderCase] { [
             store.openEdit("h-1")
             store.form.showsAdvanced = true
         }
+    },
+    // A rule for some GraphQL names: their field is there from the start.
+    RenderCase(name: "09s-edit-graphql", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.graphQLRules)) { store in store.openEdit("q-2") }
     },
     // A forced status with a set body: the Advanced line names the body and its size.
     RenderCase(name: "09d-edit-forced-body", height: .underCap) {
@@ -825,6 +906,24 @@ func allCases() -> [RenderCase] { [
             store.runAddressTest()
         }
     },
+    // The answer hangs on the request's GraphQL name: a field for it comes under the lines.
+    RenderCase(name: "10s-settings-address-test-graphql") {
+        panel(Fake.status(.on, rules: Fake.graphQLRules)) { store in
+            store.openSettings()
+            store.addressTestText = "https://api.example.com/graphql"
+            store.addressTestMethod = .POST
+            store.runAddressTest()
+        }
+    },
+    RenderCase(name: "10t-settings-address-test-graphql-named") {
+        panel(Fake.status(.on, rules: Fake.graphQLRules)) { store in
+            store.openSettings()
+            store.addressTestText = "https://api.example.com/graphql"
+            store.addressTestMethod = .POST
+            store.addressTestGraphQL = "SaveOrder"
+            store.runAddressTest()
+        }
+    },
     RenderCase(name: "10b-settings-language", height: .underCap) {
         panel(Fake.status(.on)) { store in
             store.openSettings()
@@ -954,6 +1053,23 @@ func allCases() -> [RenderCase] { [
             store.navigation.push(.importPreview)
         }
     },
+    // The list the import leads to has rules for some GraphQL names below the
+    // one for the rest, which takes POST: all of the first's requests and only
+    // some of the second's. Said after the rules, whichever way the order came about.
+    RenderCase(name: "12a-import-preview-shadowed", height: .underCap) {
+        let named = Array(Fake.graphQLRules.prefix(2))
+        var rest = Fake.graphQLRules[3]
+        rest.methods = [.POST]
+        let current = [rest] + named
+        let incoming = [Rule(id: "x-1", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000))]
+        return panel(Fake.status(.off, rules: current)) { store in
+            store.openSettings()
+            guard case .success(let preview) = ImportPreview.make(data: RuleExport.export(incoming, headerValues: .include), current: current)
+            else { fatalError("the sample file does not read") }
+            store.importPreview = preview
+            store.navigation.push(.importPreview)
+        }
+    },
     // Every outcome and destination, newest first; a deleted rule and a long
     // host and rule name are cut, a failure keeps its reason on the row.
     RenderCase(name: "13-log", height: .underCap) {
@@ -1028,6 +1144,28 @@ func allCases() -> [RenderCase] { [
             store.logFeed = RequestFeed(rows: RequestLog.rows(.array(records), rules: Fake.logRules + Fake.rewriteRules,
                                                               timeZone: TimeZone(identifier: "Asia/Seoul")!))
             store.logQuery.filter = .followedRule
+            store.logExpanded = store.logRows.first?.id
+        }
+    },
+    // Requests with a GraphQL name: after the method, whole in the opened row;
+    // one whose body was too large to read a name from was sent nowhere.
+    RenderCase(name: "13s-log-graphql", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.graphQLRules)) { store in
+            let time = JSONValue.string(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_797_000_000)))
+            func record(_ more: [String: JSONValue]) -> JSONValue {
+                .object(["time": time, "method": .string("POST"), "url": .string("https://api.example.com/graphql"),
+                         "durationMilliseconds": .int(140), "failure": .null].merging(more) { _, new in new })
+            }
+            store.navigation.push(.log)
+            store.logFeed = RequestFeed(rows: RequestLog.rows(.array([
+                record(["kind": .string("undecidable"), "rule": .object(["id": .string("q-1")]), "status": .int(413),
+                        "failure": .string("graphqlBodyTooLarge")]),
+                record(["kind": .string("forward"), "rule": .object(["id": .string("q-3")]), "status": .int(200),
+                        "target": .string("https://orders-staging.acme.test"),
+                        "graphqlOperation": .string("CheckoutSummaryWithShippingOptionsAndDiscounts")]),
+                record(["kind": .string("forced"), "rule": .object(["id": .string("q-2")]), "status": .int(500),
+                        "graphqlOperation": .string("SaveOrder")]),
+            ]), rules: Fake.graphQLRules, timeZone: TimeZone(identifier: "Asia/Seoul")!))
             store.logExpanded = store.logRows.first?.id
         }
     },

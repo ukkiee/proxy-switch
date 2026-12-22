@@ -108,6 +108,7 @@ extension Rule: Codable {
     enum Keys: String, CodingKey {
         case id, name, note, enabled, source, match, target, keepHost, rewriteOrigin, headers
         case cors, cacheOff, responseHeaders, keepResponseAddresses, delayMilliseconds, forcedStatus, forcedBody, group, methods
+        case graphQLOperations = "graphqlOperations"
         case dropHeaders, dropResponseHeaders, cookies, dropCookies, responseCookies, dropResponseCookies
         case replaceRequestBody, replaceResponseBody
     }
@@ -144,6 +145,13 @@ extension Rule: Codable {
             }
             return found
         }
+        graphQLOperations = try container.decodeIfPresent([String].self, forKey: .graphQLOperations).map { names in
+            // An empty list and too long a one are left to the checks, as for the methods.
+            for (index, name) in names.enumerated() where !GraphQLOperation.isName(name) {
+                throw ConfigFileError.unknownValue(at: codingPathText(container.codingPath + [Keys.graphQLOperations]) + "[\(index)]", value: name)
+            }
+            return Set(names)
+        }
         dropHeaders = try container.decodeIfPresent([String].self, forKey: .dropHeaders) ?? []
         dropResponseHeaders = try container.decodeIfPresent([String].self, forKey: .dropResponseHeaders) ?? []
         cookies = try container.decodeIfPresent([CookieSetting].self, forKey: .cookies) ?? []
@@ -177,6 +185,7 @@ extension Rule: Codable {
         try container.encodeIfPresent(forcedBody, forKey: .forcedBody)
         try container.encodeIfPresent(group, forKey: .group)
         try container.encodeIfPresent(methods.map { $0.sorted().map(\.rawValue) }, forKey: .methods)
+        try container.encodeIfPresent(graphQLOperations.map { $0.sorted() }, forKey: .graphQLOperations)
         if !dropHeaders.isEmpty { try container.encode(dropHeaders, forKey: .dropHeaders) }
         if !dropResponseHeaders.isEmpty { try container.encode(dropResponseHeaders, forKey: .dropResponseHeaders) }
         if !cookies.isEmpty { try container.encode(cookies, forKey: .cookies) }

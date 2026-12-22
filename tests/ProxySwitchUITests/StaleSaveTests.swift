@@ -205,7 +205,6 @@ import Testing
     /// What the methods menu does.
     func choose(_ methods: Set<RuleMethod>, in panel: PanelSaves) {
         panel.store.form.methods = methods
-        panel.store.formMethodsChanged()
     }
 
     @Test func aRefusedClashStaysSaidWhileItIsThere() async throws {

@@ -9,6 +9,9 @@ public struct AddressTest: Equatable, Sendable {
     /// Asked as a CORS preflight for `method`: an OPTIONS request carrying
     /// Access-Control-Request-Method, matched by the method it asks about.
     public let preflight: Bool
+    /// The GraphQL name the request was judged by: the one asked about, or a
+    /// GET's own from its address. nil when it has none or none was given.
+    public let graphQLName: String?
     /// `decide`'s own answer for this request.
     public let decision: Decision
     /// Whether the PAC file sends this host to the proxy (`RuleBook.routes(host:)`).
@@ -40,6 +43,9 @@ public struct AddressTest: Equatable, Sendable {
         case notRouted
         /// A regex rule could not be run on the URL; the proxy refuses the request.
         case undecidable
+        /// A rule takes only some GraphQL names here and none was given: which
+        /// rule takes the request depends on the name in its body.
+        case dependsOnGraphQLName = "dependsOnGraphqlName"
     }
 
     public var verdict: Verdict {
@@ -48,6 +54,7 @@ public struct AddressTest: Equatable, Sendable {
         case .forward, .passthrough: return .taken
         case .noMatch: return .noRule
         case .undecidable: return .undecidable
+        case .needsGraphQLName: return .dependsOnGraphQLName
         }
     }
 
@@ -55,17 +62,18 @@ public struct AddressTest: Equatable, Sendable {
     public var rule: RuleRef? {
         switch decision {
         case .noMatch: nil
-        case .passthrough(let ref, _, _), .undecidable(let ref, _): ref
+        case .passthrough(let ref, _, _), .undecidable(let ref, _), .needsGraphQLName(let ref): ref
         case .forward(let forwarding): forwarding.rule
         }
     }
 
     /// Where the request is sent, as a URL: the target after any path was
     /// taken off, or the request's own address when it goes to the real server.
-    /// nil when it goes nowhere (undecidable) or no request leaves at all (a forced answer).
+    /// nil when it goes nowhere (undecidable), when that depends on its GraphQL
+    /// name, or when no request leaves at all (a forced answer).
     public var sentTo: String? {
         switch verdict {
-        case .undecidable: return nil
+        case .undecidable, .dependsOnGraphQLName: return nil
         case .notRouted, .noRule: return url.matchText
         case .taken: break
         }
@@ -89,7 +97,7 @@ public struct AddressTest: Equatable, Sendable {
         switch decision {
         case .forward(let forwarding): return forwarding.headers
         case .passthrough(_, let plan, _): return plan
-        case .noMatch, .undecidable: return nil
+        case .noMatch, .undecidable, .needsGraphQLName: return nil
         }
     }
 
@@ -104,7 +112,7 @@ public struct AddressTest: Equatable, Sendable {
         switch decision {
         case .forward(let forwarding): return forwarding.response
         case .passthrough(_, _, let response): return response
-        case .noMatch, .undecidable: return nil
+        case .noMatch, .undecidable, .needsGraphQLName: return nil
         }
     }
 
@@ -134,8 +142,11 @@ public struct AddressTest: Equatable, Sendable {
         case disabled
         /// The rule takes only these methods, and not the request's.
         case method(Set<RuleMethod>)
+        /// The rule takes only these GraphQL names, and the request has another or none.
+        case graphQL(Set<String>)
         /// A rule above it took the request first, or stopped the search
-        /// because it could not be run (`Decision.undecidable`).
+        /// because it could not be run (`Decision.undecidable`). Said of a rule
+        /// with names too while the request's is not known: no name reaches it.
         case hidden(by: RuleRef)
     }
 }
@@ -169,16 +180,24 @@ extension RuleBook {
     /// The request `method` to `url` (a preflight asking for it when
     /// `preflight`), judged by `decide` as the engine judges it, with the
     /// PAC answer for its host and the rules that matched but did not take it.
-    public func test(_ url: RequestURL, method: RuleMethod, preflight: Bool = false) -> AddressTest {
+    /// `graphQL`: the operation name the request would carry. Without one a
+    /// GET is read as the engine reads it, from its address; any other
+    /// request's is left open rather than guessed.
+    public func test(_ url: RequestURL, method: RuleMethod, preflight: Bool = false, graphQL given: String? = nil) -> AddressTest {
         let headers = preflight ? [HTTPHeaderField(name: "Access-Control-Request-Method", value: method.rawValue)] : []
         let sent = preflight ? RuleMethod.OPTIONS.rawValue : method.rawValue
-        let decision = decide(url, method: sent, headers: headers)
+        let asked = given.map(GraphQLRequestName.named)
+            ?? (GraphQLOperation.isInAddress(method: sent) ? .read(inAddress: url) : .unread)
+        let decision = decide(url, method: sent, headers: headers, graphQL: asked)
         let matching = Self.matchingMethod(sent, headers: headers)
+        let name = Self.matchingName(asked, url: url, method: sent, headers: headers)
         let chosen: RuleRef? = switch decision {
         case .noMatch: nil
-        case .passthrough(let ref, _, _), .undecidable(let ref, _): ref
+        case .passthrough(let ref, _, _), .undecidable(let ref, _), .needsGraphQLName(let ref): ref
         case .forward(let forwarding): forwarding.rule
         }
+        var isOpen = false
+        if case .needsGraphQLName = decision { isOpen = true }
         var passedOver: [AddressTest.PassedOver] = []
         for rule in compiled where rule.index != chosen?.index {
             guard case .match = rule.matcher.match(url) else { continue }
@@ -188,10 +207,15 @@ extension RuleBook {
                 reason = .disabled
             } else if let methods = rule.rule.methods, !methods.contains(where: { $0.rawValue == matching }) {
                 reason = .method(methods)
+            } else if isOpen {
+                // Below a rule the name decides on: it may yet be this one's.
+                continue
+            } else if let names = rule.rule.graphQLOperations, name.rulesOut(names) {
+                reason = .graphQL(names)
             } else if let chosen, chosen.index < rule.index {
                 reason = .hidden(by: chosen)
             } else {
-                // Above the chosen rule, on and taking the method: decide saw
+                // Above the chosen rule, on and taking the method and the name: decide saw
                 // it miss, and a match that missed once misses again. Not reached.
                 continue
             }
@@ -205,7 +229,7 @@ extension RuleBook {
             answers = AddressTest.Answers(ruleHostPage: forwarding.answer(method: sent, requestHeaders: allowed),
                                           otherPage: forwarding.answer(method: sent, requestHeaders: headers))
         }
-        return AddressTest(url: url, method: method, preflight: preflight, decision: decision, routed: routes(host: url.host),
+        return AddressTest(url: url, method: method, preflight: preflight, graphQLName: name.name, decision: decision, routed: routes(host: url.host),
                            passedOver: passedOver, answers: answers)
     }
 }

@@ -75,9 +75,8 @@ public struct ResponsePlan: Equatable, Sendable {
     /// OPTIONS with Origin and Access-Control-Request-Method) from an allowed
     /// origin. nil when this is not one, and the target answers it.
     public func preflightAnswer(method: String, requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField]? {
-        guard method == "OPTIONS", let cors, let origin = cors.allowedOrigin(in: requestHeaders),
-              let wanted = Self.single("access-control-request-method", in: requestHeaders),
-              RuleBook.isToken(wanted)
+        guard let cors, let origin = cors.allowedOrigin(in: requestHeaders),
+              let wanted = RuleBook.preflightMethod(method, headers: requestHeaders)
         else { return nil }
         var out = [
             HTTPHeaderField(name: "Access-Control-Allow-Origin", value: origin),
@@ -194,13 +193,6 @@ public struct ResponsePlan: Equatable, Sendable {
             .flatMap { $0.value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() } }
         if !varied.contains("*"), !varied.contains("origin") { out.append(HTTPHeaderField(name: "Vary", value: "Origin")) }
         return out
-    }
-
-    private static func single(_ name: String, in headers: [HTTPHeaderField]) -> String? {
-        let values = headers.filter { $0.name.lowercased() == name }
-        guard values.count == 1 else { return nil }
-        let value = values[0].value.trimmingCharacters(in: .whitespaces)
-        return value.isEmpty ? nil : value
     }
 }
 
