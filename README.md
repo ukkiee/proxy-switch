@@ -47,6 +47,8 @@ The menu next to Pattern limits the rule to the methods you pick, such as POST o
 
 "Add rule" opens a menu with two starting points. "Change target server" sends matching requests to another server. "Modify request and response" keeps them going to the original server and shows Request and Response tabs right under Target, each with headers, cookies and a body to change. Either one saves the same kind of rule: a rule that goes to another server can change requests and responses too, from the "Modify request and response" row on its screen.
 
+![Modify request and response](docs/images/rewrite.png)
+
 Under Advanced, "Allow CORS" adds CORS headers to responses so the browser doesn't block requests from pages on another origin. It allows only requests from the sites in your rules and from localhost. Turn on "Disable caching" when your changes don't show up. It can't clear files the browser saved before you turned it on, so hard-reload once. Neither option applies to rules set to "Original".
 
 Rules that send to another server point redirects aimed at the target back to your site, and fix cookies the browser would otherwise drop. A cookie set this way stays on the site after you turn the rule off, and can replace the live site's cookie of the same name. To leave addresses as the target sent them, add `--keep-addresses` with `pxs`.
