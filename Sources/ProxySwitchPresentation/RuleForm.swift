@@ -88,12 +88,17 @@ public struct RuleForm: Equatable, Sendable {
     public var cors = false
     public var cacheOff = false
     /// The request and response editor's two sides: headers, cookies and bodies.
-    public var request = MessageRewrite()
+    public var request = MessageRewrite() {
+        // However the type came to be a form's, by the menu or in a header row.
+        didSet { if request.hasFormBody, !oldValue.hasFormBody { request.settleBodyEditor() } }
+    }
     public var response = MessageRewrite()
     /// Where the editor sits, fixed when the form opens so it does not move while typing.
     public var rewriteLayout = RewriteLayout.separate
     /// The editor's tab.
-    public var rewriteTab = MessageSide.request
+    public var rewriteTab = MessageSide.request {
+        didSet { if rewriteTab != oldValue { settleBodyEditor() } }
+    }
     /// Set with pxs: the panel only says it is on and keeps it while the
     /// target kind applies it.
     public var keepResponseAddresses = false
@@ -147,15 +152,11 @@ public struct RuleForm: Equatable, Sendable {
         case .regex(let source, let hosts, let prefix):
             pattern = source
             useRegex = true
-            regexHosts = hosts.joined(separator: ", ")
+            regexHosts = Self.text(ofHosts: hosts)
             stripPrefix = prefix ?? ""
         }
         targetMode = TargetMode(rule.target)
-        target = switch rule.target {
-        case .local(let port): "localhost:\(port)"
-        case .remote(let origin): origin
-        case .passthrough: ""
-        }
+        target = Self.text(of: rule.target)
         keepHost = rule.keepHost
         rewriteOrigin = rule.rewriteOrigin
         cors = rule.cors
@@ -175,7 +176,18 @@ public struct RuleForm: Equatable, Sendable {
         note = rule.note ?? ""
         enabled = rule.enabled
         showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) }
+        settleBodyEditor()
     }
+
+    private static func text(of target: RuleTarget) -> String {
+        switch target {
+        case .local(let port): "localhost:\(port)"
+        case .remote(let origin): origin
+        case .passthrough: ""
+        }
+    }
+
+    private static func text(ofHosts hosts: [String]) -> String { hosts.joined(separator: ", ") }
 
     /// The methods menu's choice: `method` in or out; none left is every method.
     public mutating func toggle(_ method: RuleMethod) {
@@ -229,11 +241,27 @@ public struct RuleForm: Equatable, Sendable {
 
     /// The target a save writes: the real server for that choice, else the
     /// field read as `RuleEdits.target` reads it, nil when it does not read.
+    /// A choice and a field left as opened are the opened rule's own target: a
+    /// hand-written file may spell one that the same text reads as another.
     public var readTarget: RuleTarget? {
+        if let base, targetMode == TargetMode(base.target), target.sameBytes(as: Self.text(of: base.target)) { return base.target }
         switch targetMode {
         case .passthrough: return .passthrough
         case .server: return try? RuleEdits.target(target.trimmingCharacters(in: .whitespaces))
         }
+    }
+
+    /// The note a save writes: the opened rule's own while its text was left as
+    /// opened, since reading it takes off the spaces a hand-written file may give it.
+    var readNote: String? {
+        let opened = base?.note
+        return note.sameBytes(as: opened ?? "") ? opened : RuleBook.normalizedNote(note)
+    }
+
+    /// The regex's hosts a save writes, the opened rule's own as with `readNote`.
+    var readHosts: [String] {
+        if case .regex(_, let opened, _)? = base?.match, regexHosts.sameBytes(as: Self.text(ofHosts: opened)) { return opened }
+        return regexHosts.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
     }
 
     /// Whether a text field shown for `old` is gone for this form, by a tab,
@@ -245,6 +273,7 @@ public struct RuleForm: Equatable, Sendable {
         }
         return rewriteTab != old.rewriteTab || targetMode != old.targetMode || useRegex != old.useRegex
             || request.body.replaces != old.request.body.replaces || response.body.replaces != old.response.body.replaces
+            || MessageSide.allCases.contains { editsBodyAsFields($0) != old.editsBodyAsFields($0) }
             || actions(self) != actions(old)
     }
 
@@ -392,15 +421,14 @@ public enum RuleFormCheck {
             let match: RuleMatch
             let stripping = stripping && (mode.uses(.stripPath) || kept != nil)
             if form.useRegex {
-                let hosts = form.regexHosts.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
-                match = .regex(form.pattern, hosts: hosts, stripPrefix: stripping && !form.stripPrefix.isEmpty ? form.stripPrefix : nil)
+                match = .regex(form.pattern, hosts: form.readHosts, stripPrefix: stripping && !form.stripPrefix.isEmpty ? form.stripPrefix : nil)
             } else {
                 match = .pattern(form.pattern, stripPath: stripping && form.strip)
             }
             var rule = form.base ?? Rule(id: id, match: match, target: written)
             rule.id = id
             rule.name = form.name
-            rule.note = RuleBook.normalizedNote(form.note)
+            rule.note = form.readNote
             rule.enabled = form.enabled
             rule.source = source
             rule.match = match

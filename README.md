@@ -106,7 +106,7 @@ pxs map account.example.com/api/me passthrough --replace-response-body '{"plan":
 pxs map app.example.com passthrough --response-cookie 'beta=1; Path=/'                         # turn a feature flag on
 ```
 
-The panel edits all of these under "Modify request and response": a header is set or removed, a cookie set or removed (a response cookie's value takes its attributes, such as `on; Path=/; Max-Age=3600`), and a body is kept or replaced whole, saved exactly as typed. `pxs rules set` removes each with its `--no-` option, such as `--no-cookies` or `--no-replace-request-body`. A forced status, a forced body, a delay, kept addresses, a name and a group are set only with `pxs`.
+The panel edits all of these under "Modify request and response": a header is set or removed, a cookie set or removed (a response cookie's value takes its attributes, such as `on; Path=/; Max-Age=3600`), and a body is kept or replaced whole, saved exactly as typed. Pick the body's format (JSON, Text, HTML, XML, JavaScript, and x-www-form-urlencoded for requests) and the Content-Type header follows; "Auto" sends it as JSON or plain text by what is in it. JSON can be formatted, and a broken line is marked without stopping the save. Brackets, quotes and tags close themselves as you type, and new lines are indented. The Content-Type you pick for a request goes on every method the rule matches, so narrow the methods if the rule also catches a DELETE with a body. `pxs rules set` removes each with its `--no-` option, such as `--no-cookies` or `--no-replace-request-body`. A forced status, a forced body, a delay, kept addresses, a name and a group are set only with `pxs`.
 
 ```sh
 pxs ports                                   # ports your dev servers are listening on

@@ -18,8 +18,8 @@ import Testing
         let store = PanelStore(situation: AppSituation(status: ControllerStatus(power: .off, rules: [original, writes]), certificate: nil))
         store.form = RuleForm(duplicating: original)
         store.form.methods = [.POST]
-        store.formFailure = "refused"
-        store.formFailureClash = clash
+        store.formRefusal = FormRefusal(save: .add(original, duplicate: true),
+                                        error: ControlError(clash == nil ? .settingsWriteFailed : .ruleConflict, "refused", matchClash: clash))
         return store
     }
 
@@ -28,18 +28,17 @@ import Testing
         cleared.form.methods = [.PUT]
         cleared.formMethodsChanged()
         #expect(cleared.formFailure == nil)
-        #expect(cleared.formFailureClash == nil)
 
         let still = store(failure: .sameGroup(onAPI("w", [.POST])))
         still.form.methods = [.POST, .PUT]
         still.formMethodsChanged()
-        #expect(still.formFailure == "refused")
+        #expect(still.formFailure == Copy.matchClash(.sameGroup(onAPI("w", [.POST]))))
     }
 
     @Test func anotherFailureStaysThroughAMethodChange() {
         let other = store(failure: nil)
         other.form.methods = [.PUT]
         other.formMethodsChanged()
-        #expect(other.formFailure == "refused")
+        #expect(other.formFailure == Copy.failure(ControlError(.settingsWriteFailed, "refused")))
     }
 }

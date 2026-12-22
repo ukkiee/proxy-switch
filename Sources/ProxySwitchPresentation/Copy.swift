@@ -75,7 +75,45 @@ public enum Copy {
                      "The network settings command didn’t finish, so the proxy stayed off, and some network settings weren’t restored")
                 + remainingSuffix(restore) + ". " + restoreAction
         }
-        return error.matchClash.map(matchClash) ?? error.bodyTotal.map(bodyTotal) ?? failure(error.kind)
+        return error.matchClash.map(matchClash) ?? error.bodyTotal.map(bodyTotal) ?? error.staleEdit.map(staleEdit) ?? failure(error.kind)
+    }
+
+    /// What changed elsewhere under an open edit screen, and what saving again does.
+    static func staleEdit(_ edit: StaleEdit) -> String {
+        let names = edit.values.map(ruleValue).joined(separator: ", ")
+        guard !names.isEmpty else {
+            return t("편집하는 사이에 다른 곳에서 이 규칙이 바뀌어서 저장하지 않았어요. 다시 저장하면 폼의 값으로 덮어써요",
+                     "Not saved. This rule changed elsewhere while you were editing. Save again to replace it with this form")
+        }
+        return t("편집하는 사이에 다른 곳에서 바뀐 값이 있어서 저장하지 않았어요: \(names). 다시 저장하면 폼의 값으로 덮어써요",
+                 "Not saved. Changed elsewhere while you were editing: \(names). Save again to replace the rule with this form")
+    }
+
+    static func ruleValue(_ value: RuleValue) -> String {
+        switch value {
+        case .match: t("패턴(경로 떼기 포함)", "pattern (with its path stripping)")
+        case .target: t("대상", "target")
+        case .methods: t("메서드", "methods")
+        case .note: t("메모", "note")
+        case .keepHost: t("Host 헤더 유지", "original Host header")
+        case .rewriteOrigin: t("Origin·Referer 바꾸기", "Origin and Referer rewrite")
+        case .cors: t("CORS 허용", "CORS")
+        case .cacheOff: t("캐시 끄기", "caching")
+        case .headers: t("요청 헤더", "request headers")
+        case .dropHeaders: t("없앨 요청 헤더", "removed request headers")
+        case .cookies: t("요청 쿠키", "request cookies")
+        case .dropCookies: t("없앨 요청 쿠키", "removed request cookies")
+        case .replaceRequestBody: t("요청 본문", "request body")
+        case .responseHeaders: t("응답 헤더", "response headers")
+        case .dropResponseHeaders: t("없앨 응답 헤더", "removed response headers")
+        case .responseCookies: t("응답 쿠키", "response cookies")
+        case .dropResponseCookies: t("없앨 응답 쿠키", "removed response cookies")
+        case .replaceResponseBody: t("응답 본문", "response body")
+        case .keepResponseAddresses: t("응답 주소 유지", "kept response addresses")
+        case .delayMilliseconds: t("응답 지연", "response delay")
+        case .forcedStatus: t("강제 상태 코드", "forced status")
+        case .forcedBody: t("강제 응답 본문", "forced response body")
+        }
     }
 
     /// The Controller's total judgment and the form's, in the same words.
@@ -400,6 +438,18 @@ public enum Copy {
         guard !active.isEmpty else { return nil }
         return active.map { $0.state == .partial ? t("\($0.name)(일부)", "\($0.name) (partly)") : $0.name }.joined(separator: ", ")
     }
+    /// A save was refused while the person was on another screen. `reason` is a sentence of its own.
+    public static func keptForm(pattern: String, reason: String) -> String {
+        let shown = elided(pattern.trimmingCharacters(in: .whitespaces))
+        return t("규칙을 저장하지 못했어요\n\(shown)\n\(reason)", "A rule wasn’t saved\n\(shown)\n\(reason)")
+    }
+    /// A text of the person's own inside a line of ours, its middle left out when long.
+    static func elided(_ text: String) -> String {
+        text.count > 40 ? text.prefix(24) + "…" + text.suffix(12) : text
+    }
+    public static var keptFormReopen: String { t("다시 열기", "Reopen") }
+    public static var keptFormDismiss: String { t("알림 지우기", "Dismiss") }
+    public static var keptFormDismissHelp: String { t("알림과 함께 입력한 내용도 지워요", "Also discards what you typed") }
     public static var passthroughTarget: String { t("실서버 유지", "Original server") }
     public static var recentRequests: String { t("최근 요청", "Recent requests") }
     public static var settings: String { t("설정", "Settings") }
@@ -656,6 +706,79 @@ public enum Copy {
     }
     public static func bodyTextLabel(_ side: MessageSide) -> String {
         side == .request ? t("바꿀 요청 본문", "Replacement request body") : t("바꿀 응답 본문", "Replacement response body")
+    }
+    /// The formats' names are the same in both languages.
+    public static func bodyFormat(_ format: BodyFormat) -> String {
+        switch format {
+        case .json: "JSON"
+        case .text: "Text"
+        case .html: "HTML"
+        case .xml: "XML"
+        case .javaScript: "JavaScript"
+        case .form: "x-www-form-urlencoded"
+        }
+    }
+    /// "자동 · JSON": `sent` is what the engine sends the body as; nil while there is no body yet.
+    public static func bodyAutomatic(_ sent: BodyFormat?) -> String {
+        let automatic = t("자동", "Auto")
+        return sent.map { "\(automatic) · \(bodyFormat($0))" } ?? automatic
+    }
+    /// A Content-Type the menu does not know, as it is written, its middle
+    /// left out when long.
+    public static func bodyOtherType(_ value: String) -> String {
+        value.allSatisfy(\.isWhitespace) ? t("값 없음", "No value") : elided(value)
+    }
+    public static func bodyFormatLabel(_ side: MessageSide) -> String {
+        side == .request ? t("요청 본문 형식", "Request body type") : t("응답 본문 형식", "Response body type")
+    }
+    public static var bodyFormatHelp: String { t("고르면 Content-Type 헤더도 함께 맞춰요", "Also sets the Content-Type header") }
+    public static var bodyIndent: String { t("정렬", "Format") }
+    public static var bodyIndentHelp: String {
+        t("JSON 들여쓰기만 맞춰요. 키 순서와 값은 그대로예요", "Lays out the JSON. Key order and values stay as they are")
+    }
+    /// The format button left the text alone: laid out, it would be `bytes` long.
+    public static func bodyIndentOverLimit(bytes: Int) -> String {
+        let over = (bytes - RuleBook.forcedBodyLimit).formatted(.number.locale(Locale(identifier: "en_US")))
+        return t("정렬하면 본문이 한도 \(bodySize(RuleBook.forcedBodyLimit))를 \(over)바이트 넘어서 그대로 뒀어요",
+                 "Left as it is: formatted, it would be \(over) bytes over the \(bodySize(RuleBook.forcedBodyLimit)) limit")
+    }
+    public static var bodyEnlarge: String { t("크게 보기", "Enlarge") }
+    public static func bodyEnlargeLabel(_ side: MessageSide) -> String {
+        side == .request ? t("요청 본문 크게 보기", "Enlarge the request body") : t("응답 본문 크게 보기", "Enlarge the response body")
+    }
+    /// What is wrong with a JSON body, then how it goes out all the same. A
+    /// long type is cut: `jsonProblemHelp` has it whole.
+    public static func jsonProblem(_ problem: JSONProblem, sentType: String) -> String {
+        let what = switch problem {
+        case .line(let line): t("\(line)번째 줄부터 JSON으로 읽을 수 없어요.", "This stops being JSON at line \(line).")
+        case .endsEarly: t("JSON이 끝나기 전에 글이 끝나요.", "The text ends before the JSON does.")
+        case .trailingComma(let line): t("\(line)번째 줄에 끝 쉼표가 있어요.", "There’s a trailing comma on line \(line).")
+        case .sentAsText: t("JSON 문법은 맞지만 앱이 JSON으로 다루지 못하는 값이 있어요.", "This is valid JSON, but it holds a value the app can’t handle as JSON.")
+        }
+        // As the engine compares: the type alone, its parameters aside.
+        let type = elided(String(sentType.prefix { $0 != ";" }))
+        if case .trailingComma = problem, BodyFormat(contentType: sentType) == .json {
+            return what + " " + t("\(type) 형식으로 나가지만 브라우저는 읽지 못해요", "It goes out as \(type), but browsers can’t read it")
+        }
+        return what + " " + t("이대로 저장하면 \(type) 형식으로 나가요", "Saved as is, it goes out as \(type)")
+    }
+    /// The whole type under the pointer, where the line above cuts it.
+    public static func jsonProblemHelp(sentType: String) -> String { "Content-Type: " + sentType }
+    /// Why a form body is edited as text rather than as rows.
+    public static var formBodyAsText: String {
+        t("항목이 \(RewriteBody.fieldLimit)개를 넘거나 본문이 너무 길면 글로 고쳐요",
+          "Over \(RewriteBody.fieldLimit) fields, or too long a body, is edited as text")
+    }
+    public static var addFieldAtLimit: String {
+        t("칸으로는 항목을 \(RewriteBody.fieldLimit)개까지 고쳐요. 더 넣으려면 크게 보기에서 글로 적어 주세요",
+          "Rows go up to \(RewriteBody.fieldLimit) fields. To add more, type them as text in Enlarge")
+    }
+    public static var addField: String { t("항목 추가", "Add field") }
+    public static func fieldNameLabel(_ row: Int) -> String { t("본문 항목 \(row) 이름", "Name of body field \(row)") }
+    public static func fieldValueLabel(_ row: Int) -> String { t("본문 항목 \(row) 값", "Value of body field \(row)") }
+    public static func fieldDeleteRow(_ row: Int, name: String) -> String {
+        let named = name.isEmpty ? "" : " (\(name))"
+        return t("본문 항목 \(row)\(named) 줄 삭제", "Delete body field \(row)\(named)")
     }
     /// "12바이트 / 64KB": the body's size against `RuleBook.forcedBodyLimit`.
     /// Over it, how many bytes too many to the byte: the sizes are rounded, so

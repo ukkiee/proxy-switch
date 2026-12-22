@@ -308,8 +308,14 @@ public struct RuleBook: Sendable {
     /// left as text: as a made-up API answer it is more often a message than a
     /// JSON value. application/json has no charset parameter (RFC 8259 11).
     public static func defaultContentType(forBody body: String) -> String {
-        if (try? JSONSerialization.jsonObject(with: Data(body.utf8))) != nil { return "application/json" }
+        if parsesAsJSON(body) { return "application/json" }
         return "text/plain; charset=utf-8"
+    }
+
+    /// Whether `body` parses as a JSON object or array, or with
+    /// `bareValues` as any JSON value, by the parser `defaultContentType` uses.
+    public static func parsesAsJSON(_ body: String, bareValues: Bool = false) -> Bool {
+        (try? JSONSerialization.jsonObject(with: Data(body.utf8), options: bareValues ? .fragmentsAllowed : [])) != nil
     }
 
     /// What cache off takes out of a response, before it adds Cache-Control: no-store.

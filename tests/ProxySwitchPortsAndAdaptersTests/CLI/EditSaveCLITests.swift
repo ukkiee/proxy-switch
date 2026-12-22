@@ -26,7 +26,14 @@ extension CLIRunTests {
         try #require(await PXSCLI.run(["rules", "copy", "d", "app.example.com/b"], environment: environment(rig, output: Output())) == 0)
         let before = try storedRules(rig)
 
-        let result = await rig.controller.replace(id: "r", with: edited, opened: opened)
+        // The method set meanwhile is told first; the save over it is still judged.
+        let told = await rig.controller.replace(id: "r", with: edited, opened: opened)
+        guard case .failure(let first) = told else {
+            Issue.record("the edit was saved")
+            return
+        }
+        #expect((first.staleEdit == nil) == deleted)
+        let result = await rig.controller.replace(id: "r", with: edited, opened: opened, told: first.staleEdit?.now)
         guard case .failure(let error) = result else {
             Issue.record("the edit was saved")
             return

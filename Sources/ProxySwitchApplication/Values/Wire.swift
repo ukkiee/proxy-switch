@@ -122,6 +122,9 @@ public struct ControlError: Error, Equatable, Sendable, Codable {
     /// Set when the refusal is the body total (`Controller.totalError`), as
     /// `matchClash` is for its own: for an in-process caller, not on the wire.
     public let bodyTotal: BodyTotal?
+    /// Set when the refusal is an edit of a rule that changed elsewhere since
+    /// it was opened (`Controller.replace`): for an in-process caller, not on the wire.
+    public let staleEdit: StaleEdit?
 
     /// Whose bodies add up to more than `RuleBook.forcedBodyTotalLimit`.
     public enum BodyTotal: Equatable, Sendable {
@@ -135,12 +138,13 @@ public struct ControlError: Error, Equatable, Sendable, Codable {
     }
 
     public init(_ kind: ControlErrorKind, _ message: String, detail: JSONValue? = nil, matchClash: MatchClash? = nil,
-                bodyTotal: BodyTotal? = nil) {
+                bodyTotal: BodyTotal? = nil, staleEdit: StaleEdit? = nil) {
         self.kind = kind
         self.message = message
         self.detail = detail
         self.matchClash = matchClash
         self.bodyTotal = bodyTotal
+        self.staleEdit = staleEdit
     }
 
     public init(from decoder: any Decoder) throws {
@@ -150,5 +154,6 @@ public struct ControlError: Error, Equatable, Sendable, Codable {
         detail = try container.decodeIfPresent(JSONValue.self, forKey: .detail)
         matchClash = nil
         bodyTotal = nil
+        staleEdit = nil
     }
 }

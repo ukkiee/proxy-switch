@@ -106,7 +106,7 @@ pxs map account.example.com/api/me passthrough --replace-response-body '{"plan":
 pxs map app.example.com passthrough --response-cookie 'beta=1; Path=/'                         # 기능 플래그 켜기
 ```
 
-패널에서는 "요청·응답 수정"에서 모두 고칩니다. 헤더는 바꾸기와 지우기, 쿠키는 넣기와 빼기를 고르고(응답 쿠키의 값 칸에는 `on; Path=/; Max-Age=3600` 처럼 속성까지 씁니다), 본문은 그대로 두거나 통째로 바꿉니다. 본문은 친 그대로 저장됩니다. `pxs rules set` 은 `--no-cookies`, `--no-replace-request-body` 처럼 옵션마다 `--no-` 로 지웁니다. 상태 코드 강제, 강제 본문, 지연, 주소 그대로 두기, 이름, 묶음은 `pxs` 로만 정합니다.
+패널에서는 "요청·응답 수정"에서 모두 고칩니다. 헤더는 바꾸기와 지우기, 쿠키는 넣기와 빼기를 고르고(응답 쿠키의 값 칸에는 `on; Path=/; Max-Age=3600` 처럼 속성까지 씁니다), 본문은 그대로 두거나 통째로 바꿉니다. 본문은 친 그대로 저장됩니다. 본문 형식(JSON, Text, HTML, XML, JavaScript, 요청에는 x-www-form-urlencoded)을 고르면 Content-Type 헤더도 맞춰지고, "자동"이면 내용에 따라 JSON 이나 일반 텍스트로 나갑니다. JSON 은 정렬할 수 있고, 잘못된 줄은 표시만 하고 저장은 막지 않습니다. 괄호와 따옴표, 태그는 치면 짝이 함께 들어가고 들여쓰기도 맞춰집니다. 요청에서 고른 형식의 Content-Type 은 규칙에 걸린 모든 메서드의 요청에 붙으므로, 본문을 담은 DELETE 도 받는 규칙이면 메서드를 좁혀 쓰세요. `pxs rules set` 은 `--no-cookies`, `--no-replace-request-body` 처럼 옵션마다 `--no-` 로 지웁니다. 상태 코드 강제, 강제 본문, 지연, 주소 그대로 두기, 이름, 묶음은 `pxs` 로만 정합니다.
 
 ```sh
 pxs ports                                   # 개발 서버가 열어 둔 포트 보기

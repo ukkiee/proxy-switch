@@ -54,21 +54,44 @@ final class EditorWindow {
     }
     func field(holding text: String) -> NSTextField? { fields.first { $0.stringValue == text } }
 
-    /// The accessibility names of the buttons on screen.
-    var buttonNames: Set<String> {
+    private var buttons: [(name: String, element: NSObject)] { spoken(.button, by: "accessibilityLabel") }
+    /// The lines of text on screen, as VoiceOver reads them.
+    var texts: [String] { spoken(.staticText, by: "accessibilityValue").map(\.name) + spoken(.staticText, by: "accessibilityLabel").map(\.name) }
+
+    /// What the elements on screen say they hold, a menu's choice included.
+    var values: [String] { spoken(nil, by: "accessibilityValue").map(\.name) }
+
+    /// The elements of `role`, or of any, on screen as VoiceOver finds them, with what `key` says.
+    private func spoken(_ role: NSAccessibility.Role?, by key: String) -> [(name: String, element: NSObject)] {
         // SwiftUI builds its accessibility tree only once a client has asked
         // the app for it, as VoiceOver does with this attribute.
         NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")
         hosting.layoutSubtreeIfNeeded()
         // SwiftUI's elements answer the accessibility methods without
         // declaring NSAccessibilityProtocol, so they are read by key.
-        func names(_ element: NSObject) -> [String] {
-            let role = element.value(forKey: "accessibilityRole") as? String
-            let own = role == NSAccessibility.Role.button.rawValue ? element.value(forKey: "accessibilityLabel") as? String : nil
+        func found(_ element: NSObject) -> [(name: String, element: NSObject)] {
+            let isWanted = role == nil || element.value(forKey: "accessibilityRole") as? String == role?.rawValue
+            let own = isWanted ? element.value(forKey: key) as? String : nil
             let children = element.value(forKey: "accessibilityChildren") as? [NSObject] ?? []
-            return (own.map { [$0] } ?? []) + children.flatMap(names)
+            return (own.map { [($0, element)] } ?? []) + children.flatMap(found)
         }
-        return Set(names(hosting))
+        return found(hosting)
+    }
+
+    /// The accessibility names of the buttons on screen.
+    var buttonNames: Set<String> { Set(buttons.map(\.name)) }
+
+    /// Presses the button as VoiceOver does; false when there is none.
+    func press(_ name: String) -> Bool {
+        guard let button = buttons.first(where: { $0.name == name })?.element else { return false }
+        _ = button.perform(NSSelectorFromString("accessibilityPerformPress"))
+        return true
+    }
+
+    /// Draws everything on screen into a picture nobody keeps.
+    func draw() {
+        guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
     }
 
     @discardableResult
@@ -78,9 +101,13 @@ final class EditorWindow {
     /// Return as the window hands it out before the first responder sees it:
     /// true when the default button took it.
     @discardableResult
-    func pressReturn() -> Bool {
-        let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                   context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+    func pressReturn() -> Bool { pressShortcut("\r", keyCode: 36, []) }
+
+    /// A shortcut on its way through the window; true when something on screen took it.
+    @discardableResult
+    func pressShortcut(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags) -> Bool {
+        let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                                   context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
         return window.performKeyEquivalent(with: key)
     }
 }

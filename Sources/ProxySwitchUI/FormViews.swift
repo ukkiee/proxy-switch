@@ -9,6 +9,7 @@ import ProxySwitchPresentation
 enum FormSpot: Hashable {
     case error(FormField)
     case rewriteRow(RewriteRow.ID)
+    case bodyField(BodyField.ID)
     case rewriteTabs
     case formErrors
 }

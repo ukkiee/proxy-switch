@@ -51,9 +51,25 @@ public struct RewriteRow: Equatable, Identifiable, Sendable {
 public struct RewriteBody: Equatable, Sendable {
     public var replaces = false
     /// Kept while "keep" is chosen.
-    public var text = ""
+    @ByteText public var text = "" {
+        didSet {
+            guard !oldValue.sameBytes(as: text) else { return }
+            fieldPieces = nil
+            reading += 1
+        }
+    }
     /// An export left the request body's text out. Saved as left out while nothing is typed.
     public var textMissing = false
+    /// Whether a form body is edited as rows (`MessageRewrite.settleBodyEditor`).
+    var editsAsFields = false
+    /// See `MessageRewrite.setReplacesBody`.
+    var typeAside: SetAsideType?
+    /// The rows as edited, for this very text; nil until one is (`fields`).
+    var fieldPieces: [FieldPiece]?
+    /// Counts the texts read as rows and the rows added, for `BodyField.ID`.
+    var reading = 0
+    /// Counts the writes through a row.
+    var edits = 0
 
     public init(replaces: Bool = false, text: String = "", textMissing: Bool = false) {
         self.replaces = replaces

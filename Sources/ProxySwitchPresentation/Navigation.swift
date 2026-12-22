@@ -8,6 +8,8 @@ public enum PanelScreen: Hashable, Sendable {
     /// Over the add or edit screen: its request and response editor. Going
     /// back keeps what was typed; the form below saves it.
     case rewrites
+    /// Over the screen the editor is on: the shown tab's body, as tall as the panel.
+    case bodyEditor
     case settings
     case importPreview
     case log
@@ -25,12 +27,12 @@ public struct PanelNavigation: Equatable, Sendable {
     public var screen: PanelScreen { stack.last ?? .main }
 
     /// The add or edit screen in the stack: the top one, or the one under
-    /// the editor's own screen. nil when no rule form is open.
+    /// the editor's own screens. nil when no rule form is open.
     public var formScreen: PanelScreen? {
         stack.last { screen in
             switch screen {
             case .add, .edit: true
-            case .main, .rewrites, .settings, .importPreview, .log, .phone: false
+            case .main, .rewrites, .bodyEditor, .settings, .importPreview, .log, .phone: false
             }
         }
     }
@@ -65,13 +67,33 @@ public struct PanelNavigation: Equatable, Sendable {
         return true
     }
 
-    /// The panel closed: a rule form stays, so the next opening carries on
-    /// with what was typed; any other screen goes back to the main one.
-    public mutating func panelClosed() {
-        switch screen {
-        case .add, .edit, .rewrites: break
-        case .main, .settings, .importPreview, .log, .phone: reset()
+    /// The place of the top screen of a rule form, the editor's own screens included.
+    private var formTop: Int? {
+        stack.lastIndex { screen in
+            switch screen {
+            case .add, .edit, .rewrites, .bodyEditor: true
+            case .main, .settings, .importPreview, .log, .phone: false
+            }
         }
+    }
+
+    /// The panel closed: a rule form stays, so the next opening carries on
+    /// with what was typed, and what was opened over it goes; with no form,
+    /// any screen goes back to the main one.
+    public mutating func panelClosed() {
+        guard let formTop else { return reset() }
+        guard formTop < stack.count - 1 else { return }
+        isForward = false
+        stack.removeSubrange((formTop + 1)...)
+    }
+
+    /// To `screen` from outside the panel: over an open rule form, so going
+    /// back finds what was typed there; else as `reset(to:)`.
+    public mutating func jump(to screen: PanelScreen) {
+        guard let formTop else { return reset(to: screen) }
+        guard screen != self.screen else { return }
+        isForward = !stack.contains(screen)
+        stack = stack[...formTop] + [screen]
     }
 
     /// Straight to one screen with only the main screen under it.

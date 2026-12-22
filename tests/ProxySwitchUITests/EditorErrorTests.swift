@@ -34,7 +34,8 @@ import Testing
             #expect(window.store.navigation.screen == (underTarget ? .add : .rewrites))
             if !underTarget { window.store.back() }
         }
-        window.store.saveRefused("refused", clash: nil)
+        window.store.show(FormRefusal(save: .add(Rule(id: "r", match: .pattern("app.example.com", stripPath: false), target: .local(port: 3000)), duplicate: false),
+                                       error: ControlError(.settingsWriteFailed, "refused")))
         #expect(window.store.refusedSaves == 3)
     }
 
