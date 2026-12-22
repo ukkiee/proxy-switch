@@ -277,16 +277,17 @@ public struct RuleBook: Sendable {
     /// control socket with every rule list, so it stays small.
     public static let forcedBodyLimit = 64 * 1024
 
-    /// The largest sum of every forced body in one list (the settings file,
-    /// and with project rules on, the two together), in UTF-8 bytes. Our own
-    /// limit, set by the control socket's one-line limit
+    /// The largest sum of every body (`bodyBytes`) in one list (the settings
+    /// file, and with project rules on, the two together), in UTF-8 bytes.
+    /// Our own limit, set by the control socket's one-line limit
     /// (`ControlSocketServer.lineLimit` in Adapters, whose tests hold the two
     /// together). The longest line that carries bodies is `map`'s answer:
     /// the new rule and the status with every rule, so the sum plus one more
-    /// body. JSON writes a control character as \u00XX, 6 bytes for 1, and an
-    /// export's file, a JSON text sent as a JSON string, writes it as 7. So
-    /// 7 × (this + `forcedBodyLimit`) must stay under half the line limit,
-    /// leaving the rest for every other field.
+    /// rule's bodies, which can be a request body and an answer's, each at
+    /// `forcedBodyLimit`. JSON writes a control character as \u00XX, 6 bytes
+    /// for 1. An export's file, a JSON text sent as a JSON string, writes it
+    /// as 7 but carries the sum alone. Both must leave room in the line for
+    /// every other field.
     public static let forcedBodyTotalLimit = 4 * forcedBodyLimit
 
     /// Statuses that must not carry content: 204 (RFC 9110 15.3.5) and 205 (15.3.6).

@@ -505,6 +505,38 @@ public final class PanelStore {
         if side != nil, form.rewriteLayout == .separate, !errors.onForm, navigation.screen != .rewrites { openRewrites() }
     }
 
+    /// The form as a save took it off the screen, held until the Controller's
+    /// answer so a refusal can put it back.
+    public struct HandedForm {
+        let form: RuleForm
+        let screen: PanelScreen
+        /// The screen the save went back to: the main one or the log.
+        let below: PanelScreen
+    }
+
+    /// Leaves the form for the screen under it while the Controller saves.
+    public func handOverForm() -> HandedForm {
+        let (form, screen) = (form, navigation.screen)
+        back()
+        return HandedForm(form: form, screen: screen, below: navigation.screen)
+    }
+
+    /// The Controller refused the save `handed` was given over for: the form
+    /// comes back as it was left with the reason under it, where
+    /// `PanelNavigation.reopen` lets it; otherwise the main screen says why.
+    public func saveRefused(_ save: FormSave, _ error: ControlError, handed: HandedForm) {
+        var next = navigation
+        guard next.reopen(handed.screen, leftFor: handed.below) else {
+            actionFailure = Copy.failure(error)
+            return
+        }
+        // A form opened and left meanwhile may have left its own errors behind.
+        clearFormMessages()
+        form = handed.form
+        navigation = next
+        saveRefused(save.failure(error), clash: error.matchClash)
+    }
+
     /// The Controller refused a save the form's own check passed; said under the form.
     public func saveRefused(_ words: String, clash: MatchClash?) {
         formFailure = words

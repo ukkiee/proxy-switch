@@ -38,6 +38,10 @@ extension ConfigFile {
         // Strings, booleans and integers only: encoding cannot fail.
         return try! encoder.encode(self)
     }
+
+    /// Equal down to the bytes of every text. `==` alone takes a body or
+    /// value rewritten in other code points of the same letters as no change.
+    public func isIdentical(to other: ConfigFile) -> Bool { self == other && encoded() == other.encoded() }
 }
 
 private struct VersionProbe: Decodable {

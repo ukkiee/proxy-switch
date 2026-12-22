@@ -66,15 +66,24 @@ public enum Copy {
 
     public static var restoreAction: String { t("터미널에서 pxs restore 를 실행해 주세요", "Run pxs restore in Terminal") }
 
-    /// The kind's words, except a timed-out write whose restore left
-    /// services behind: then the words say which, and what to do.
+    /// The kind's words, except where the error says more by its type: a
+    /// timed-out write whose restore left services behind (which, and what to
+    /// do), a match clash, and bodies over the total.
     public static func failure(_ error: ControlError) -> String {
         if error.kind == .systemProxyTimedOut, let restore = error.detail?["restore"]?.decoded(as: RestoreSummary.self), !restore.isComplete {
             return t("네트워크 설정 명령이 끝나지 않아서 켜지 않았는데, 네트워크 설정도 다 되돌리지 못했어요",
                      "The network settings command didn’t finish, so the proxy stayed off, and some network settings weren’t restored")
                 + remainingSuffix(restore) + ". " + restoreAction
         }
-        return error.matchClash.map(matchClash) ?? failure(error.kind)
+        return error.matchClash.map(matchClash) ?? error.bodyTotal.map(bodyTotal) ?? failure(error.kind)
+    }
+
+    /// The Controller's total judgment and the form's, in the same words.
+    static func bodyTotal(_ total: ControlError.BodyTotal) -> String {
+        switch total {
+        case .savedRules: ruleProblem(.forcedBodiesTooLarge)
+        case .withProject: bodiesTooLargeWithProject
+        }
     }
 
     /// The Controller's match judgment and the form's, in the same words.

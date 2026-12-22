@@ -267,6 +267,23 @@ func plans(_ rules: RuleBook, _ url: String, method: String = "GET", headers: [H
         #expect(values("Cache-Control", try head(own, untouched).headers) == ["private"])
     }
 
+    /// "Changed" is about the bytes the browser gets: two texts Swift reads as
+    /// equal can differ in them. Name case and line order are not a change.
+    @Test func aRealServerValueThatOnlyReadsTheSameIsAChange() throws {
+        // U+AC00 is three bytes; U+1100 U+1161 is six and compares equal to it.
+        let sent = "\u{AC00}", other = "\u{1100}\u{1161}"
+        #expect(sent == other && Array(sent.utf8) != Array(other.utf8))
+        func cache(_ change: (inout Rule) -> Void) throws -> [String] {
+            values("Cache-Control", try head(rule(.passthrough, change), [
+                field("x-value", sent), field("Set-Cookie", "a=" + sent), field("Cache-Control", "max-age=60"),
+            ]).headers)
+        }
+        #expect(try cache { $0.responseHeaders = [ResponseHeader(name: "X-Value", value: other)] } == ["no-store"])
+        #expect(try cache { $0.responseCookies = ["a=" + other] } == ["no-store"])
+        #expect(try cache { $0.responseHeaders = [ResponseHeader(name: "X-Value", value: sent)] } == ["max-age=60"])
+        #expect(try cache { $0.responseCookies = ["a=" + sent] } == ["max-age=60"])
+    }
+
     /// A forward target is not the real server: only a replaced body is marked.
     @Test func aForwardRuleChangingHeadersLeavesCachingAlone() throws {
         let out = try head(rule { $0.responseCookies = ["flag=on"] }, [field("Cache-Control", "max-age=60")]).headers

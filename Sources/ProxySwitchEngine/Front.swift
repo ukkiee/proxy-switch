@@ -150,6 +150,14 @@ final class PhoneTLSWatcher: ChannelInboundHandler, RemovableChannelHandler {
     }
 }
 
+extension HTTPRequestHead {
+    /// HTTP/1.0 clients do not know 1xx (RFC 9110 15.2).
+    var takesInterimAnswers: Bool { version.major == 1 && version.minor >= 1 }
+    var expectsContinue: Bool { headers[canonicalForm: "expect"].contains { $0.lowercased() == "100-continue" } }
+    /// A client that may hold its body back until a "100 Continue".
+    var waitsForContinue: Bool { takesInterimAnswers && expectsContinue }
+}
+
 /// One request's work, from its head to the end of its response.
 class Exchange {
     /// The front stops reading while this is true.
@@ -437,6 +445,11 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
     func write(_ part: HTTPServerResponsePart, flush: Bool) {
         guard let context else { return }
         lastWrite = flush ? context.writeAndFlush(wrapOutboundOut(part)) : context.write(wrapOutboundOut(part))
+    }
+
+    /// Tells a client that `waitsForContinue` to send its body.
+    func sendContinue() {
+        write(.head(HTTPResponseHead(version: .http1_1, status: .continue)), flush: true)
     }
 
     /// Ends the connection once what was written is out.
@@ -906,6 +919,8 @@ final class FrontHandler: ChannelDuplexHandler, RemovableChannelHandler {
                 }
                 record(status: Int(forced.status.code), failure: nil)
             }, cancelled: { record(status: nil, failure: .clientClosed) })
+            // The answer comes once the body is read, and no target will ask for it.
+            if head.waitsForContinue { sendContinue() }
             return
         }
         let proxied = ProxyExchange(front: self, plan: plan, clientHead: head, started: started)

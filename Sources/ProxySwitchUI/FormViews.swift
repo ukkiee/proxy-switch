@@ -43,6 +43,10 @@ struct RuleFormScreen: View {
         return false
     }
 
+    /// Duplicate and delete are about the rule in the list, which can be
+    /// deleted elsewhere while this screen is open.
+    private var actsOnSavedRule: Bool { isEditing && store.editingRule != nil }
+
     var body: some View {
         ScreenFrame {
             SubscreenHeader(title: isEditing ? Copy.editTitle : Copy.addTitle) {
@@ -50,7 +54,7 @@ struct RuleFormScreen: View {
             } trailing: {
                 // Up here, away from delete and save: a rarer action that
                 // leaves the edited rule as it is.
-                if isEditing {
+                if actsOnSavedRule {
                     Button { store.openDuplicate() } label: {
                         Label(Copy.duplicate, systemImage: "plus.square.on.square")
                             .font(.callout)
@@ -219,7 +223,7 @@ struct RuleFormScreen: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            if isEditing {
+            if actsOnSavedRule {
                 Button(Copy.delete, role: .destructive) {
                     if let rule = store.editingRule { store.actions?.deleteRule(rule.id) }
                 }

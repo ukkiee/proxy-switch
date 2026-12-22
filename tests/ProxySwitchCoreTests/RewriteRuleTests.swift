@@ -316,6 +316,36 @@ import Testing
         #expect(try importing(other, into: [with { $0.cookies = [CookieSetting(name: "flag", value: "on")] }]).conflicts.count == 1)
     }
 
+    /// Every value a rule sends, set to `text`. A request cookie's value is
+    /// ASCII (`isCookieValue`), so it has no second spelling.
+    static let valuesSent: [(String, @Sendable (inout Rule, String) -> Void)] = [
+        ("request body", { $0.replaceRequestBody = RequestBodySetting(text: $1) }),
+        ("response body", { $0.replaceResponseBody = $1 }),
+        ("forced body", { $0.forcedStatus = 503; $0.forcedBody = $1 }),
+        ("request header", { $0.headers = [HeaderSetting(name: "X-A", value: $1)] }),
+        ("response header", { $0.responseHeaders = [ResponseHeader(name: "X-A", value: $1)] }),
+        ("response cookie", { $0.responseCookies = ["a=" + $1] }),
+    ]
+
+    /// Two texts Swift reads as equal can differ in the bytes that are sent:
+    /// such a rule is not the one already there. A left-out request value
+    /// still matches any.
+    @Test func valuesCompareByTheBytesTheySend() throws {
+        // U+AC00 is three bytes; U+1100 U+1161 is six and compares equal to it.
+        let one = "\u{AC00}", other = "\u{1100}\u{1161}"
+        #expect(one == other && Array(one.utf8) != Array(other.utf8))
+        for (name, set) in Self.valuesSent {
+            let current = with { set(&$0, one) }, incoming = with { set(&$0, other) }
+            let plan = try importing(incoming, into: [current])
+            #expect(plan.conflicts.map(\.reason) == [.sameMatchDifferentRule], "\(name)")
+            #expect(plan.duplicates.isEmpty, "\(name)")
+            #expect(try importing(current, into: [current]).duplicates.count == 1, "\(name)")
+            if incoming.carriesRequestValues {
+                #expect(try importing(incoming, into: [current], values: .omit).duplicates.count == 1, "\(name)")
+            }
+        }
+    }
+
     @Test func listsCompareWithoutOrderAndHeaderNamesWithoutCase() throws {
         let current = with {
             $0.dropHeaders = ["X-A", "X-B"]

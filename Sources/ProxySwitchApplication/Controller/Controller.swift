@@ -18,7 +18,7 @@ public actor Controller {
     // The state below that is not private is internal only so the
     // Controller+*.swift extensions can reach it; nothing outside them uses it.
     var config = ConfigFile() {
-        didSet { if config != oldValue { revision += 1 } }
+        didSet { if !config.isIdentical(to: oldValue) { revision += 1 } }
     }
     var revision = 0
     var project: ProjectRules?

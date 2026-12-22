@@ -157,6 +157,11 @@ public struct ProjectRules: Equatable, Sendable {
         self.rules = rules
     }
 
+    /// The same file with rules equal down to their bytes (`ConfigFile.isIdentical`).
+    static func isSame(_ one: ProjectRules?, _ other: ProjectRules?) -> Bool {
+        one?.path == other?.path && ConfigFile(rules: one?.rules ?? []).isIdentical(to: ConfigFile(rules: other?.rules ?? []))
+    }
+
     /// The list the engine runs: the saved rules first, then the project's.
     public static func effective(_ config: ConfigFile, _ project: ProjectRules?) -> ConfigFile {
         config.replacing(rules: config.rules + (project?.rules ?? []))

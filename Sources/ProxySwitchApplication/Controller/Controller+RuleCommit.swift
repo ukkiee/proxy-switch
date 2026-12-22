@@ -15,6 +15,10 @@ extension Controller {
                                              detail: configIssue.map { .string($0.detail) }))
             }
             if let project {
+                // The list's own faults first, as a save without a project
+                // names them: what is left is what the two lists do together.
+                let own = RuleBook.saveProblems(in: fresh)
+                guard own.isEmpty else { return .failure(Self.saveError(own)) }
                 if case .failure(let error) = check(ProjectRules.effective(fresh, project)) { return .failure(error) }
                 if let error = Self.totalError(fresh.rules + project.rules, withProject: true) { return .failure(error) }
             }
@@ -23,9 +27,7 @@ extension Controller {
             } catch {
                 switch error {
                 case .invalidRules(let problems):
-                    if let error = Self.totalError(problems, withProject: false) { return .failure(error) }
-                    return .failure(ControlError(.invalidRule, "the rules do not pass the checks",
-                                                 detail: .array(problems.map { .string("\($0.id): \($0.reason)") })))
+                    return .failure(Self.saveError(problems))
                 case .writeFailed(let failure):
                     return .failure(ControlError(.settingsWriteFailed, "the settings file could not be written", detail: .string("\(failure)")))
                 }
@@ -35,6 +37,12 @@ extension Controller {
         config = fresh
         publish()
         return await rulesChanged()
+    }
+
+    /// Why the saved list itself (`RuleBook.saveProblems`) is refused.
+    private static func saveError(_ problems: [RuleProblem]) -> ControlError {
+        totalError(problems, withProject: false)
+            ?? ControlError(.invalidRule, "the rules do not pass the checks", detail: .array(problems.map { .string("\($0.id): \($0.reason)") }))
     }
 
     /// The sum of the forced bodies over `RuleBook.forcedBodyTotalLimit`, as
@@ -50,7 +58,8 @@ extension Controller {
         guard problems.contains(where: { $0.reason == .forcedBodiesTooLarge }) else { return nil }
         let whose = withProject ? "the saved and project rules" : "the rules"
         return ControlError(.invalidRule, "the forced, request and response bodies of \(whose) add up to more than \(RuleBook.forcedBodyTotalLimit) bytes",
-                            detail: .array(problems.map { .string("\($0.id): \($0.reason)") }))
+                            detail: .array(problems.map { .string("\($0.id): \($0.reason)") }),
+                            bodyTotal: withProject ? .withProject : .savedRules)
     }
 
     func check(_ effective: ConfigFile) -> Result<RuleBook, ControlError> {

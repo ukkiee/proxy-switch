@@ -417,7 +417,13 @@ final class ProxyExchange: Exchange {
     /// False for an https target until its TLS handshake is done: NIOSSL keeps
     /// writes made before then in memory, out of reach of `isWritable`.
     private var upstreamReady: Bool
+    /// Its last part was handed to the upstream channel, which may still hold it.
     private var requestSent = false
+    /// The channel wrote it out: a TLS handshake that failed or never ended,
+    /// or a failed write, leaves this false.
+    private var requestDelivered = false
+    /// The engine gave the client its "100 Continue".
+    private var toldToSend = false
     private var keepClient: Bool
     private var handshakeTimer: Scheduled<Void>?
     private var responseTimer: Scheduled<Void>?
@@ -458,12 +464,12 @@ final class ProxyExchange: Exchange {
     /// upstream is up, which also stops the body clock for the wait.
     func connect(on eventLoop: EventLoop) {
         pending.append(.head(plan.head))
-        // The target never sees this Expect (`HeaderPlan.apply` takes it
-        // out), so nothing else would tell the client to send the body it
-        // holds back, and its end is what sends the rule's body.
-        if plan.requestBody != nil, clientHead.version.major == 1, clientHead.version.minor >= 1,
-           clientHead.headers[canonicalForm: "expect"].contains(where: { $0.lowercased() == "100-continue" }) {
-            front?.write(.head(HTTPResponseHead(version: .http1_1, status: .continue)), flush: true)
+        // The target never sees this expectation (the rule replaces the body
+        // or drops the header), so nothing else would tell the client to send
+        // the body it holds back.
+        if clientHead.waitsForContinue, !plan.head.expectsContinue {
+            toldToSend = true
+            front?.sendContinue()
         }
         guard let delay = plan.delay else {
             startConnect(on: eventLoop)
@@ -508,12 +514,8 @@ final class ProxyExchange: Exchange {
     private func connected(_ channel: Channel) {
         upstream = channel
         upstreamHandler = try? channel.pipeline.syncOperations.handler(type: UpstreamHandler.self)
-        for part in pending {
-            if case .end = part { requestSent = true }
-            channel.write(part, promise: nil)
-        }
+        send(pending, on: channel)
         pending.removeAll()
-        channel.flush()
         if !upstreamReady, let timeout = options?.tlsHandshakeTimeout {
             handshakeTimer = channel.eventLoop.scheduleTask(in: timeout) { [weak self] in
                 guard let self, !self.upstreamReady else { return }
@@ -522,6 +524,20 @@ final class ProxyExchange: Exchange {
         }
         startResponseTimerIfDue()
         front?.resumeReads()
+    }
+
+    private func send(_ parts: [HTTPClientRequestPart], on channel: Channel) {
+        for part in parts {
+            guard case .end = part else {
+                channel.write(part, promise: nil)
+                continue
+            }
+            requestSent = true
+            let written = channel.eventLoop.makePromise(of: Void.self)
+            written.futureResult.whenSuccess { [weak self] in self?.requestDelivered = true }
+            channel.write(part, promise: written)
+        }
+        channel.flush()
     }
 
     func upstreamHandshakeDone() {
@@ -566,12 +582,8 @@ final class ProxyExchange: Exchange {
             pending += out
             return
         }
-        for part in out { upstream.write(part, promise: nil) }
-        upstream.flush()
-        if case .end? = out.last {
-            requestSent = true
-            startResponseTimerIfDue()
-        }
+        send(out, on: upstream)
+        startResponseTimerIfDue()
     }
 
     override func clientWritable() {
@@ -617,8 +629,8 @@ final class ProxyExchange: Exchange {
                 return
             }
             // "100 Continue" and the like: the client may be holding its body
-            // back for it. HTTP/1.0 clients do not know 1xx (RFC 9110 15.2).
-            guard clientHead.version.major == 1, clientHead.version.minor >= 1 else { return }
+            // back for it, unless the engine has told it to send already.
+            guard clientHead.takesInterimAnswers, !(toldToSend && head.status == .continue) else { return }
             front.write(.head(HTTPResponseHead(version: .http1_1, status: head.status,
                                                headers: responseHeadersWithoutHopByHop(head.headers, keepAlive: true))), flush: true)
             return
@@ -733,8 +745,9 @@ final class ProxyExchange: Exchange {
     private func record(failure: RequestFailure?) {
         var record = RequestRecord(time: startedAt, method: clientHead.method.rawValue, url: plan.logURL, kind: plan.kind, rule: plan.rule,
                                    target: plan.target, status: status, durationMilliseconds: milliseconds(since: started), failure: failure?.rawValue)
-        // Only once its end went out did the target get the rule's body.
-        if plan.requestBody != nil, requestSent { record.requestBodyReplaced = true }
+        // Only once its end went out did the target get the rule's body. A
+        // target that answered has a connection it went out on.
+        if plan.requestBody != nil, requestSent, requestDelivered || responseStarted { record.requestBodyReplaced = true }
         if let responseBody { record.note(responseBody: responseBody) }
         log.append(record)
     }
