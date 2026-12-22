@@ -201,13 +201,38 @@ extension CodeText {
         return lines[below]
     }
 
+    /// Whether what is typed out at `offset` closes `pair`: only then may the
+    /// half put in take its place. One opened since, without a closing half of
+    /// its own, is closed first.
+    private func closes(_ pair: AddedPairs.Pair, at offset: Int, among tags: [Tag] = []) -> Bool {
+        if pair.isTag {
+            let name = (pair.close.lowerBound + 2)..<(pair.close.upperBound - 1)
+            return openTags(before: offset, among: tags).last { isSameName($0.name, name) }?.end == pair.open
+        }
+        guard !mayMisread(before: offset), let code = code(around: offset) else { return false }
+        return pairBrackets(in: code.lowerBound..<offset).open.last == pair.open
+    }
+
+    /// Whether a script's line has a "/" outside its quoted texts before
+    /// `offset`. `SyntaxSpans` tells a division from a regular expression by
+    /// a guess, and after a wrong one what seems to be code can be a comment.
+    /// A letter too many shows; a line moved into a comment is easily missed.
+    private func mayMisread(before offset: Int) -> Bool {
+        guard syntax == .javaScript || syntax == .html else { return false }
+        return (lineStart(of: offset)..<offset).contains { at in
+            guard holds("/", at: at) else { return false }
+            return !(quote(at: at).map { Self.isQuoteMark(units[$0.range.lowerBound]) } ?? false)
+        }
+    }
+
     /// A closing bracket on a line with nothing else, when the one put in for
     /// it waits on the line below: the line goes and the caret passes that one.
     private func passingLine(with character: UInt16, at caret: Int, _ added: AddedPairs) -> TypingEdit? {
         let start = lineStart(of: caret)
         let blank = pastBlanks(start)
         guard let pair = added.innermost, !pair.isTag, units[pair.close.lowerBound] == character,
-              caret <= blank, isLineEnd(blank), quote(at: caret) == nil, let below = lineBelow(caret, begunBy: pair) else { return nil }
+              caret <= blank, isLineEnd(blank), quote(at: caret) == nil, let below = lineBelow(caret, begunBy: pair),
+              closes(pair, at: caret) else { return nil }
         return TypingEdit(start..<below, [], caret: pair.close.upperBound - (below - start))
     }
 
@@ -216,9 +241,7 @@ extension CodeText {
     private func raisingCloser(_ character: UInt16, to caret: Int, _ added: AddedPairs) -> TypingEdit? {
         guard let pair = added.innermost, !pair.isTag, units[pair.close.lowerBound] == character,
               pastBlanks(lineStart(of: caret)) < caret, isLineEnd(caret), quote(at: caret) == nil, lineBelow(caret, begunBy: pair) != nil,
-              // A bracket opened since, without a closing half of its own, is closed first.
-              let code = code(around: caret),
-              pairBrackets(in: code.lowerBound..<caret).open.last(where: { Self.closer(of: units[$0]) == character }) == pair.open else { return nil }
+              closes(pair, at: caret) else { return nil }
         return TypingEdit(caret..<pair.close.upperBound, [character], caret: caret + 1)
     }
 
@@ -257,7 +280,8 @@ extension CodeText {
     private func finishingTypedTag(at caret: Int, among tags: [Tag], _ added: AddedPairs) -> TypingEdit? {
         guard let pair = added.innermost, pair.isTag, let typed = tags.last(where: { $0.start < caret }), !typed.opens, typed.end == nil,
               typed.start > pair.open, typed.name.upperBound <= caret, units[typed.name.upperBound..<caret].allSatisfy(Self.isBlank),
-              isSameName(typed.name, (pair.close.lowerBound + 2)..<(pair.close.upperBound - 1)), quote(at: caret) == nil else { return nil }
+              isSameName(typed.name, (pair.close.lowerBound + 2)..<(pair.close.upperBound - 1)), quote(at: caret) == nil,
+              closes(pair, at: typed.start, among: tags) else { return nil }
         if caret == pair.close.lowerBound { return TypingEdit(caret..<pair.close.upperBound, [Self.unit(">")], caret: caret + 1) }
         let start = lineStart(of: caret)
         guard pastBlanks(start) == typed.start, isLineEnd(pastBlanks(caret)), let below = lineBelow(caret, begunBy: pair) else { return nil }
@@ -280,11 +304,13 @@ extension CodeText {
         guard let filled = added.filledTag, filled.typedEnd == caret else { return nil }
         let (name, typed) = ((filled.tag.lowerBound + 2)..<(filled.tag.upperBound - 1), filled.tag.upperBound..<caret)
         guard isSameName(name, typed) else { return nil }
-        return TypingEdit(name.lowerBound..<caret, units[typed] + [Self.unit(">")], caret: filled.tag.upperBound)
+        // The same name can be of another length: "한" is one unit or three.
+        return TypingEdit(name.lowerBound..<caret, units[typed] + [Self.unit(">")], caret: name.lowerBound + typed.count + 1)
     }
 
     /// Whether a name and ">" follow, or ">" alone: with a "/" in front that is a closing tag already.
     private func isTagRest(_ offset: Int) -> Bool {
+        guard units.indices.contains(offset), SyntaxSpans.startsTagName(units[offset]) else { return holds(">", at: offset) }
         var end = offset
         while end < units.count, SyntaxSpans.isTagName(units[end]) { end += 1 }
         while end < units.count, Self.isBlank(units[end]) || TextLines.isBreak(units[end]) { end += 1 }

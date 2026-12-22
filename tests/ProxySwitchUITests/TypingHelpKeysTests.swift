@@ -14,12 +14,13 @@ import Testing
         return (window, body)
     }
 
-    /// The keys, "⏎" for Return and "⌫" for Delete, "»" and "«" for Command-] and Command-[, "→" for the arrow.
+    /// The keys, "⏎" for Return and "⌫" for Delete, "»" and "«" for Command-] and Command-[, "←" and "→" for the arrows.
     func press(_ keys: String, _ window: EditorWindow, _ body: NSTextView) {
         for key in keys {
             switch key {
             case "»": #expect(window.pressShortcut("]", keyCode: 30, .command))
             case "«": #expect(window.pressShortcut("[", keyCode: 33, .command))
+            case "←": body.moveLeft(nil)
             case "→": body.moveRight(nil)
             default: body.press(String(key))
             }
@@ -281,6 +282,99 @@ import Testing
         body.moveLeft(nil)
         press("}", window, body)
         expect("{\n  a{b}|}\n}", window, body)
+    }
+
+    /// Where a "/" stands before the caret, what follows may be a comment that
+    /// was read as code. The closing half is then typed like any letter, and
+    /// what stands below stays there.
+    @Test(arguments: [
+        Run(.javaScript, "function f(x) |", "{⏎const y = x++ / 2; // }", "function f(x) {\n  const y = x++ / 2; // }|\n}"), Run(.javaScript, "function f(x) |", "{⏎const y = x++ / 2; /* }", "function f(x) {\n  const y = x++ / 2; /* }|\n}"),
+        Run(.javaScript, "function f(x) |", "{⏎return this / 2; // }", "function f(x) {\n  return this / 2; // }|\n}"), Run(.javaScript, "function f(x) |", "{⏎return /}/; // }", "function f(x) {\n  return /}/; // }|\n}"),
+        Run(.javaScript, "|", "[⏎a / 2]", "[\n  a / 2]|\n]"), Run(.javaScript, "f|", "(⏎/a/g)", "f(\n  /a/g)|\n)"),
+        Run(.html, "<script>\r\nf(x) {|\r\n</script>", "⏎x++ / 2; // }", "<script>\r\nf(x) {\r\n  x++ / 2; // }|\r\n}\r\n</script>"),
+        // A quoted one is no comment's, nor is one on another line, nor any in JSON, which has no division.
+        Run(.javaScript, "|", "{⏎f(\"a//b\")}", "{\n  f(\"a//b\")}|"), Run(.javaScript, "|", "{⏎a / 2⏎b}", "{\n  a / 2\n  b}|"), Run(.javaScript, "|", "{⏎// a⏎}", "{\n  // a\n}|"),
+        Run(.json, "|", "{⏎/* a */ 1}", "{\n  /* a */ 1}|"),
+    ])
+    func aCloserAfterASlash(_ item: Run) async throws { try await run(item) }
+
+    /// Opened by hand, with no closing half put in, a bracket or tag is closed before the one around it.
+    @Test(arguments: [
+        Run(.json, "|", "[⏎1←[→⏎]", "[\n  [1\n  ]|\n]"), Run(.json, "|", "[⏎1←[→⏎]⏎]", "[\n  [1\n  ]\n]|"), Run(.javaScript, "|", "(⏎x←(→⏎)", "(\n  (x\n  )|\n)"),
+        Run(.javaScript, "|", "{⏎1←(→⏎}", "{\n  (1\n}|\n}"), Run(.javaScript, "|", "{⏎1←(→}", "{\n  (1}|\n}"),
+        Run(.html, "|", "<div>⏎>←<div→1⏎</div>", "<div>\n  <div>1\n  </div>|\n</div>"), Run(.html, "|", "<div>⏎>←<div→1⏎</div>⏎</div>", "<div>\n  <div>1\n  </div>\n</div>|"),
+        Run(.xml, "|", "<a>⏎>←<a→1⏎</a>", "<a>\n  <a>1\n  </a>|\n</a>"), Run(.html, "|", "<div>>←<div→1</div>", "<div><div>1</div>|</div>"),
+        // Each put in, or already closed.
+        Run(.json, "|", "[⏎[⏎1⏎]⏎]", "[\n  [\n    1\n  ]\n]|"), Run(.json, "|", "[⏎1←[→]⏎]", "[\n  [1]\n]|"), Run(.html, "|", "<div>⏎<div>⏎1⏎</div>⏎</div>", "<div>\n  <div>\n    1\n  </div>\n</div>|"),
+    ])
+    func theInnermostIsClosedFirst(_ item: Run) async throws { try await run(item) }
+
+    /// Without the beginning of a name, what follows "</" is text and no tag's rest.
+    @Test(arguments: [
+        Run(.html, "<b>2| > 1", "</", "<b>2</b>| > 1"), Run(.html, "<b>2|\r\n> 1", "</", "<b>2</b>|\r\n> 1"), Run(.html, "<b>2|3>1", "</", "<b>2</b>|3>1"), Run(.xml, "<b>2|-a>1", "</", "<b>2</b>|-a>1"),
+        Run(.html, "<b>2<|b >", "/", "<b>2</|b >"), Run(.html, "<b>2<|b\r\n>", "/", "<b>2</|b\r\n>"), Run(.xml, "<한>2<|한>", "/", "<한>2</|한>"), Run(.xml, "<_a>2<|_a>", "/", "<_a>2</|_a>"), Run(.html, "<b>2<|>", "/", "<b>2</|>"),
+    ])
+    func whatFollowsAClosingTagsBeginning(_ item: Run) async throws { try await run(item) }
+
+    /// The keys that are left alone are undone as letters are: nothing below them moves either way.
+    @Test func undoAroundWhatIsLeftAlone() async throws {
+        for (format, start, keys, key, after) in [
+            (BodyFormat.javaScript, "f(x) |", "{⏎x++ / 2; // ", "}", "f(x) {\n  x++ / 2; // }|\n}"), (.json, "|", "[⏎1←[→⏎", "]", "[\n  [1\n  ]|\n]"),
+            (.html, "|", "<div>⏎>←<div→1⏎</div", ">", "<div>\n  <div>1\n  </div>|\n</div>"), (.html, "<b>2<| > 1", "", "/", "<b>2</b>| > 1"),
+        ] {
+            let (window, body) = try await editing(start, format)
+            for key in keys {
+                press(String(key), window, body)
+                await window.settle()
+            }
+            press(key, window, body)
+            expect(after, window, body, "typed")
+            await window.settle()
+            body.undoManager?.undo()
+            await window.settle()
+            #expect(!body.string.sameBytes(as: after.replacing("|", with: "")))
+            #expect(after.hasSuffix(body.string.suffix(2)), "\(body.string.debugDescription)")
+            #expect(window.store.form.request.body.text.sameBytes(as: body.string))
+            body.undoManager?.redo()
+            await window.settle()
+            expect(after, window, body, "redone")
+        }
+    }
+
+    /// A name can be written in more than one way that HTML takes for the
+    /// same. The caret follows the tag as it was typed, whatever the length
+    /// of the one it replaces, and the next key lands there.
+    @Test(arguments: [(Place.form, "abc"), (.form, "🫠 b"), (.form, ""), (.enlarged, "abc")])
+    func theCaretFollowsTheNameAsTyped(_ place: Place, _ rest: String) async throws {
+        let (joined, apart) = ("\u{D55C}", "\u{1112}\u{1161}\u{11AB}")
+        for (open, typed) in [(apart, joined), (joined, apart)] {
+            // Brought by "</", put in with the opening tag, and the same with a line of its own.
+            for (start, keys, line) in [("<\(open)>x|", "</", ""), ("|", "<\(open)>x</", ""), ("|", "<\(open)>⏎x⏎</", "\n")] {
+                let (window, body) = try await editing(start + rest, .html, in: place)
+                press(keys, window, body)
+                body.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+                await window.settle()
+                let (before, selected) = (body.string, body.selectedRange())
+                press(">", window, body)
+                let done = "<\(open)>" + (line.isEmpty ? "x" : "\n  x\n") + "</\(typed)>"
+                let caret = NSRange(location: done.utf16.count, length: 0)
+                func expectClosed(_ when: String) {
+                    #expect(body.string.sameBytes(as: done + rest) && body.selectedRange() == caret, "\(when) \(body.string.debugDescription) \(body.selectedRange())")
+                    #expect(window.store.form.request.body.text.sameBytes(as: body.string))
+                }
+                expectClosed("typed")
+                await window.settle()
+                body.undoManager?.undo()
+                #expect(body.string.sameBytes(as: before) && body.selectedRange() == selected)
+                #expect(window.store.form.request.body.text.sameBytes(as: before))
+                await window.settle()
+                body.undoManager?.redo()
+                expectClosed("redone")
+                press("!", window, body)
+                #expect(body.string.sameBytes(as: done + "!" + rest))
+                #expect(window.store.form.request.body.text.sameBytes(as: body.string))
+            }
+        }
     }
 
     /// Both come back with one undo, and go in again with one redo.

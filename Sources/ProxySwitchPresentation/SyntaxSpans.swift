@@ -45,6 +45,9 @@ public enum SyntaxSpans {
     /// Part of a tag's or an attribute's name.
     static func isTagName(_ unit: UInt16) -> Bool { Scan.isTagName(unit) }
 
+    /// What a tag's name can begin with: a "<" or "</" before anything else is plain text.
+    static func startsTagName(_ unit: UInt16) -> Bool { Scan.startsTagName(unit) }
+
     private struct Scan {
         let units: [UInt16]
         var spans: [SyntaxSpan] = []
@@ -76,6 +79,8 @@ public enum SyntaxSpans {
         }
 
         static func isTagName(_ unit: UInt16) -> Bool { isWord(unit) || unit == char("-") || unit == char(":") || unit == char(".") }
+
+        static func startsTagName(_ unit: UInt16) -> Bool { isLetter(unit) || unit == char("_") || unit > 0x7F }
 
         private mutating func add(_ kind: SyntaxSpan.Kind, from start: Int, isOpen: Bool = false) {
             if start < at { spans.append(SyntaxSpan(range: start..<at, kind: kind, isOpen: isOpen)) }
@@ -227,7 +232,7 @@ public enum SyntaxSpans {
             var start = at
             at += 1
             if at < end, units[at] == Self.char("/") { at += 1 }
-            guard at < end, Self.isLetter(units[at]) || units[at] == Self.char("_") || units[at] > 0x7F else { return }
+            guard at < end, Self.startsTagName(units[at]) else { return }
             skip(to: end, while: Self.isTagName)
             add(.tag, from: start)
             while at < end, units[at] != Self.char("<") {

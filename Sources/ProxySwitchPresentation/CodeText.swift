@@ -244,20 +244,33 @@ public struct CodeText: Sendable {
         return rest.contains { holds("<", at: $0) && quote(at: $0 + 1) == nil } ? nil : tag
     }
 
+    /// The tags opened before `offset` and not closed before it, outermost first.
+    func openTags(before offset: Int, among tags: [Tag]) -> [Tag] {
+        var open: [Tag] = []
+        for tag in tags where tag.start < offset {
+            guard let end = tag.end else { continue }
+            if tag.opens {
+                if !isVoid(tag.name), !holds("/", at: end - 1) { open.append(tag) }
+            } else if let match = open.lastIndex(where: { isSameName($0.name, tag.name) }) {
+                // What it leaves open inside it is over too.
+                open.removeSubrange(match...)
+            }
+        }
+        return open
+    }
+
     /// The name of the innermost tag around `offset`, when nothing after it
     /// closes that one. The tags further out do not count: closing one of
     /// those here would leave the tags crossed.
     func unclosedName(before offset: Int) -> Range<Int>? {
-        /// Opened before `offset`, and after it.
-        var (before, after): ([Tag], [Tag]) = ([], [])
-        for tag in tags() where tag.start != offset {
+        let tags = tags()
+        let before = openTags(before: offset, among: tags)
+        /// Opened after `offset`.
+        var after: [Tag] = []
+        for tag in tags where tag.start > offset {
             guard let end = tag.end else { continue }
             if tag.opens {
-                guard !isVoid(tag.name), !holds("/", at: end - 1) else { continue }
-                if tag.start < offset { before.append(tag) } else { after.append(tag) }
-            } else if tag.start < offset {
-                // What it leaves open inside it is over too.
-                if let match = before.lastIndex(where: { isSameName($0.name, tag.name) }) { before.removeSubrange(match...) }
+                if !isVoid(tag.name), !holds("/", at: end - 1) { after.append(tag) }
             } else if let match = after.lastIndex(where: { isSameName($0.name, tag.name) }) {
                 after.removeSubrange(match...)
             } else if let match = before.last(where: { isSameName($0.name, tag.name) }) {
