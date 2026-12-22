@@ -85,7 +85,7 @@ pxs map app.example.com/api 3000 --method GET,HEAD           # reads go to the d
 pxs map app.example.com/api 3000 --method POST --status 500  # saves fail
 ```
 
-QUERY is one of the methods: a read that carries its question in the body, like a search. In `fetch`, write `method: "QUERY"` in capitals. fetch capitalizes only DELETE, GET, HEAD, OPTIONS, POST and PUT, so `"query"` goes out lowercase and no QUERY rule takes it (most servers refuse it too).
+QUERY is one of the methods: a read that carries its question in the body, like a search. In `fetch`, write `method: "QUERY"` in capitals. fetch capitalizes only DELETE, GET, HEAD, OPTIONS, POST and PUT, so `"query"` goes out lowercase and the proxy refuses it with a 400 before looking at any rule.
 
 Rules can also change parts of a request or response, on "Original" rules too. Repeat any of the six header and cookie options for more; each body takes one text or one file per direction.
 

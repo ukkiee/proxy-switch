@@ -85,7 +85,7 @@ pxs map app.example.com/api 3000 --method GET,HEAD           # 조회는 개발 
 pxs map app.example.com/api 3000 --method POST --status 500  # 저장은 실패로
 ```
 
-메서드에는 QUERY 도 있습니다. 검색처럼 묻는 내용을 본문에 담는 조회 메서드입니다. `fetch` 에서는 `method: "QUERY"` 처럼 대문자로 씁니다. fetch 는 DELETE, GET, HEAD, OPTIONS, POST, PUT 만 대문자로 바꾸므로 `"query"` 는 소문자로 나가고 QUERY 규칙에 걸리지 않습니다(대개 서버도 받지 않습니다).
+메서드에는 QUERY 도 있습니다. 검색처럼 묻는 내용을 본문에 담는 조회 메서드입니다. `fetch` 에서는 `method: "QUERY"` 처럼 대문자로 씁니다. fetch 는 DELETE, GET, HEAD, OPTIONS, POST, PUT 만 대문자로 바꾸므로 `"query"` 는 소문자로 나가고, 프록시가 규칙을 보기 전에 400 으로 거절합니다.
 
 규칙은 요청과 응답의 일부도 바꿉니다. "실서버 유지" 규칙에도 됩니다. 아래 헤더·쿠키 옵션 여섯 개는 거듭 붙일 수 있고, 본문은 방향마다 글이나 파일 하나입니다.
 
