@@ -1,8 +1,10 @@
 import Darwin
 import Foundation
+import ProxySwitchCore
 import Testing
 @testable import ProxySwitchAdapters
 @testable import ProxySwitchApplication
+@testable import ProxySwitchCLI
 
 /// The folders the tests made under the temporary directory. Nothing that asks
 /// for one says when it is done with it, so they are removed as the test
@@ -141,6 +143,48 @@ func shortTemporaryFolder(prefix: String = "pxs-") -> String {
             }
         }
         #expect(!overlap.get)
+    }
+
+    /// Close to the longest answer the socket carries: one that does not
+    /// arrive reads as a failure, after the rules were replaced.
+    @Test func anImportOfManyShadowedRulesIsAnswered() async throws {
+        let address = "api.example.com/graphql"
+        func named(_ count: Int, _ stem: String) -> [Rule] {
+            (0..<count).map { index in
+                var rule = localRule("\(stem)\(index)", address)
+                rule.graphQLOperations = Set((0..<32).map { "Op\(index)_\($0)".padding(toLength: 128, withPad: "x", startingAt: 0) })
+                return rule
+            }
+        }
+        let rig = Rig(rules: named(430, "old"))
+        _ = await rig.controller.start()
+        let service = ControlService(controller: rig.controller)
+        let paths = ControlPaths(directory: shortTemporaryFolder())
+        let server = try ControlSocketServer.start(paths: paths) { await service.handle($0) }
+        defer { server.stop() }
+        let file = String(decoding: ConfigFile(rules: [localRule("rest", address, port: 4000)] + named(420, "new")).encoded(), as: UTF8.self)
+        let request = ControlRequest(command: "import", arguments: ["contents": .string(file), "replace": .bool(true), "apply": .bool(true)])
+        guard case .success(let answer) = try await send(request, to: paths) else { Issue.record("refused"); return }
+        let shadowed = try #require(answer["shadowed"]?.array)
+        #expect(shadowed.count == 1 && shadowed.first?["rules"]?.array?.count == 420)
+        #expect(shadowed.first?["by"]?["position"] == .int(1))
+        #expect(try ConfigFile.parse(try rig.fs.read(rig.paths.settings)).rules.count == 421)
+    }
+
+    /// An answer that is as long as may be without it goes as it is, and pxs says what is missing.
+    @Test func whatIsShadowedNeverMakesAnImportsAnswerTooLong() throws {
+        var user = localRule("user", "api.example.com/graphql")
+        user.graphQLOperations = ["GetUser"]
+        let shadowed = RuleBook.shadowed(in: [localRule("rest", "api.example.com/graphql"), user])
+        let answer: [String: JSONValue] = ["applied": .bool(true)]
+        func length(_ value: JSONValue) -> Int { ControlResponse.success(value).json.line().utf8.count }
+        let whole = ControlService.importJSON(answer, shadowed: shadowed)
+        #expect(whole["shadowed"]?.array?.count == 1)
+        #expect(ControlService.importJSON(answer, shadowed: shadowed, limit: length(whole)) == whole)
+        let short = ControlService.importJSON(answer, shadowed: shadowed, limit: length(whole) - 1)
+        #expect(short == .object(answer))
+        #expect(PXSCLI.importText(short).contains("shadowed: not known"))
+        #expect(!PXSCLI.importText(ControlService.importJSON(answer, shadowed: [])).contains("shadowed"))
     }
 
     @Test func serviceRejectsUnknownCommandsAndArguments() async {

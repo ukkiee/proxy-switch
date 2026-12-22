@@ -111,6 +111,12 @@ public struct RuleForm: Equatable, Sendable {
     /// `Rule.methods`: nil takes every method. `toggle(_:)` never leaves an
     /// empty set, which Core refuses (`methodsEmpty`).
     public var methods: Set<RuleMethod>?
+    /// The GraphQL names as typed, split at commas and spaces; blank takes every request.
+    public var graphQLNames = ""
+    /// Whether the names have their field: from the start on a rule that has
+    /// some, else once the methods menu asks for it, so the form of a person
+    /// who uses none stays as tall as it was.
+    public var showsGraphQL = false
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
     /// Kept from the rule being edited; groups are set with pxs.
@@ -171,6 +177,8 @@ public struct RuleForm: Equatable, Sendable {
         forcedStatus = rule.forcedStatus
         forcedBody = rule.forcedBody
         methods = rule.methods
+        graphQLNames = rule.graphQLOperations.map(GraphQLOperation.text) ?? ""
+        showsGraphQL = rule.graphQLOperations != nil
         name = rule.name
         group = rule.group
         note = rule.note ?? ""
@@ -194,6 +202,14 @@ public struct RuleForm: Equatable, Sendable {
         var chosen = methods ?? []
         if chosen.remove(method) == nil { chosen.insert(method) }
         methods = chosen.isEmpty ? nil : chosen
+    }
+
+    /// The names a save writes, nil for none: only a field left blank takes
+    /// the condition off. A comma alone is a name not typed yet, and reading
+    /// it as none would save a rule that takes every request.
+    public var readGraphQLNames: Result<Set<String>?, GraphQLNameError> {
+        let typed = graphQLNames.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? .success(nil) : GraphQLOperation.parse([typed]).map { $0 }
     }
 
     /// What only pxs sets and this target kind applies. The panel has no
@@ -305,9 +321,11 @@ extension RuleOption {
 
 public enum FormField: Hashable, Sendable {
     case pattern, target, note, regexHosts, general
-    /// The pattern and methods together take requests another rule takes.
+    /// The GraphQL names under the pattern.
+    case graphQL
+    /// The pattern, methods and GraphQL names together take requests another rule takes.
     /// Shown under the pattern; kept apart from `.pattern` so a change of
-    /// methods can judge it again without touching the pattern's own errors.
+    /// the other two can judge it again without touching the pattern's own errors.
     case match
     /// The request and response editor's sections. `headers` is the request's.
     case headers, cookies, requestBody
@@ -330,7 +348,7 @@ public enum FormField: Hashable, Sendable {
         switch self {
         case .headers, .cookies, .requestBody: .request
         case .responseHeaders, .responseCookies, .responseBody: .response
-        case .pattern, .target, .note, .regexHosts, .general, .match: nil
+        case .pattern, .graphQL, .target, .note, .regexHosts, .general, .match: nil
         }
     }
 
@@ -413,6 +431,11 @@ public enum RuleFormCheck {
         // The real server acts on none of these and the form hides them, so a
         // rule that was there already keeps them for a later change of target.
         let kept = mode == .passthrough && form.base?.target == .passthrough ? form.base : nil
+        var operations: Set<String>?
+        switch form.readGraphQLNames {
+        case .success(let names): operations = names
+        case .failure(let problem): errors.add(.graphQL, Copy.ruleProblem(.graphQLOperations(problem)))
+        }
         // A placeholder lets the other checks run while the target is wrong. It
         // is another server's, as the target field is: under the real server
         // Core would also refuse options this rule may have.
@@ -455,6 +478,7 @@ public enum RuleFormCheck {
             rule.forcedBody = mode.uses(.forcedBody) ? form.forcedBody : nil
             rule.group = form.group
             rule.methods = form.methods
+            rule.graphQLOperations = operations
             return rule
         }
         func problems(of rule: Rule) -> [RuleProblem.Reason] {
@@ -476,7 +500,8 @@ public enum RuleFormCheck {
            RuleBook.totalProblems(others + [rule] + project).contains(where: { $0.reason == .forcedBodiesTooLarge }) {
             errors.add(.general, Copy.bodiesTooLargeWithProject)
         }
-        if let clash = clash(form, rule, others: others) {
+        // Names that do not read are no names to compare by.
+        if errors.of(.graphQL).isEmpty, let clash = clash(form, rule, others: others) {
             errors.add(.match, clash.words)
             errors.matchClash = clash.clash
         }
@@ -492,6 +517,7 @@ public enum RuleFormCheck {
                               others: [Rule], project: [Rule] = []) -> FormErrors {
         var errors = errors
         if form.pattern != old.pattern || form.useRegex != old.useRegex { errors.edited(.pattern) }
+        if form.graphQLNames != old.graphQLNames { errors.edited(.graphQL) }
         if form.regexHosts != old.regexHosts { errors.edited(.regexHosts) }
         if form.target != old.target || form.targetMode != old.targetMode { errors.edited(.target) }
         if form.note != old.note { errors.edited(.note) }
@@ -506,6 +532,13 @@ public enum RuleFormCheck {
         return errors
     }
 
+    /// Whether `old` and `form` may clash with different rules: what
+    /// `RuleEdits.clash` goes by.
+    public static func changesMatch(from old: RuleForm, to form: RuleForm) -> Bool {
+        form.pattern != old.pattern || form.useRegex != old.useRegex || form.methods != old.methods || form.graphQLNames != old.graphQLNames
+            || form.group != old.group || form.enabled != old.enabled
+    }
+
     /// The rule the form's match clashes with as `check` judges it now, nil
     /// when none does or the clash is a duplicate's own original pattern.
     public static func matchClash(_ form: RuleForm, id: String, source: RuleSource, others: [Rule]) -> MatchClash? {
@@ -513,7 +546,7 @@ public enum RuleFormCheck {
         return found.matchClash
     }
 
-    /// Whether the form's rule takes a method another rule on its match
+    /// Whether the form's rule takes requests another rule on its match
     /// takes, as `check` judges it under `.match`.
     public static func clashes(_ form: RuleForm, id: String, source: RuleSource, others: [Rule]) -> Bool {
         guard case .failure(let found) = check(form, id: id, source: source, others: others) else { return false }
@@ -522,10 +555,10 @@ public enum RuleFormCheck {
 
     /// What `RuleEdits.checkClash` would refuse, judged where the Controller
     /// judges it: a duplicate always (it starts on its original's match), an
-    /// edit only when its methods changed. A plain add and an edit that keeps
-    /// the methods are saved as `pxs` would not check them either.
+    /// edit only when its methods or GraphQL names changed. A plain add and an
+    /// edit that keeps both are saved as `pxs` would not check them either.
     static func clash(_ form: RuleForm, _ rule: Rule, others: [Rule]) -> (words: String, clash: MatchClash?)? {
-        let judged = form.duplicating != nil || (form.base.map { $0.methods != form.methods } ?? false)
+        let judged = form.duplicating != nil || (form.base.map { $0.methods != rule.methods || $0.graphQLOperations != rule.graphQLOperations } ?? false)
         guard judged else { return nil }
         if let original = form.duplicating, RuleBook.sameMatch(original, rule) { return (Copy.duplicateSamePattern, nil) }
         // `RuleEdits.clash` passes over the rule's own id; a placeholder id another
@@ -544,6 +577,7 @@ public enum RuleFormCheck {
         case .groupInvalid: (.general, Copy.groupInvalid)
         case .pattern(let error): (.pattern, Copy.patternError(error))
         case .regexDoesNotCompile: (.pattern, Copy.regexDoesNotCompile)
+        case .graphQLOperations: (.graphQL, Copy.ruleProblem(reason))
         case .regexHostsEmpty: (.regexHosts, Copy.regexHostsEmpty)
         case .regexHost(_, let error): (.regexHosts, Copy.patternError(error))
         case .stripPathWithoutPath: (.pattern, Copy.stripPathWithoutPath)

@@ -11,6 +11,10 @@ public struct AddressTestLines: Equatable, Sendable {
     public let adds: String?
     /// One clause per reason, joined; nil when no other rule matched.
     public let passedOver: String?
+    /// The answer hangs on the request's GraphQL name: the panel shows a field for one.
+    public internal(set) var asksGraphQLName = false
+    /// Why the name typed there is none.
+    public internal(set) var graphQLNameError: String?
 
     public init(_ report: AddressTestReport) {
         let test = report.test
@@ -38,6 +42,9 @@ public struct AddressTestLines: Equatable, Sendable {
             headline = Copy.addressTestNoRule
         case (.notRouted, _):
             headline = chosen.map { Copy.addressTestNotRouted + ". " + Copy.addressTestNotRoutedMatch($0) } ?? Copy.addressTestNotRouted
+        case (.dependsOnGraphQLName, _):
+            let names = test.rule.flatMap { report.place($0).rule.graphQLOperations } ?? []
+            headline = Copy.addressTestDependsOnGraphQL(chosen ?? "", names: GraphQLOperation.text(names))
         case (.undecidable, _), (.taken, _):
             headline = Copy.addressTestUndecidable(chosen ?? "")
         }
@@ -45,6 +52,7 @@ public struct AddressTestLines: Equatable, Sendable {
 
         var off: [String] = []
         var methods: [String] = []
+        var otherNames: [String] = []
         var hidden: [String] = []
         var hider: String?
         for passed in test.passedOver {
@@ -52,6 +60,7 @@ public struct AddressTestLines: Equatable, Sendable {
             switch passed.reason {
             case .disabled: off.append(name)
             case .method: methods.append(name)
+            case .graphQL: otherNames.append(name)
             case .hidden(let by):
                 hidden.append(name)
                 hider = Copy.addressTestRule(report.place(by))
@@ -60,6 +69,7 @@ public struct AddressTestLines: Equatable, Sendable {
         var clauses: [String] = []
         if !off.isEmpty { clauses.append(Copy.addressTestOff(off.joined(separator: ", "))) }
         if !methods.isEmpty { clauses.append(Copy.addressTestOtherMethods(methods.joined(separator: ", "))) }
+        if !otherNames.isEmpty { clauses.append(Copy.addressTestOtherGraphQL(otherNames.joined(separator: ", "))) }
         if let hider, !hidden.isEmpty { clauses.append(Copy.addressTestHidden(hidden.joined(separator: ", "), by: hider)) }
         passedOver = clauses.isEmpty ? nil : clauses.joined(separator: " · ")
     }
@@ -114,14 +124,27 @@ public enum AddressTestShown: Equatable, Sendable {
     case refused(String)
 
     /// Reads `text` with `AddressTest.parse` and judges it against
-    /// `status`'s rules, the project rules in force included.
-    public static func run(_ text: String, method: RuleMethod, status: ControllerStatus) -> AddressTestShown {
+    /// `status`'s rules, the project rules in force included. `graphQL`: the
+    /// name field as typed, read only when the answer hangs on a name.
+    public static func run(_ text: String, method: RuleMethod, graphQL typed: String = "", status: ControllerStatus) -> AddressTestShown {
         switch AddressTest.parse(text) {
         case .failure(let error):
             return .refused(Copy.addressTestInput(error))
         case .success(let url):
             switch AddressTestReport.make(url, method: method, preflight: false, status: status) {
-            case .success(let report): return .lines(AddressTestLines(report))
+            case .success(let report):
+                var lines = AddressTestLines(report)
+                guard report.test.verdict == .dependsOnGraphQLName else { return .lines(lines) }
+                let name = typed.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty {
+                    if !GraphQLOperation.isName(name) {
+                        lines.graphQLNameError = Copy.ruleProblem(.graphQLOperations(.notAllowed(name)))
+                    } else if case .success(let named) = AddressTestReport.make(url, method: method, preflight: false, graphQL: name, status: status) {
+                        lines = AddressTestLines(named)
+                    }
+                }
+                lines.asksGraphQLName = true
+                return .lines(lines)
             case .failure: return .refused(Copy.addressTestClash)
             }
         }

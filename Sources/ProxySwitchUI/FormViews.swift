@@ -83,7 +83,7 @@ struct RuleFormScreen: View {
     /// The spots that hold an error, top to bottom. The editor's are on its
     /// tab shown under the target, or on the row that leads to its screen.
     private var errorSpots: [FormSpot] {
-        var spots = [FormField.pattern, .regexHosts, .target]
+        var spots = [FormField.pattern, .graphQL, .regexHosts, .target]
             .filter { !store.formErrors.of($0).isEmpty || ($0 == .pattern && !store.formErrors.of(.match).isEmpty) }
             .map(FormSpot.error)
         switch store.form.rewriteLayout {
@@ -100,11 +100,6 @@ struct RuleFormScreen: View {
     }
 
     private func fields(_ reveal: FormReveal) -> some View {
-        fieldStack(reveal)
-            .onChange(of: store.form.methods) { store.formMethodsChanged() }
-    }
-
-    private func fieldStack(_ reveal: FormReveal) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -114,7 +109,7 @@ struct RuleFormScreen: View {
                     Spacer()
                     // Beside the pattern, as a request line puts the method before
                     // the address; a menu so the form stays as tall as it was.
-                    MethodMenu(form: $store.form)
+                    MethodMenu(form: $store.form) { store.askForGraphQLNames() }
                     ModeSwitch(label: Copy.patternModeLabel, off: Copy.patternModeAddress, on: Copy.patternModeRegex, isOn: $store.form.useRegex)
                 }
                 TextField(store.form.useRegex ? Copy.regexPlaceholder : Copy.patternPlaceholder, text: $store.form.pattern)
@@ -122,6 +117,13 @@ struct RuleFormScreen: View {
                     .panelField(label: Copy.patternLabel, focusedOnAppear: store.form.duplicating != nil)
                     .font(.system(.body, design: store.form.useRegex ? .monospaced : .default))
                 ErrorLines(.pattern, store.formErrors.of(.pattern) + store.formErrors.of(.match))
+            }
+            if store.form.showsGraphQL {
+                FieldBlock(label: Copy.graphQLLabel, field: .graphQL, errors: store.formErrors.of(.graphQL), hint: Copy.graphQLHint) {
+                    TextField(Copy.graphQLPlaceholder, text: $store.form.graphQLNames)
+                        .panelField(label: Copy.graphQLLabel, hint: Copy.graphQLHint, focusAsks: store.graphQLFieldAsks)
+                        .autocorrectionDisabled()
+                }
             }
             if store.form.useRegex {
                 FieldBlock(label: Copy.regexHostsLabel, field: .regexHosts, errors: store.formErrors.of(.regexHosts), hint: Copy.regexHostsHint) {
@@ -370,6 +372,8 @@ struct AdvancedFields: View {
 /// every method. Shown as the rule row shows them.
 struct MethodMenu: View {
     @Binding var form: RuleForm
+    /// The last item: a second condition of the request, kept out of the form until asked for.
+    let askForGraphQL: () -> Void
 
     var body: some View {
         Menu {
@@ -385,6 +389,8 @@ struct MethodMenu: View {
                     Toggle(method.rawValue, isOn: Binding { form.methods?.contains(method) == true } set: { _ in form.toggle(method) })
                 }
             }
+            Divider()
+            Button(Copy.graphQLMenuItem, action: askForGraphQL)
         } label: {
             Text(form.methods.map(Copy.methodsShort) ?? Copy.methodsAny)
                 .font(.system(size: 11, weight: .medium))
@@ -482,6 +488,8 @@ private struct PanelField: ViewModifier {
     var hint: String?
     var vertical: CGFloat = 6
     var focusedOnAppear = false
+    /// Counts up each time something else on screen puts the keys here; 0 before the first.
+    var focusAsks = 0
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
@@ -501,15 +509,16 @@ private struct PanelField: ViewModifier {
             }
             .onAppear {
                 // A turn later: focus set while the screen is still being built is dropped.
-                if focusedOnAppear { DispatchQueue.main.async { focused = true } }
+                if focusedOnAppear || focusAsks > 0 { DispatchQueue.main.async { focused = true } }
             }
+            .onChange(of: focusAsks) { DispatchQueue.main.async { focused = true } }
     }
 }
 
 extension View {
     /// `hint` is the help line under the field, which `FieldNotes` keeps from VoiceOver.
-    func panelField(label: String, hint: String? = nil, focusedOnAppear: Bool = false) -> some View {
-        modifier(PanelField(label: label, hint: hint, focusedOnAppear: focusedOnAppear))
+    func panelField(label: String, hint: String? = nil, focusedOnAppear: Bool = false, focusAsks: Int = 0) -> some View {
+        modifier(PanelField(label: label, hint: hint, focusedOnAppear: focusedOnAppear, focusAsks: focusAsks))
     }
     /// As tall as a segmented switch, to sit in one row with it.
     func compactPanelField(label: String) -> some View { modifier(PanelField(label: label, vertical: 3)) }

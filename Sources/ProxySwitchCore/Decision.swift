@@ -25,9 +25,13 @@ public enum Decision: Equatable, Sendable {
     /// carry only the rule's own changes to the request and the response.
     case passthrough(RuleRef, HeaderPlan, ResponsePlan)
     case forward(Forwarding)
-    /// This regex rule could not tell whether the URL matches. Rules below it
+    /// This rule could not tell whether the request is its own. Rules below it
     /// are not tried: the first match is unknown, so the request goes nowhere.
     case undecidable(RuleRef, Undecidable)
+    /// This rule takes the URL and the method but only some GraphQL names, and
+    /// the request's was not read yet (`GraphQLRequestName.unread`). Not an
+    /// answer: read it, then ask the same `RuleBook` again.
+    case needsGraphQLName(RuleRef)
 }
 
 public enum Undecidable: Equatable, Sendable {
@@ -35,6 +39,9 @@ public enum Undecidable: Equatable, Sendable {
     case tooLong
     /// Ran past `RuleBook.regexTimeBudget` and was stopped.
     case timedOut
+    /// The rule takes only some GraphQL names and the body cannot be read for
+    /// one. Sent on, it might be the very mutation the rule is there to stop.
+    case graphQL(GraphQLUnreadable)
 }
 
 public struct Forwarding: Equatable, Sendable {
@@ -238,25 +245,56 @@ extension RuleBook {
     /// will, and every other request by its own. Methods compare as sent:
     /// HTTP methods are case-sensitive (RFC 9110 9.1).
     public static func matchingMethod(_ method: String, headers: [HTTPHeaderField]) -> String {
-        guard method == RuleMethod.OPTIONS.rawValue else { return method }
+        preflightMethod(method, headers: headers) ?? method
+    }
+
+    /// The method a CORS preflight asks about, which may be OPTIONS itself;
+    /// nil when the request is no preflight.
+    static func preflightMethod(_ method: String, headers: [HTTPHeaderField]) -> String? {
+        guard method == RuleMethod.OPTIONS.rawValue else { return nil }
         let asked = headers.filter { $0.name.lowercased() == "access-control-request-method" }
-        guard asked.count == 1, isToken(asked[0].value) else { return method }
-        return asked[0].value
+        guard asked.count == 1 else { return nil }
+        let wanted = asked[0].value.trimmingCharacters(in: .whitespaces)
+        return isToken(wanted) ? wanted : nil
+    }
+
+    /// `name` as rules see it: a preflight has no body, so it has no name even
+    /// when the request it asks for will, and a WebSocket's operations come after its handshake.
+    static func matchingName(_ name: GraphQLRequestName, url: RequestURL, method: String, headers: [HTTPHeaderField]) -> GraphQLRequestName {
+        preflightMethod(method, headers: headers) != nil || url.scheme.isWebSocket ? .absent : name
+    }
+
+    /// Whether the rule takes only some GraphQL names, so a request's name matters to it.
+    public func hasGraphQLNames(_ ref: RuleRef) -> Bool {
+        compiled.contains { $0.index == ref.index && $0.rule.graphQLOperations != nil }
     }
 
     /// Enabled rules top to bottom; the first that matches the URL and takes
-    /// the request's method (`matchingMethod`) decides. `headers`: the
-    /// request's, read only to tell a preflight.
-    public func decide(_ url: RequestURL, method: String, headers: [HTTPHeaderField]) -> Decision {
+    /// the request's method (`matchingMethod`) and GraphQL name decides.
+    /// `headers`: the request's, read only to tell a preflight. The name is
+    /// asked for (`needsGraphQLName`) only at a rule that has names and takes
+    /// the rest of the request. A rule a known name rules out is passed by
+    /// before its regex is run, so one that cannot be run stops only the
+    /// requests that could be its own.
+    public func decide(_ url: RequestURL, method: String, headers: [HTTPHeaderField], graphQL name: GraphQLRequestName = .unread) -> Decision {
         let matching = Self.matchingMethod(method, headers: headers)
+        let name = Self.matchingName(name, url: url, method: method, headers: headers)
         for rule in compiled where rule.rule.enabled {
             if let methods = rule.rule.methods, !methods.contains(where: { $0.rawValue == matching }) { continue }
+            if let names = rule.rule.graphQLOperations, name.rulesOut(names) { continue }
             let ref = RuleRef(index: rule.index, id: rule.rule.id, name: rule.rule.name)
             switch rule.matcher.match(url) {
             case .miss: continue
             case .tooLong: return .undecidable(ref, .tooLong)
             case .timedOut: return .undecidable(ref, .timedOut)
             case .match: break
+            }
+            if rule.rule.graphQLOperations != nil {
+                switch name {
+                case .unread: return .needsGraphQLName(ref)
+                case .unreadable(let why): return .undecidable(ref, .graphQL(why))
+                case .absent, .named: break
+                }
             }
             let path = rule.stripPrefix.map { strip($0, from: url.path) } ?? url.path
             let cookies = RequestCookieEdit(set: rule.rule.cookies.compactMap { cookie in cookie.value.map { RequestCookie(name: cookie.name, value: $0) } },
@@ -301,7 +339,7 @@ extension RuleBook {
                 cookies: responseCookies,
                 body: rule.rule.replaceResponseBody,
                 addresses: rule.rule.keepResponseAddresses ? nil
-                    : AddressFix(ruleID: ref.id, url: url, method: matching, destination: destination, restoredPrefix: taken)
+                    : AddressFix(ruleID: ref.id, url: url, method: matching, graphQL: name, destination: destination, restoredPrefix: taken)
             )
             return .forward(Forwarding(rule: ref, destination: destination, headers: plan, response: response,
                                        delayMilliseconds: rule.rule.delayMilliseconds, forcedStatus: rule.rule.forcedStatus,

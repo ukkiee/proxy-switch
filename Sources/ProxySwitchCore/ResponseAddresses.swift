@@ -24,8 +24,11 @@ public struct AddressFix: Equatable, Sendable {
     /// GET or with this one (RFC 9110 15.4), and a rewritten Location must
     /// come back to the rule either way.
     public let method: String
+    /// The request's GraphQL name, which a redirect that keeps the method
+    /// sends again with the same body.
+    public let graphQL: GraphQLRequestName
 
-    init(ruleID: String, url: RequestURL, method: String, destination: Destination, restoredPrefix: String?) {
+    init(ruleID: String, url: RequestURL, method: String, graphQL: GraphQLRequestName = .unread, destination: Destination, restoredPrefix: String?) {
         let web: Scheme = url.scheme.isSecure ? .https : .http
         var from: Set<String> = [destination.origin]
         // The engine reaches a localhost target on either loopback address
@@ -46,6 +49,7 @@ public struct AddressFix: Equatable, Sendable {
         self.cookieHost = url.host
         self.secureCookies = url.scheme.isSecure
         self.method = method
+        self.graphQL = graphQL
     }
 }
 
@@ -95,7 +99,9 @@ extension RuleBook {
         if let query = parts.percentEncodedQuery { tail += "?" + query }
         guard let back = RequestURL(string: fix.toOrigin + tail) else { return nil }
         for method in Set([RuleMethod.GET.rawValue, fix.method]) {
-            guard case .forward(let forwarding) = decide(back, method: method, headers: []), forwarding.rule.id == fix.ruleID else { return nil }
+            // A GET sends no body: its name is the one in the new address, if any.
+            let name = GraphQLOperation.isInAddress(method: method) ? .read(inAddress: back) : fix.graphQL
+            guard case .forward(let forwarding) = decide(back, method: method, headers: [], graphQL: name), forwarding.rule.id == fix.ruleID else { return nil }
         }
         if let fragment = parts.percentEncodedFragment { tail += "#" + fragment }
         return relative ? tail : fix.toOrigin + tail

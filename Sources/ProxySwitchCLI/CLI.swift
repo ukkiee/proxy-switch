@@ -30,7 +30,9 @@ public enum CLIExitCode: Int32, CaseIterable, Sendable {
     /// `test`: no rule takes the request, because none matches it or its
     /// host never reaches the proxy. Not a failure of pxs: the answer was given.
     case testNotTaken = 53
-    /// `test`: a regex rule could not be run on the URL, so the proxy refuses it.
+    /// `test`: there is no telling which rule takes the request. A regex rule
+    /// could not be run on the URL, so the proxy refuses it, or a rule takes
+    /// only some GraphQL names and none was given.
     case testUndecidable = 54
 
     public static func of(_ kind: ControlErrorKind) -> CLIExitCode {
@@ -57,7 +59,7 @@ public enum CLICommand: Equatable, Sendable {
     /// Sent to the owner as it is.
     case request(ControlRequest)
     /// `test`, with `--config`'s project rules file read here and sent as text.
-    case test(url: String, method: String?, preflight: Bool, projectFile: String?)
+    case test(url: String, method: String?, preflight: Bool, graphQL: String? = nil, projectFile: String?)
     /// `on`, with the project rules file read here and sent as text, and
     /// the allowances its flags give.
     case on(projectFile: String?, allowed: Set<ProjectConsent> = [])
@@ -132,7 +134,7 @@ public enum CLIParser {
     usage: pxs map <pattern> <target> [--name N] [--note TEXT] [--strip] [--keep-host] [--rewrite-origin] [--header K=V ...]
                    [--cors] [--cache-off] [--response-header K=V ...] [--keep-addresses] [--delay MS] [--status CODE]
                    [--response-body TEXT | --response-body-file PATH] [--regex --host H ... [--strip-prefix /p]] [--group G]
-                   [--method M ...] [--drop-header N ...] [--cookie N=V ...] [--drop-cookie N ...]
+                   [--method M ...] [--graphql NAME ...] [--drop-header N ...] [--cookie N=V ...] [--drop-cookie N ...]
                    [--replace-request-body TEXT | --replace-request-body-file PATH] [--drop-response-header N ...]
                    [--response-cookie 'SET-COOKIE VALUE' ...] [--drop-response-cookie N ...]
                    [--replace-response-body TEXT | --replace-response-body-file PATH]
@@ -141,13 +143,13 @@ public enum CLIParser {
                   [--allow-response-cookies]]
            pxs off | pxs status | pxs log [clear] | pxs doctor | pxs restore
            pxs rules list | enable <rule> | disable <rule> | move <rule> <position>
-           pxs rules copy <rule> <pattern> [--name N] [--method M ...]
+           pxs rules copy <rule> <pattern> [--name N] [--method M ...] [--graphql NAME ...]
            pxs rules set <rule> [--target T] [--name N | --no-name] [--note TEXT | --no-note] [--strip | --no-strip]
                                 [--keep-host | --no-keep-host] [--rewrite-origin | --no-rewrite-origin] [--header K=V ... | --no-headers]
                                 [--cors | --no-cors] [--cache-off | --no-cache-off] [--response-header K=V ... | --no-response-headers]
                                 [--keep-addresses | --no-keep-addresses] [--delay MS | --no-delay] [--status CODE | --no-status]
                                 [--response-body TEXT | --response-body-file PATH | --no-response-body] [--group G | --no-group]
-                                [--method M ... | --no-method] [--drop-header N ... | --no-drop-headers]
+                                [--method M ... | --no-method] [--graphql NAME ... | --no-graphql] [--drop-header N ... | --no-drop-headers]
                                 [--cookie N=V ... | --no-cookies] [--drop-cookie N ... | --no-drop-cookies]
                                 [--replace-request-body TEXT | --replace-request-body-file PATH | --no-replace-request-body]
                                 [--drop-response-header N ... | --no-drop-response-headers]
@@ -158,7 +160,7 @@ public enum CLIParser {
            pxs phone on [--port N] | phone off | phone status
            pxs export [--omit-header-values] | pxs import <file> [--replace] [--yes]
            pxs ports [--all]
-           pxs test <url> [--method M] [--preflight] [--config <project rules file>]
+           pxs test <url> [--method M] [--graphql NAME] [--preflight] [--config <project rules file>]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
     --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off, --keep-addresses, --delay and --status need a non-passthrough target
     a non-passthrough rule points a Location naming its target back at the rule host and fixes cookies the browser would drop;
@@ -179,17 +181,26 @@ public enum CLIParser {
     a project rules file needs --allow-remote for another server, --allow-headers for headers and cookies, --allow-body for a set or
     replaced response body, --allow-request-body for a replaced request body, --allow-response-cookies for --response-cookie
     --method limits the rule to these methods (\(CLIParser.methodList); repeat it or join with commas); other methods go on to the rules below.
-    a CORS preflight is matched by the method it asks about. rules on one pattern may share it when their methods share none
+    a CORS preflight is matched by the method it asks about. rules on one pattern may share it when their methods share none,
+    or when --graphql tells them apart: no name in common, or names on only one of them
+    --graphql limits the rule to requests for these GraphQL operation names (repeat it or join with commas; case counts), read from the
+    body, or from the address of a GET or HEAD; other requests go on to the rules below. a batch, a file upload, a persisted query sent
+    as a hash alone, a WebSocket and a CORS preflight have no name. a body over \(GraphQLOperation.bodyLimit) bytes that is a JSON object, or only
+    spaces up to there, and a body with a Content-Encoding other than identity cannot be read for one and are refused, not sent. a new --graphql rule goes right above
+    a rule on its pattern without --graphql, which would take its requests
     rules copy adds a rule with every setting of <rule> on another pattern (another regex for a regex rule), on or off as <rule> is;
-    the copy has no name unless --name gives one, and a rule in its group already on that pattern with a method in common is a conflict;
-    --method gives the copy its own methods, so it may keep the pattern
+    the copy has no name unless --name gives one, and a rule in its group already on that pattern is a conflict when they share a method
+    and --graphql does not tell them apart;
+    --method and --graphql give the copy its own methods and names, so it may keep the pattern
+    import adds rules as map does; import --replace keeps the file's order. both name each rule with --graphql that the list keeps below
+    a rule on its pattern without --graphql, which takes its requests first
     ports lists your processes' TCP ports reachable at localhost and started in a project folder; --all lists every one
     group use switches the group's rules on and every other group's rules off in one save; rules in no group stay as they are.
     group off switches only that group's rules off. a group name is up to \(RuleGroups.nameLimit) characters, without control characters
     test says which rule takes a request to <url> (GET unless --method; --preflight for the CORS preflight asking for it), where it goes
-    and what the rule adds, and which rules match but are off, take other methods or sit below the one that takes it. it changes
-    nothing and works with routing off; project rules count while on, or from --config. exit 0: a rule takes it, \(CLIExitCode.testNotTaken.rawValue): none does
-    or its host never reaches the proxy, \(CLIExitCode.testUndecidable.rawValue): a regex rule could not be run on it
+    and what the rule adds, and which rules match but are off, take other methods or GraphQL names, or sit below the
+    one that takes it. it changes nothing and works with routing off; project rules count while on, or from --config. exit 0: a rule takes it, \(CLIExitCode.testNotTaken.rawValue): none does
+    or its host never reaches the proxy, \(CLIExitCode.testUndecidable.rawValue): a regex rule could not be run on it, or it depends on a GraphQL name (give it with --graphql)
     phone on listens on this Mac's private LAN address (port \(PhoneLink.defaultPort) unless --port) while routing is on; a phone joins only
     by opening the QR code on the Mac's screen. it closes when routing turns off or the network changes
     """
@@ -230,10 +241,11 @@ public enum CLIParser {
             return .on(projectFile: file, allowed: allowed)
         case "map":
             let flags = try Flags(tail, positional: 2, values: Set(["--name", "--note", "--strip-prefix", "--delay", "--status", "--group"] + bodyFlags),
-                                  repeated: Set(["--header", "--host", "--response-header", "--method"] + RewriteList.allCases.map(\.flag)),
+                                  repeated: Set(["--header", "--host", "--response-header", "--method", "--graphql"] + RewriteList.allCases.map(\.flag)),
                                   switches: ["--strip", "--keep-host", "--rewrite-origin", "--regex", "--cors", "--cache-off", "--keep-addresses"])
             var arguments: [String: JSONValue] = ["pattern": .string(flags.positionals[0]), "target": .string(flags.positionals[1])]
             if let methods = try methods(flags) { arguments["methods"] = methods }
+            if let names = try graphQLOperations(flags) { arguments[ControlService.graphQLKey] = names }
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
             if let note = flags.value("--note") { arguments["note"] = .string(note) }
             if let prefix = flags.value("--strip-prefix") { arguments["stripPrefix"] = .string(prefix) }
@@ -275,12 +287,13 @@ public enum CLIParser {
             let flags = try Flags(tail, positional: 1, switches: ["--replace", "--yes"])
             return .importRules(file: flags.positionals[0], replace: flags.has("--replace"), apply: flags.has("--yes"))
         case "test":
-            let flags = try Flags(tail, positional: 1, values: ["--method", "--config"], switches: ["--preflight"])
+            let flags = try Flags(tail, positional: 1, values: ["--method", "--graphql", "--config"], switches: ["--preflight"])
             // Checked here too, so a mistyped address is refused before the app is opened.
             _ = try ControlService.address(flags.positionals[0])
             _ = try ControlService.method(flags.value("--method"))
+            if let name = flags.value("--graphql") { _ = try ControlService.graphQLOperation(name) }
             return .test(url: flags.positionals[0], method: flags.value("--method"), preflight: flags.has("--preflight"),
-                         projectFile: flags.value("--config"))
+                         graphQL: flags.value("--graphql"), projectFile: flags.value("--config"))
         case "ports":
             let flags = try Flags(tail, positional: 0, switches: ["--all"])
             return .ports(all: flags.has("--all"))
@@ -313,6 +326,16 @@ public enum CLIParser {
         switch RuleMethod.parse(given) {
         case .success(let methods): return .array(methods.sorted().map { .string($0.rawValue) })
         case .failure(let error): throw ControlService.methodError(error)
+        }
+    }
+
+    /// Every `--graphql`, as `methods` reads every `--method`.
+    private static func graphQLOperations(_ flags: Flags) throws(ControlError) -> JSONValue? {
+        let given = flags.all("--graphql")
+        guard !given.isEmpty else { return nil }
+        switch GraphQLOperation.parse(given) {
+        case .success(let names): return .array(names.sorted().map(JSONValue.string))
+        case .failure(let error): throw ControlService.graphQLError(error)
         }
     }
 
@@ -394,16 +417,17 @@ public enum CLIParser {
             guard let position = Int(flags.positionals[1]) else { throw ControlError(.usage, "position must be a number") }
             return .request(ControlRequest(command: "rules.move", arguments: ["rule": .string(flags.positionals[0]), "position": .int(position)]))
         case "copy":
-            let flags = try Flags(rest, positional: 2, values: ["--name"], repeated: ["--method"])
+            let flags = try Flags(rest, positional: 2, values: ["--name"], repeated: ["--method", "--graphql"])
             var arguments: [String: JSONValue] = ["rule": .string(flags.positionals[0]), "pattern": .string(flags.positionals[1])]
             if let name = flags.value("--name") { arguments["name"] = .string(name) }
             if let methods = try methods(flags) { arguments["methods"] = methods }
+            if let names = try graphQLOperations(flags) { arguments[ControlService.graphQLKey] = names }
             return .request(ControlRequest(command: "rules.copy", arguments: arguments))
         case "set":
             let flags = try Flags(rest, positional: 1, values: Set(["--target", "--name", "--note", "--delay", "--status", "--group"] + bodyFlags),
-                                  repeated: Set(["--header", "--response-header", "--method"] + RewriteList.allCases.map(\.flag)),
+                                  repeated: Set(["--header", "--response-header", "--method", "--graphql"] + RewriteList.allCases.map(\.flag)),
                                   switches: Set(RewriteList.allCases.map(\.clearFlag) + BodyOption.allCases.filter { $0 != .forcedBody }.map(\.clearFlag)
-                                                + ["--no-method", "--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
+                                                + ["--no-method", "--no-graphql", "--no-name", "--no-note", "--strip", "--no-strip", "--keep-host", "--no-keep-host",
                                              "--rewrite-origin", "--no-rewrite-origin", "--no-headers", "--cors", "--no-cors",
                                              "--cache-off", "--no-cache-off", "--no-response-headers", "--keep-addresses", "--no-keep-addresses",
                                              "--no-delay", "--no-status", "--no-group", "--no-response-body"]))
@@ -419,6 +443,9 @@ public enum CLIParser {
             if !flags.all("--method").isEmpty, flags.has("--no-method") { throw ControlError(.usage, "--method and --no-method together") }
             if let methods = try methods(flags) { arguments["methods"] = methods }
             if flags.has("--no-method") { arguments["clearMethods"] = .bool(true) }
+            if !flags.all("--graphql").isEmpty, flags.has("--no-graphql") { throw ControlError(.usage, "--graphql and --no-graphql together") }
+            if let names = try graphQLOperations(flags) { arguments[ControlService.graphQLKey] = names }
+            if flags.has("--no-graphql") { arguments[ControlService.clearArgument(ControlService.graphQLKey)] = .bool(true) }
             for (on, off, key) in [("--strip", "--no-strip", "strip"), ("--keep-host", "--no-keep-host", "keepHost"),
                                    ("--rewrite-origin", "--no-rewrite-origin", "rewriteOrigin"), ("--cors", "--no-cors", "cors"),
                                    ("--cache-off", "--no-cache-off", "cacheOff"), ("--keep-addresses", "--no-keep-addresses", "keepResponseAddresses")] {
@@ -612,10 +639,11 @@ public enum PXSCLI {
             case .failure(let error):
                 return fail(error, json: json, environment)
             }
-        case .test(let url, let method, let preflight, let file):
+        case .test(let url, let method, let preflight, let operation, let file):
             var arguments: [String: JSONValue] = ["url": .string(url)]
             if let method { arguments["method"] = .string(method) }
             if preflight { arguments["preflight"] = .bool(true) }
+            if let operation { arguments["graphqlOperation"] = .string(operation) }
             if let file {
                 switch environment.readFile(file) {
                 case .success(let data):
@@ -849,9 +877,11 @@ public enum PXSCLI {
     }
 
     /// One request of `pxs log`, from the engine's request record JSON;
-    /// what a rule did to the bodies follows, when it did anything.
+    /// what a rule did to the bodies follows, when it did anything. The
+    /// GraphQL name stands where a rule line has it, when one was read.
     static func logLine(_ entry: JSONValue) -> String {
-        var line = "\(entry["method"]?.string ?? "") \(entry["url"]?.string ?? "") → \(entry["status"]?.int.map(String.init) ?? "-") (\(entry["kind"]?.string ?? ""))"
+        let operation = entry["graphqlOperation"]?.string.map { $0 + " " } ?? ""
+        var line = "\(entry["method"]?.string ?? "") \(operation)\(entry["url"]?.string ?? "") → \(entry["status"]?.int.map(String.init) ?? "-") (\(entry["kind"]?.string ?? ""))"
         if entry["requestBodyReplaced"]?.bool == true { line += " · request body replaced" }
         switch entry["responseBodyReplaced"]?.bool {
         case true?: line += " · response body replaced"
@@ -867,7 +897,7 @@ public enum PXSCLI {
         switch verdict {
         case .taken: .ok
         case .noRule, .notRouted: .testNotTaken
-        case .undecidable: .testUndecidable
+        case .undecidable, .dependsOnGraphQLName: .testUndecidable
         }
     }
 
@@ -877,7 +907,8 @@ public enum PXSCLI {
         let url = result["url"]?.string ?? ""
         let host = URLComponents(string: url)?.host ?? url
         let method = result["method"]?.string ?? ""
-        var lines = [result["preflight"]?.bool == true ? "OPTIONS \(url) (CORS preflight for \(method))" : "\(method) \(url)"]
+        let operation = result["graphqlOperation"]?.string.map { $0 + " " } ?? ""
+        var lines = [result["preflight"]?.bool == true ? "OPTIONS \(url) (CORS preflight for \(method))" : "\(method) \(operation)\(url)"]
         let rule = result["rule"].flatMap { $0 == .null ? nil : $0 }
         let sentTo = result["sentTo"]?.string
         switch result["verdict"]?.string.flatMap(AddressTest.Verdict.init(rawValue:)) {
@@ -926,6 +957,10 @@ public enum PXSCLI {
         case .undecidable?:
             let why = result["undecidable"]?.string == "tooLong" ? "the URL is over \(RuleBook.regexInputLimit) bytes" : "the regex ran too long"
             lines.append("undecidable: \(testRuleText(rule))'s regex could not be run (\(why)); the proxy refuses the request")
+        case .dependsOnGraphQLName?:
+            let names = operationNames(rule).joined(separator: ", ")
+            lines.append("depends on the GraphQL operation name: \(testRuleText(rule)) takes only \(names)")
+            lines.append("  give the request's name with --graphql NAME; a request without one goes on to the rules below")
         case nil:
             break
         }
@@ -937,6 +972,7 @@ public enum PXSCLI {
                 switch entry["reason"]?.string {
                 case "disabled": why = "off"
                 case "method": why = "takes only " + (entry["methods"]?.array ?? []).compactMap(\.string).joined(separator: ", ")
+                case "graphql": why = "takes only GraphQL " + operationNames(entry["rule"]).joined(separator: ", ")
                 default: why = "below " + testRuleText(entry["hiddenBy"], short: true) + ", which takes it first"
                 }
                 lines.append("  \(testRuleText(entry["rule"])): \(why)")
@@ -980,6 +1016,11 @@ public enum PXSCLI {
         return adds
     }
 
+    /// The GraphQL names of a rule.
+    private static func operationNames(_ value: JSONValue?) -> [String] {
+        (value?[ControlService.graphQLKey]?.array ?? []).compactMap(\.string)
+    }
+
     /// "rule 2 [api] app.example.com/api → localhost:3000", or "project rule 1 …"
     /// for one from the project file; `short` stops after the number and name.
     static func testRuleText(_ rule: JSONValue?, short: Bool = false) -> String {
@@ -990,6 +1031,7 @@ public enum PXSCLI {
         if short { return text }
         let methods = (rule["methods"]?.array ?? []).compactMap(\.string)
         if !methods.isEmpty { text += " " + methods.joined(separator: ",") }
+        if !operationNames(rule).isEmpty { text += " " + operationNames(rule).joined(separator: ",") }
         text += " " + (rule["regex"]?.bool == true ? "regex " : "") + (rule["match"]?.string ?? "")
         return text + " → " + (rule["target"]?.string ?? "")
     }
@@ -1013,6 +1055,19 @@ public enum PXSCLI {
                 + " · clashes with " + RuleScopeText.line(conflict["existing"] ?? .null))
         }
         for scope in list("removed") { lines.append("\(verb.2) (--replace): " + RuleScopeText.line(scope)) }
+        // Places in the list the import leads to.
+        for entry in list("shadowed") {
+            let by = testRuleText(entry["by"], short: true) + (entry["by"]?["regex"]?.bool == true ? " regex " : " ") + (entry["by"]?["match"]?.string ?? "")
+            for rule in entry["rules"]?.array ?? [] {
+                let methods = (rule["methods"]?.array ?? []).compactMap(\.string).joined(separator: ", ")
+                lines.append("shadowed: \(testRuleText(rule, short: true))\(methods.isEmpty ? "" : " for " + methods) is below \(by), "
+                    + "which has no GraphQL names and takes \(methods.isEmpty ? "its" : "those") requests first; pxs rules move changes the order")
+            }
+        }
+        if result["shadowed"] == nil {
+            lines.append("shadowed: not known, the app's answer left it out; a rule with GraphQL names may be below one that takes its requests first, "
+                + "see pxs rules list")
+        }
         lines.append("\(applied ? "" : "preview: ")added \(list("added").count), skipped \(list("duplicates").count) duplicates, \(list("conflicts").count) conflicts")
         return lines.joined(separator: "\n")
     }
@@ -1125,7 +1180,7 @@ public enum PXSCLI {
         default: target = "passthrough"
         }
         let methods = (rule["methods"]?.array ?? []).compactMap(\.string)
-        let method = methods.isEmpty ? "" : methods.joined(separator: ",") + " "
+        let method = [methods, operationNames(rule)].filter { !$0.isEmpty }.map { $0.joined(separator: ",") + " " }.joined()
         let state = rule["enabled"]?.bool == true ? "on" : "off"
         let name = rule["name"]?.string.map { " [\($0)]" } ?? ""
         let note = rule["note"]?.string.map { " \"\($0)\"" } ?? ""

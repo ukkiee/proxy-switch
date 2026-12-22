@@ -24,6 +24,12 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     public let methods: String?
     /// `methods` as the row shows them: three or more cut to the first and a count (`Copy.methodsShort`).
     public let methodsShown: String?
+    /// `methods` where even that leaves too little room (`Copy.methodsShortest`).
+    public let methodsShortest: String?
+    /// The only GraphQL names the rule takes, all of them; nil for every request.
+    public let graphQL: String?
+    /// `graphQL` as the row shows it, after the methods: the first and a count (`Copy.graphQLShort`).
+    public let graphQLShown: String?
     /// What the row keeps of the target however narrow it gets: the port of a
     /// local target, the last two labels (and port) of a remote host.
     public let targetTail: String
@@ -52,10 +58,10 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     }
 
     /// The pattern as the row's accessibility names read it: after its
-    /// methods, as a request line is written, so two rules on one pattern
-    /// have two names.
+    /// methods, as a request line is written, and its GraphQL names, so two
+    /// rules on one pattern have two names.
     public var spokenPattern: String {
-        methods.map { $0 + " " + pattern } ?? pattern
+        [methods, graphQL, pattern].compactMap(\.self).joined(separator: " ")
     }
 }
 
@@ -74,14 +80,14 @@ public struct RuleHitsSeen: Equatable, Sendable {
 public enum RuleRows {
     /// `answers` is keyed by `TargetProbe.key`; a target not asked yet is unknown.
     /// `saving`: a rule on its way to the Controller, shown in the place it
-    /// will take (its old row when it replaces a rule, the end when new).
+    /// will take (its old row when it replaces a rule, `RuleBook.position` when new).
     /// `removing`: a rule being deleted, already out of the list.
     /// `hits`: nil while routing is not on or nothing has been read.
     public static func rows(_ rules: [Rule], saving: Rule? = nil, removing: String? = nil, answers: [String: Bool],
                             hits: RuleHitsSeen? = nil) -> [RuleRow] {
         var shown = rules.filter { $0.id != removing }
         if let saving {
-            if let index = shown.firstIndex(where: { $0.id == saving.id }) { shown[index] = saving } else { shown.append(saving) }
+            if let index = shown.firstIndex(where: { $0.id == saving.id }) { shown[index] = saving } else { shown = RuleBook.adding(saving, to: shown) }
         }
         return shown.map { rule in
             let reach: ReachDot
@@ -97,6 +103,8 @@ public enum RuleRows {
             let seen = rule.enabled ? hits : nil
             return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target),
                            methods: rule.methods.map(RuleMethod.text), methodsShown: rule.methods.map(Copy.methodsShort),
+                           methodsShortest: rule.methods.map(Copy.methodsShortest),
+                           graphQL: rule.graphQLOperations.map(GraphQLOperation.text), graphQLShown: rule.graphQLOperations.map(Copy.graphQLShort),
                            targetTail: targetTail(rule.target),
                            response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus,
                                                           replacesResponseBody: rule.replaceResponseBody != nil),
@@ -109,13 +117,13 @@ public enum RuleRows {
         }
     }
 
-    /// The pattern or regex after the rule's methods, as `RuleRow.spokenPattern` reads it.
+    /// The pattern or regex after the rule's methods and GraphQL names, as `RuleRow.spokenPattern` reads it.
     public static func matchText(_ rule: Rule) -> String {
         let pattern = switch rule.match {
         case .pattern(let text, _): text
         case .regex(let source, _, _): source
         }
-        return rule.methods.map { RuleMethod.text($0) + " " + pattern } ?? pattern
+        return [rule.methods.map(RuleMethod.text), rule.graphQLOperations.map(GraphQLOperation.text), pattern].compactMap(\.self).joined(separator: " ")
     }
 
     /// The end of `targetText` the row never cuts: ":3000", "acme.test",

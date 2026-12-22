@@ -21,8 +21,9 @@ public struct RequestRecord: Codable, Equatable, Sendable {
         /// A CORS preflight a forward rule with CORS on answered in the
         /// engine; it never reached the target.
         case preflight
-        /// A regex rule could not be run on a URL this long; the engine
-        /// refused it rather than guess where it goes.
+        /// A rule could not tell whether the request is its own: a regex that
+        /// could not be run on the URL, or a GraphQL name that could not be
+        /// read from the body. The engine refused it rather than guess where it goes.
         case undecidable
         /// A forward rule with a forced status and no set body: the engine
         /// answered with that status and no body, and the target was never asked.
@@ -49,6 +50,9 @@ public struct RequestRecord: Codable, Equatable, Sendable {
     public let durationMilliseconds: Int
     /// A short reason when the exchange failed: a `RequestFailure` raw value.
     public let failure: String?
+    /// The GraphQL operation name, on a request whose name a rule asked for
+    /// and that had one. The body it came from is not kept.
+    public internal(set) var graphqlOperation: String?
     /// Counts up from 1 over every record this engine wrote, cleared ones
     /// included, so a reader tells a new record from one it already holds.
     /// Set by `RequestLog.append`.
@@ -64,6 +68,12 @@ public struct RequestRecord: Codable, Equatable, Sendable {
     /// The status that kept the response body from being replaced
     /// (`ResponseBodyOutcome.notReplaced`).
     public internal(set) var responseBodyNotReplacedStatus: Int?
+
+    func with(graphQL name: GraphQLRequestName) -> RequestRecord {
+        var record = self
+        record.graphqlOperation = name.name
+        return record
+    }
 
     /// Sets the response body fields from `RuleBook.responseHead`'s outcome,
     /// so the two never disagree.
@@ -84,8 +94,8 @@ public struct RequestRecord: Codable, Equatable, Sendable {
     /// The rule this request counts for in `RuleHitCounter`: one a rule took,
     /// sent to its target (also when the target could not be reached) or
     /// answered for it (a forced status, a CORS preflight). Not the engine's
-    /// own answers, requests no rule matched, a regex the engine could not
-    /// run, or a body coding the engine refused before asking the target.
+    /// own answers, requests no rule matched, one no rule could be told
+    /// for, or a body coding the engine refused before asking the target.
     var hitRuleID: String? {
         guard let rule else { return nil }
         switch kind {
@@ -110,8 +120,15 @@ public enum RequestFailure: String, CaseIterable, Sendable {
     case upstreamClosed
     case tooManyInformational
     case requestBodyTimeout
+    /// What came of the request body is not HTTP, such as a broken chunk size: answered 400.
+    case badRequestBody
     case urlTooLongForRegex
     case regexTimedOut
+    /// A rule with GraphQL names was reached by a JSON body over
+    /// `GraphQLOperation.bodyLimit`: answered 413, never relayed.
+    case graphqlBodyTooLarge
+    /// The same with a Content-Encoding, so the name cannot be read: answered 415.
+    case graphqlBodyEncoded
     /// A Transfer-Encoding other than just "chunked" (say "gzip, chunked"):
     /// answered 501, never relayed.
     case unsupportedTransferCoding
@@ -130,8 +147,10 @@ public final class RequestLog: Sendable {
 
     public init() {}
 
-    public func append(_ record: RequestRecord) {
-        if let id = record.hitRuleID { ruleHits.add(id, at: record.time) }
+    /// `refusal`: why the engine had settled on refusing the request, which
+    /// the record does not say of one that ended before its answer.
+    public func append(_ record: RequestRecord, refusal: RequestFailure? = nil) {
+        if refusal != .unsupportedTransferCoding, let id = record.hitRuleID { ruleHits.add(id, at: record.time) }
         var record = record
         state.withLock { state in
             state.written += 1

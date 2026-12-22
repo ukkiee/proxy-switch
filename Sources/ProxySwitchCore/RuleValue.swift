@@ -4,7 +4,7 @@ import Foundation
 /// to have changed when a rule was saved elsewhere under an edit screen. What
 /// no edit screen decides (id, name, on or off, source, group) is not here.
 public enum RuleValue: String, CaseIterable, Sendable {
-    case match, target, methods, note
+    case match, target, methods, graphqlOperations, note
     case keepHost, rewriteOrigin, cors, cacheOff
     case headers, dropHeaders, cookies, dropCookies, replaceRequestBody
     case responseHeaders, dropResponseHeaders, responseCookies, dropResponseCookies, replaceResponseBody

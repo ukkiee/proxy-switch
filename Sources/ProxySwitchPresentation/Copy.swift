@@ -94,6 +94,7 @@ public enum Copy {
         case .match: t("패턴(경로 떼기 포함)", "pattern (with its path stripping)")
         case .target: t("대상", "target")
         case .methods: t("메서드", "methods")
+        case .graphqlOperations: t("GraphQL 이름", "GraphQL names")
         case .note: t("메모", "note")
         case .keepHost: t("Host 헤더 유지", "original Host header")
         case .rewriteOrigin: t("Origin·Referer 바꾸기", "Origin and Referer rewrite")
@@ -127,7 +128,7 @@ public enum Copy {
     /// The Controller's match judgment and the form's, in the same words.
     public static func matchClash(_ clash: MatchClash) -> String {
         switch clash {
-        case .sameGroup: matchTaken
+        case .sameGroup(let rule): rule.graphQLOperations == nil ? matchTaken : matchTakenGraphQL
         case .otherGroups: matchTakenInOtherGroup
         }
     }
@@ -182,9 +183,18 @@ public enum Copy {
     }
     /// The rule row's methods: three or more read "PUT 외 2", "PUT +2"; fewer as `RuleMethod.text` writes them.
     public static func methodsShort(_ methods: Set<RuleMethod>) -> String {
-        let sorted = methods.sorted()
-        guard sorted.count >= 3, let first = sorted.first else { return RuleMethod.text(methods) }
-        return t("\(first.rawValue) 외 \(sorted.count - 1)", "\(first.rawValue) +\(sorted.count - 1)")
+        methods.count >= 3 ? methodsShortest(methods) : RuleMethod.text(methods)
+    }
+    /// As `methodsShort`, from two methods on: for a row its GraphQL names leave little room.
+    public static func methodsShortest(_ methods: Set<RuleMethod>) -> String {
+        guard methods.count > 1, let first = methods.min() else { return RuleMethod.text(methods) }
+        return t("\(first.rawValue) 외 \(methods.count - 1)", "\(first.rawValue) +\(methods.count - 1)")
+    }
+    /// The rule row's GraphQL names: the first and a count, "GetUser 외 2", "GetUser +2".
+    /// Shorter than the methods, as one name can be as long as all of those.
+    public static func graphQLShort(_ names: Set<String>) -> String {
+        guard names.count > 1, let first = names.min() else { return GraphQLOperation.text(names) }
+        return t("\(first) 외 \(names.count - 1)", "\(first) +\(names.count - 1)")
     }
     static func timeAgo(seconds: Int) -> String {
         switch Age(seconds: seconds) {
@@ -313,6 +323,12 @@ public enum Copy {
         case .forcedStatusNeedsHeader(let name): forcedStatusNeedsHeader(name)
         case .forcedBody(let problem): forcedBodyProblem(problem)
         case .methodsEmpty: t("메서드를 하나 이상 정해야 해요", "Name at least one method")
+        case .graphQLOperations(.empty): t("쉼표 사이에 GraphQL 이름을 넣어 주세요", "Enter a GraphQL name between the commas")
+        case .graphQLOperations(.notAllowed(let name)):
+            t("GraphQL 이름으로 쓸 수 없어요: \(name). 영문자, 숫자, _ 로 \(GraphQLOperation.nameLimit)자까지, 숫자로 시작하지 않게 써 주세요",
+              "Not a GraphQL name: \(name). Use up to \(GraphQLOperation.nameLimit) letters, digits and _, not starting with a digit")
+        case .graphQLOperations(.tooMany):
+            t("GraphQL 이름은 규칙마다 \(GraphQLOperation.countLimit)개까지예요", "A rule can list at most \(GraphQLOperation.countLimit) GraphQL names")
         case .forcedBodiesTooLarge:
             t("강제 응답 본문, 요청 본문, 응답 본문은 모든 규칙을 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요",
               "Forced response, request and response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit)) across all rules")
@@ -526,6 +542,14 @@ public enum Copy {
         t("대상에 보내기 전에 \(delayLength(milliseconds)) 기다려요 (pxs 로 설정)", "Waits \(delayLength(milliseconds)) before asking the target (set with pxs)")
     }
     public static func methodsPhrase(_ methods: String) -> String { t("\(methods) 요청만", "\(methods) only") }
+    public static func graphQLPhrase(_ names: String) -> String { t("GraphQL \(names) 요청만", "GraphQL \(names) only") }
+    public static var graphQLMenuItem: String { t("GraphQL 이름…", "GraphQL Names…") }
+    public static var graphQLLabel: String { t("GraphQL 이름", "GraphQL names") }
+    public static let graphQLPlaceholder = "GetUser, SaveOrder"
+    public static var graphQLHint: String {
+        t("이 이름의 요청만 받아요. 여러 개는 쉼표로 나누고, 비우면 모든 요청이에요",
+          "Takes only requests with these names. Separate several with commas; leave blank for every request")
+    }
     public static func forcedStatusSetWithPxs(_ status: Int) -> String {
         t("대상에 보내지 않고 \(status) 로 답해요 (pxs 로 설정)", "Answers \(status) without asking the target (set with pxs)")
     }
@@ -811,12 +835,17 @@ public enum Copy {
     public static var duplicateRule: String { t("규칙 복제", "Duplicate rule") }
     public static var duplicateHelp: String { t("이 규칙의 설정을 그대로 채운 새 규칙을 열어요", "Opens a new rule with this rule’s settings filled in") }
     public static var duplicateSamePattern: String {
-        t("복제한 규칙과 패턴이 같아요. 다른 패턴을 넣거나 겹치지 않는 메서드를 골라 주세요",
-          "This is the pattern of the rule you duplicated. Enter a different one, or choose methods it doesn’t take")
+        t("복제한 규칙과 패턴이 같아요. 다른 패턴을 넣거나, 메서드나 GraphQL 이름을 겹치지 않게 골라 주세요",
+          "This is the pattern of the rule you duplicated. Enter a different one, or choose methods or GraphQL names it doesn’t take")
     }
     public static var matchTaken: String {
         t("같은 패턴에 이 메서드를 받는 규칙이 이미 있어요. 다른 패턴이나 메서드를 골라 주세요",
           "Another rule already takes this pattern with one of these methods. Choose another pattern or other methods")
+    }
+    /// As `matchTaken`, between two rules with GraphQL names.
+    static var matchTakenGraphQL: String {
+        t("같은 패턴에 이 GraphQL 이름을 받는 규칙이 이미 있어요. 다른 이름이나 패턴, 메서드를 골라 주세요",
+          "Another rule already takes this pattern with one of these GraphQL names and methods. Choose other names, another pattern or other methods")
     }
     /// The form's own rule fits the saved rules' total; the project rules in force take it over.
     public static var bodiesTooLargeWithProject: String {
@@ -1097,6 +1126,18 @@ public enum Copy {
         t("규칙을 열어 요청·응답 수정에서 채우거나 pxs rules set 으로 채워요",
           "Fill them in under Modify request and response in the rule, or with pxs rules set")
     }
+    /// Rules with GraphQL names below one that takes every name, in the list the import leads to.
+    public static func importShadowed(_ count: Int) -> String {
+        t("앞 규칙에 가려지는 규칙 \(count)개", count == 1 ? "1 rule below one that takes its requests first" : "\(count) rules below one that takes their requests first")
+    }
+    /// `methods`: the ones `other` takes first, nil for all of the rule's.
+    public static func importShadowed(_ rule: String, by other: String, methods: String?) -> String {
+        guard let methods else { return t("\(other)에 가려짐: \(rule)", "Below \(other), which takes its requests first: \(rule)") }
+        return t("\(methods) 요청이 \(other)에 가려짐: \(rule)", "Below \(other), which takes its \(methods) requests first: \(rule)")
+    }
+    public static var importShadowedHint: String {
+        t("가져온 뒤에 가려지는 규칙을 위로 옮기면 그 요청을 받아요", "After importing, move the rule up and it takes its requests")
+    }
     public static var importNothing: String { t("추가할 규칙이 없어요", "No rules to add") }
     public static var importConfirm: String { t("추가하기", "Add rules") }
     public static func importUnreadable(_ detail: String) -> String { t("규칙 파일로 읽지 못했어요: \(detail)", "Couldn’t read this as a rules file: \(detail)") }
@@ -1280,6 +1321,7 @@ public enum Copy {
     }
 
     public static var logDetailAddress: String { t("주소", "Address") }
+    public static let logDetailGraphQL = "GraphQL"
     public static var logDetailResult: String { t("결과", "Result") }
     public static var logDetailTarget: String { t("보낸 곳", "Sent to") }
     public static var logDetailRule: String { t("규칙", "Rule") }
@@ -1292,7 +1334,7 @@ public enum Copy {
 
     /// One sentence a screen reader reads for a row.
     public static func logRowAccessibility(_ row: RequestRow) -> String {
-        var parts = [row.method + " " + row.host + row.path, logOutcome(row.outcome, status: row.status)]
+        var parts = [[row.method, row.graphQL, row.host + row.path].compactMap(\.self).joined(separator: " "), logOutcome(row.outcome, status: row.status)]
         if let reason = row.reason { parts.append(reason) }
         parts.append(t("보낸 곳 ", "sent to ") + logDestination(row.destination))
         parts.append(row.rule == .none ? logNoRule : t("규칙 ", "rule ") + logRule(row.rule))
@@ -1316,8 +1358,13 @@ public enum Copy {
         case "upstreamClosed": t("응답 도중 대상 서버가 연결을 끊었어요", "The target server closed the connection mid-response")
         case "tooManyInformational": t("대상 서버가 중간 응답만 너무 많이 보냈어요", "The target server sent too many interim responses")
         case "requestBodyTimeout": t("요청 본문이 오다가 멈췄어요", "The request body stopped arriving")
+        case "badRequestBody": t("요청 본문이 HTTP 형식에 맞지 않아 400으로 답했어요", "The request body wasn’t valid HTTP, so it got a 400")
         case "urlTooLongForRegex": t("주소가 너무 길어 정규식 규칙을 판정하지 못했어요", "The address was too long to check against the regex rule")
         case "regexTimedOut": t("정규식 판정이 너무 오래 걸려 멈췄어요", "Checking the regex took too long, so it was stopped")
+        case "graphqlBodyTooLarge": t("본문이 너무 커서 GraphQL 이름을 읽지 못해 보내지 않았어요",
+                                      "Not sent: too large to read its GraphQL name")
+        case "graphqlBodyEncoded": t("압축된 본문에서 GraphQL 이름을 읽지 못해 보내지 않았어요",
+                                     "Not sent: compressed, so its GraphQL name is unreadable")
         case "unsupportedTransferCoding": t("요청 본문의 전송 방식(압축 등)을 처리할 수 없어 보내지 않았어요",
                                             "The request body’s transfer coding, such as compression, isn’t supported, so it wasn’t sent")
         case "targetOnThisMac": t("휴대폰 요청이 이 Mac 자신을 가리켜서 보내지 않았어요", "The phone’s request pointed at this Mac itself, so it wasn’t sent")
@@ -1502,11 +1549,16 @@ public enum Copy {
     }
     /// "2번 규칙(api.example.com/orders)", "프로젝트 규칙 1번(…)".
     public static func addressTestRule(_ place: AddressTestReport.Place) -> String {
-        let what = place.rule.note ?? RuleRows.matchText(place.rule)
         switch place.list {
-        case .saved: return t("\(place.position)번 규칙(\(what))", "Rule \(place.position) (\(what))")
-        case .project: return t("프로젝트 규칙 \(place.position)번(\(what))", "Project rule \(place.position) (\(what))")
+        case .saved: return numberedRule(place.rule, position: place.position)
+        case .project:
+            let what = place.rule.note ?? RuleRows.matchText(place.rule)
+            return t("프로젝트 규칙 \(place.position)번(\(what))", "Project rule \(place.position) (\(what))")
         }
+    }
+    static func numberedRule(_ rule: Rule, position: Int) -> String {
+        let what = rule.note ?? RuleRows.matchText(rule)
+        return t("\(position)번 규칙(\(what))", "Rule \(position) (\(what))")
     }
     public static func addressTestForward(_ rule: String, to target: String) -> String {
         t("\(rule)이 받아서 보내요 → \(target)", "\(rule) takes it and sends it to \(target)")
@@ -1536,6 +1588,14 @@ public enum Copy {
     public static func addressTestHeaders(_ count: Int) -> String { t("요청 헤더 \(count)개", count == 1 ? "1 request header" : "\(count) request headers") }
     public static func addressTestOff(_ rules: String) -> String { t("꺼져 있음: \(rules)", "Off: \(rules)") }
     public static func addressTestOtherMethods(_ rules: String) -> String { t("다른 메서드만 받음: \(rules)", "Other methods only: \(rules)") }
+    public static var addressTestGraphQLLabel: String { t("GraphQL 이름", "GraphQL name") }
+    public static let addressTestGraphQLPlaceholder = "GetUser"
+    /// The rule takes only some names and the request's is not known.
+    public static func addressTestDependsOnGraphQL(_ rule: String, names: String) -> String {
+        t("\(rule)은 GraphQL 이름이 \(names)일 때만 받아요. 요청의 이름을 넣고 다시 시험해 주세요",
+          "\(rule) takes only the GraphQL names \(names). Enter the request’s name and test again")
+    }
+    public static func addressTestOtherGraphQL(_ rules: String) -> String { t("다른 GraphQL 이름만 받음: \(rules)", "Other GraphQL names only: \(rules)") }
     public static func addressTestHidden(_ rules: String, by rule: String) -> String {
         t("\(rule)에 가려짐: \(rules)", "Below \(rule), which takes it first: \(rules)")
     }

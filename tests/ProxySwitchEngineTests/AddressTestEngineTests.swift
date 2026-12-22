@@ -25,7 +25,10 @@ struct AddressTestEngineTests {
         var off = rule("off", "api.test/v1/items", .local(port: target.port))
         off.enabled = false
         let keep = rule("keep", "api.test/keep", .passthrough, headers: [HeaderSetting(name: "X-Test", value: "1")])
-        let rules = [off, reads, writes, corsForced, corsTarget, keep]
+        // A GET's name is in its address, so the test and the engine both know it.
+        var named = rule("named", "api.test/graphql", .local(port: target.port))
+        named.graphQLOperations = ["GetUser"]
+        let rules = [off, reads, writes, corsForced, corsTarget, keep, named]
         let book = try RuleBook(ConfigFile(rules: rules))
         let ruleHost = "http://api.test", elsewhere = "http://app.test"
         let cases: [(url: String, method: RuleMethod, preflightFrom: String?)] = [
@@ -43,6 +46,9 @@ struct AddressTestEngineTests {
             ("http://api.test/other", .GET, nil),
             ("http://api.test/keep/a", .GET, nil),
             ("http://elsewhere.test/", .GET, nil),
+            ("http://api.test/graphql?operationName=GetUser", .GET, nil),
+            ("http://api.test/graphql?operationName=GetCart", .GET, nil),
+            ("http://api.test/graphql", .POST, ruleHost),
         ]
         try await Harness.with(rules) { harness in
             for (index, item) in cases.enumerated() {
@@ -75,6 +81,7 @@ struct AddressTestEngineTests {
                 case .noRule: #expect(record.kind == .noMatch, "\(item)")
                 case .notRouted: #expect(record.kind == .refused, "\(item)")
                 case .undecidable: #expect(record.kind == .undecidable, "\(item)")
+                case .dependsOnGraphQLName: Issue.record("no case leaves the name open: \(item)")
                 }
                 // Where the test says it goes, the target got exactly that path.
                 let reached = target.requests.dropFirst(before).map(\.target)

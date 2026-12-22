@@ -26,19 +26,16 @@ import Testing
     @Test func aMethodChangeThatEndsTheClashTakesTheFailureAway() {
         let cleared = store(failure: .sameGroup(onAPI("w", [.POST])))
         cleared.form.methods = [.PUT]
-        cleared.formMethodsChanged()
         #expect(cleared.formFailure == nil)
 
         let still = store(failure: .sameGroup(onAPI("w", [.POST])))
         still.form.methods = [.POST, .PUT]
-        still.formMethodsChanged()
         #expect(still.formFailure == Copy.matchClash(.sameGroup(onAPI("w", [.POST]))))
     }
 
     @Test func anotherFailureStaysThroughAMethodChange() {
         let other = store(failure: nil)
         other.form.methods = [.PUT]
-        other.formMethodsChanged()
         #expect(other.formFailure == Copy.failure(ControlError(.settingsWriteFailed, "refused")))
     }
 }

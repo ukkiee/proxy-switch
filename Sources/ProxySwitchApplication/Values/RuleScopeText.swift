@@ -11,6 +11,7 @@ public enum RuleScopeText {
             "match": .string(scope.match),
             "regex": .bool(scope.isRegex),
             "methods": scope.methods.map { .array($0.sorted().map { .string($0.rawValue) }) } ?? .null,
+            "graphqlOperations": scope.graphQLOperations.map { .array($0.sorted().map(JSONValue.string)) } ?? .null,
             "target": .string(RuleEdits.targetText(scope.target)),
             "otherRemote": .bool(scope.sendsToOtherRemote),
             "headerNames": .array(scope.headerNames.map(JSONValue.string)),
@@ -109,6 +110,8 @@ public enum RuleScopeText {
         details.append((scope["regex"]?.bool == true ? "regex " : "match ") + (scope["match"]?.string ?? ""))
         let methods = (scope["methods"]?.array ?? []).compactMap(\.string)
         if !methods.isEmpty { details.append("only " + methods.joined(separator: ", ")) }
+        let operations = (scope["graphqlOperations"]?.array ?? []).compactMap(\.string)
+        if !operations.isEmpty { details.append("only GraphQL " + operations.joined(separator: ", ")) }
         let headers = (scope["headerNames"]?.array ?? []).compactMap(\.string)
         if !headers.isEmpty { details.append("sets headers " + headers.joined(separator: ", ") + valuesNote(scope, .headerValue)) }
         if scope["keepHost"]?.bool == true { details.append("keeps Host") }

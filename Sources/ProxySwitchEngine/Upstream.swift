@@ -249,6 +249,8 @@ struct UpstreamPlan {
     let preflight: [HTTPHeaderField]?
     /// The engine's own answer in place of the target's.
     let forced: ForcedAnswer?
+    /// What was known of the request's GraphQL name when this was decided.
+    let graphQL: GraphQLRequestName
 
     struct ForcedAnswer {
         let status: HTTPResponseStatus
@@ -261,6 +263,9 @@ struct UpstreamPlan {
         case upstream(UpstreamPlan)
         /// Nowhere to send it (`Decision.undecidable`); the caller answers it.
         case undecidable(RuleRef, Undecidable)
+        /// The rules need the request's GraphQL name (`Decision.needsGraphQLName`);
+        /// the caller finds it and asks again with the same rules.
+        case needsGraphQLName(RuleRef)
     }
 
     /// `fromPhone`: the request came in on the phone listener. Where it goes
@@ -268,7 +273,7 @@ struct UpstreamPlan {
     /// rule matched), that host must not be this Mac: its services that
     /// listen on loopback only were never open to the LAN. A forward rule's
     /// target, localhost included, is chosen by the user and stays reachable.
-    static func route(_ clientHead: HTTPRequestHead, url: RequestURL, rules: RuleBook, options: EngineOptions,
+    static func route(_ clientHead: HTTPRequestHead, url: RequestURL, graphQL name: GraphQLRequestName = .unread, rules: RuleBook, options: EngineOptions,
                       upstreamTLS: NIOSSLContext, fromPhone: Bool) -> Routing {
         let upgrade = url.scheme.isWebSocket
         var fields = requestFieldsWithoutHopByHop(clientHead.headers, keepUpgrade: upgrade)
@@ -286,7 +291,7 @@ struct UpstreamPlan {
         var delay: TimeAmount?
         var preflight: [HTTPHeaderField]?
         var forced: ForcedAnswer?
-        switch rules.decide(url, method: clientHead.method.rawValue, headers: asSent) {
+        switch rules.decide(url, method: clientHead.method.rawValue, headers: asSent, graphQL: name) {
         case .forward(let forwarding):
             let destination = forwarding.destination
             fields = forwarding.headers.apply(to: fields)
@@ -319,6 +324,8 @@ struct UpstreamPlan {
             break
         case .undecidable(let ref, let why):
             return .undecidable(ref, why)
+        case .needsGraphQLName(let ref):
+            return .needsGraphQLName(ref)
         }
         if !fields.contains(where: { $0.name.lowercased() == "host" }) {
             fields.insert(HTTPHeaderField(name: "Host", value: url.authority), at: 0)
@@ -351,7 +358,8 @@ struct UpstreamPlan {
             requestHeaders: asSent,
             delay: delay,
             preflight: preflight,
-            forced: forced
+            forced: forced,
+            graphQL: name
         ))
     }
 }
@@ -404,8 +412,8 @@ final class ProxyExchange: Exchange {
     private weak var front: FrontHandler?
     private let plan: UpstreamPlan
     private let clientHead: HTTPRequestHead
-    private let started: DispatchTime
-    private let startedAt = Date()
+    /// Some time ago when the body was held for a GraphQL name first.
+    private let arrival: Arrival
     private let log: RequestLog
     private var upstream: Channel?
     private var upstreamHandler: UpstreamHandler?
@@ -423,7 +431,7 @@ final class ProxyExchange: Exchange {
     /// or a failed write, leaves this false.
     private var requestDelivered = false
     /// The engine gave the client its "100 Continue".
-    private var toldToSend = false
+    private var toldToSend: Bool
     private var keepClient: Bool
     private var handshakeTimer: Scheduled<Void>?
     private var responseTimer: Scheduled<Void>?
@@ -438,11 +446,13 @@ final class ProxyExchange: Exchange {
     struct NoResponse: Error {}
     struct TooManyInformational: Error {}
 
-    init(front: FrontHandler, plan: UpstreamPlan, clientHead: HTTPRequestHead, started: DispatchTime) {
+    /// `toldToSend`: the client already got its "100 Continue".
+    init(front: FrontHandler, plan: UpstreamPlan, clientHead: HTTPRequestHead, arrival: Arrival, toldToSend: Bool = false) {
         self.front = front
         self.plan = plan
         self.clientHead = clientHead
-        self.started = started
+        self.arrival = arrival
+        self.toldToSend = toldToSend
         self.log = front.proxy.log
         self.upstreamReady = plan.tls == nil
         // A WebSocket request's decoder stopped at its end; unless it upgrades,
@@ -463,11 +473,15 @@ final class ProxyExchange: Exchange {
     /// during the rule's delay queue behind it; reads stay held until the
     /// upstream is up, which also stops the body clock for the wait.
     func connect(on eventLoop: EventLoop) {
-        pending.append(.head(plan.head))
+        var head = plan.head
+        // The client was told to send already: the body follows at once, and
+        // a target has no say left in whether it should.
+        if toldToSend { head.headers.remove(name: "expect") }
+        pending.append(.head(head))
         // The target never sees this expectation (the rule replaces the body
         // or drops the header), so nothing else would tell the client to send
         // the body it holds back.
-        if clientHead.waitsForContinue, !plan.head.expectsContinue {
+        if !toldToSend, clientHead.waitsForContinue, !plan.head.expectsContinue {
             toldToSend = true
             front?.sendContinue()
         }
@@ -590,17 +604,17 @@ final class ProxyExchange: Exchange {
         upstreamHandler?.resume()
     }
 
-    override func clientStalled() -> Bool {
+    override func clientFailed(_ why: RequestFailure) -> Bool {
         guard !done, let front else { return false }
         done = true
         stopTimers()
-        if !responseStarted { status = Int(HTTPResponseStatus.requestTimeout.code) }
-        record(failure: .requestBodyTimeout)
+        if !responseStarted { status = why.toClient.map { Int($0.status.code) } }
+        record(failure: why)
         upstream?.close(promise: nil)
         if responseStarted {
             front.closeAfterWrites()
         } else {
-            front.sendSimple(status: .requestTimeout, body: "request body timed out\n", contentType: "text/plain; charset=utf-8", keepAlive: false)
+            front.sendFailure(why)
         }
         return true
     }
@@ -743,13 +757,13 @@ final class ProxyExchange: Exchange {
     }
 
     private func record(failure: RequestFailure?) {
-        var record = RequestRecord(time: startedAt, method: clientHead.method.rawValue, url: plan.logURL, kind: plan.kind, rule: plan.rule,
-                                   target: plan.target, status: status, durationMilliseconds: milliseconds(since: started), failure: failure?.rawValue)
+        var record = RequestRecord(time: arrival.time, method: clientHead.method.rawValue, url: plan.logURL, kind: plan.kind, rule: plan.rule,
+                                   target: plan.target, status: status, durationMilliseconds: arrival.millisecondsSince, failure: failure?.rawValue)
         // Only once its end went out did the target get the rule's body. A
         // target that answered has a connection it went out on.
         if plan.requestBody != nil, requestSent, requestDelivered || responseStarted { record.requestBodyReplaced = true }
         if let responseBody { record.note(responseBody: responseBody) }
-        log.append(record)
+        log.append(record.with(graphQL: plan.graphQL))
     }
 
     /// After a 101 both connections carry raw bytes. Relays go in first and

@@ -16,7 +16,7 @@ import Testing
         switch decision {
         case .forward(let forwarding): forwarding.rule.id
         case .passthrough(let ref, _, _): ref.id
-        case .noMatch, .undecidable: nil
+        case .noMatch, .undecidable, .needsGraphQLName: nil
         }
     }
 

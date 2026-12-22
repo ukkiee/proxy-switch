@@ -55,6 +55,11 @@ public struct Rule: Equatable, Sendable {
     /// preflight is matched by the method it asks about
     /// (`RuleBook.matchingMethod`). Never empty: `RuleProblem.Reason.methodsEmpty`.
     public var methods: Set<RuleMethod>?
+    /// The GraphQL operation names the rule takes; nil takes every request,
+    /// GraphQL or not. A request with another name, or with none, is not this
+    /// rule's: the next rule is tried. A CORS preflight has no name. Only what
+    /// `GraphQLOperation.problem` lets through.
+    public var graphQLOperations: Set<String>?
     /// Request header names taken out of the request, compared without case.
     public var dropHeaders: [String]
     /// Response header names taken out of the response, compared without case.
@@ -98,6 +103,7 @@ public struct Rule: Equatable, Sendable {
         forcedBody: String? = nil,
         group: String? = nil,
         methods: Set<RuleMethod>? = nil,
+        graphQLOperations: Set<String>? = nil,
         dropHeaders: [String] = [],
         dropResponseHeaders: [String] = [],
         cookies: [CookieSetting] = [],
@@ -126,6 +132,7 @@ public struct Rule: Equatable, Sendable {
         self.forcedBody = forcedBody
         self.group = group
         self.methods = methods
+        self.graphQLOperations = graphQLOperations
         self.dropHeaders = dropHeaders
         self.dropResponseHeaders = dropResponseHeaders
         self.cookies = cookies

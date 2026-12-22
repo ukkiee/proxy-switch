@@ -39,6 +39,8 @@ public enum PageCatalog {
             sample("error-bad-upstream", ErrorPage.badUpstream("http://localhost:3000")),
             sample("error-url-too-long", ErrorPage.urlTooLongForRegex(rule: "api routes", limit: RuleBook.regexInputLimit)),
             sample("error-regex-timeout", ErrorPage.regexTimedOut(rule: "api routes")),
+            sample("error-graphql-body-too-large", ErrorPage.graphQLBodyTooLarge(rule: "save order", limit: GraphQLOperation.bodyLimit)),
+            sample("error-graphql-body-encoded", ErrorPage.graphQLBodyEncoded(rule: "save order")),
             sample("error-no-response", ErrorPage.noResponse("http://localhost:3000", waitedMilliseconds: 30000)),
             sample("error-tls-timeout", ErrorPage.tlsTimedOut("https://localhost:3443")),
             sample("error-target-on-this-mac", ErrorPage.targetOnThisMac()),

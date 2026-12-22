@@ -25,6 +25,8 @@ public struct RuleScope: Equatable, Sendable {
     public let match: String
     /// The only methods the rule takes, nil for every one (`Rule.methods`).
     public let methods: Set<RuleMethod>?
+    /// The only GraphQL operation names the rule takes, nil for every request (`Rule.graphQLOperations`).
+    public let graphQLOperations: Set<String>?
     public let isRegex: Bool
     public let target: RuleTarget
     /// Header names only; values never leave the rule through this.
@@ -92,6 +94,7 @@ public struct RuleScope: Equatable, Sendable {
         enabled = rule.enabled
         group = rule.group
         methods = rule.methods
+        graphQLOperations = rule.graphQLOperations
         target = rule.target
         keepHost = rule.keepHost
         rewriteOrigin = rule.rewriteOrigin

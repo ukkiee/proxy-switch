@@ -83,6 +83,7 @@ public struct ControlService: Sendable {
             map.forcedBody = try arguments.string("forcedBody")
             map.group = try arguments.string("group")
             map.methods = try arguments.strings("methods").map(Self.methods)
+            map.graphQLOperations = try arguments.strings(Self.graphQLKey).map(Self.graphQLOperations)
             let lists = try Self.rewriteLists(&arguments, clearing: false)
             map.dropHeaders = lists[.dropHeaders] ?? []
             map.dropResponseHeaders = lists[.dropResponseHeaders] ?? []
@@ -165,6 +166,13 @@ public struct ControlService: Sendable {
                 guard change.methods == nil else { throw ControlError(.usage, "methods and clearMethods together") }
                 change.methods = .some(nil)
             }
+            if let names = try arguments.strings(Self.graphQLKey) { change.graphQLOperations = .some(try Self.graphQLOperations(names)) }
+            if try arguments.bool(Self.clearArgument(Self.graphQLKey)) == true {
+                guard change.graphQLOperations == nil else {
+                    throw ControlError(.usage, "\(Self.graphQLKey) and \(Self.clearArgument(Self.graphQLKey)) together")
+                }
+                change.graphQLOperations = .some(nil)
+            }
             if let headers = try arguments.strings("responseHeaders") { change.responseHeaders = try headers.map(Self.responseHeader) }
             if try arguments.bool("clearResponseHeaders") == true {
                 guard change.responseHeaders == nil else { throw ControlError(.usage, "responseHeaders and clearResponseHeaders together") }
@@ -187,8 +195,10 @@ public struct ControlService: Sendable {
             let pattern = try arguments.requiredString("pattern")
             let name = try arguments.string("name")
             let methods = try arguments.strings("methods").map(Self.methods)
+            let operations = try arguments.strings(Self.graphQLKey).map(Self.graphQLOperations)
             try arguments.finish()
-            return .object(["rule": JSONValue(encoding: try await controller.copy(reference, pattern: pattern, name: name, methods: methods).get())])
+            return .object(["rule": JSONValue(encoding: try await controller.copy(reference, pattern: pattern, name: name, methods: methods,
+                                                                                  graphQLOperations: operations).get())])
         case "groups.list":
             try arguments.finish()
             return .object(["groups": .array(RuleGroups.groups(await controller.status().rules).map(Self.groupJSON))])
@@ -215,6 +225,7 @@ public struct ControlService: Sendable {
             let url = try Self.address(try arguments.requiredString("url"))
             let method = try Self.method(try arguments.string("method"))
             let preflight = try arguments.bool("preflight") ?? false
+            let operation = try arguments.string("graphqlOperation").map(Self.graphQLOperation)
             let path = try arguments.string("projectPath")
             let contents = try arguments.string("projectContents")
             try arguments.finish()
@@ -225,7 +236,7 @@ public struct ControlService: Sendable {
             case (let path?, let contents?): project = try ProjectRules.projectRules(path: path, contents: contents)
             default: throw ControlError(.usage, "projectPath and projectContents go together")
             }
-            return Self.addressTestJSON(try await controller.testAddress(url, method: method, preflight: preflight, project: project).get())
+            return Self.addressTestJSON(try await controller.testAddress(url, method: method, preflight: preflight, graphQL: operation, project: project).get())
         case "log":
             try arguments.finish()
             return .object(["requests": try await controller.recentRequests().get()])
@@ -247,7 +258,7 @@ public struct ControlService: Sendable {
             let apply = try arguments.bool("apply") ?? false
             try arguments.finish()
             let plan = try await controller.importRules(Data(contents.utf8), replace: replace, apply: apply).get()
-            return .object([
+            return Self.importJSON([
                 "applied": .bool(apply),
                 "added": .array(plan.additions.map(RuleScopeText.json)),
                 "duplicates": .array(plan.duplicates.map(RuleScopeText.json)),
@@ -256,7 +267,7 @@ public struct ControlService: Sendable {
                 }),
                 "needHeaderValues": .array(plan.needHeaderValues.map(JSONValue.string)),
                 "removed": .array(plan.removed.map(RuleScopeText.json)),
-            ])
+            ], shadowed: plan.shadowed)
         default:
             throw ControlError(.usage, "unknown command", detail: .object(["command": .string(request.command),
                                                                           "known": .array(Self.commands.map(JSONValue.string))]))
@@ -355,6 +366,35 @@ public struct ControlService: Sendable {
         }
     }
 
+    /// The `map`, `rules.set` and `rules.copy` argument and the settings key of `Rule.graphQLOperations`.
+    public static let graphQLKey = RuleValue.graphqlOperations.rawValue
+
+    /// Read as `pxs map --graphql` reads them (`GraphQLOperation.parse`).
+    static func graphQLOperations(_ words: [String]) throws(ControlError) -> Set<String> {
+        switch GraphQLOperation.parse(words) {
+        case .success(let names): return names
+        case .failure(let error): throw graphQLError(error)
+        }
+    }
+
+    public static func graphQLError(_ error: GraphQLNameError) -> ControlError {
+        let form = "letters, digits and _, not starting with a digit, at most \(GraphQLOperation.nameLimit) long"
+        return switch error {
+        case .empty: ControlError(.usage, "a GraphQL name list needs at least one operation name: \(form)")
+        case .notAllowed(let word): ControlError(.usage, "a GraphQL operation name is \(form)", detail: .string(word))
+        case .tooMany: ControlError(.usage, "a rule takes at most \(GraphQLOperation.countLimit) GraphQL operation names")
+        }
+    }
+
+    /// One name, read as `--graphql` reads a list.
+    public static func graphQLOperation(_ text: String) throws(ControlError) -> String {
+        let names = try graphQLOperations([text])
+        guard names.count == 1, let name = names.first else {
+            throw ControlError(.usage, "an address test takes one GraphQL operation name", detail: .string(text))
+        }
+        return name
+    }
+
     /// An http or https URL, read by `AddressTest.parse` for the socket and pxs alike.
     public static func address(_ text: String) throws(ControlError) -> RequestURL {
         switch AddressTest.parse(text) {
@@ -376,8 +416,37 @@ public struct ControlService: Sendable {
         return method
     }
 
+    /// An import's answer with `shadowed`: for each rule that takes requests
+    /// first, the rules below it, by their places in the list the import leads
+    /// to. The import may have been saved by now, so where `shadowed` would
+    /// make the answer longer than the socket carries it is left out, which
+    /// pxs tells.
+    static func importJSON(_ answer: [String: JSONValue], shadowed: [RuleBook.Shadowed], limit: Int = ControlSocketServer.lineLimit) -> JSONValue {
+        func placed(_ rule: Rule, at index: Int) -> [String: JSONValue] {
+            var object: [String: JSONValue] = ["position": .int(index + 1)]
+            if let name = rule.name { object["name"] = .string(name) }
+            return object
+        }
+        var whole = answer
+        whole["shadowed"] = .array(Dictionary(grouping: shadowed, by: \.byIndex).sorted { $0.key < $1.key }.map { index, below in
+            let scope = RuleScope(below[0].by)
+            var by = placed(below[0].by, at: index)
+            // The rules below are on the same one.
+            by["match"] = .string(scope.match)
+            if scope.isRegex { by["regex"] = .bool(true) }
+            return .object(["by": .object(by), "rules": .array(below.map {
+                var rule = placed($0.rule, at: $0.index)
+                if let methods = $0.methods { rule["methods"] = .array(methods.sorted().map { .string($0.rawValue) }) }
+                return .object(rule)
+            })])
+        })
+        return .object(ControlResponse.success(.object(whole)).json.line().utf8.count > limit ? answer : whole)
+    }
+
     /// The test as `pxs test --json` prints it: each rule it names as
-    /// `RuleScopeText.json` with its list and position.
+    /// `RuleScopeText.json` with its list and position. GraphQL names can be
+    /// long, so each rule's stand once: a rule passed over by them says so in
+    /// `reason`, and `hiddenBy` is the taking rule, whole in `rule`.
     public static func addressTestJSON(_ report: AddressTestReport) -> JSONValue {
         let test = report.test
         func rule(_ ref: RuleRef) -> JSONValue {
@@ -419,7 +488,7 @@ public struct ControlService: Sendable {
                 "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
                 "responseHeaderNames": .array(taken ? response.set.map { .string($0.name) } : []),
             ].merging(rewriteJSON(test, response)) { first, _ in first })
-        case .noMatch, .undecidable:
+        case .noMatch, .undecidable, .needsGraphQLName:
             break
         }
         if test.preflight, let answers = test.answers, case .object(var object) = answer {
@@ -438,6 +507,8 @@ public struct ControlService: Sendable {
             let text: String = switch why {
             case .tooLong: "tooLong"
             case .timedOut: "timedOut"
+            case .graphQL(.tooLarge): "graphqlBodyTooLarge"
+            case .graphQL(.encoded): "graphqlBodyEncoded"
             }
             undecidable = .string(text)
         }
@@ -445,6 +516,7 @@ public struct ControlService: Sendable {
             "url": .string(test.url.matchText),
             "method": .string(test.method.rawValue),
             "preflight": .bool(test.preflight),
+            "graphqlOperation": test.graphQLName.map(JSONValue.string) ?? .null,
             "verdict": .string(test.verdict.rawValue),
             "routed": .bool(test.routed),
             "rule": test.rule.map(rule) ?? .null,
@@ -458,9 +530,13 @@ public struct ControlService: Sendable {
                 case .method(let methods):
                     object["reason"] = .string("method")
                     object["methods"] = .array(methods.sorted().map { .string($0.rawValue) })
+                case .graphQL:
+                    object["reason"] = .string("graphql")
                 case .hidden(let by):
                     object["reason"] = .string("hidden")
-                    object["hiddenBy"] = rule(by)
+                    guard case .object(var hiding) = rule(by) else { break }
+                    hiding[Self.graphQLKey] = nil
+                    object["hiddenBy"] = .object(hiding)
                 }
                 return .object(object)
             }),

@@ -14,14 +14,14 @@ extension Controller {
         }
     }
 
-    /// The panel's "추가": appends the rule as written, through the same checks
-    /// as every save. Unlike `map`, routing stays as it is. `duplicate`: the
+    /// The panel's "추가": puts the rule in as written, where `map` would
+    /// (`RuleBook.position`), through the same checks as every save. Unlike `map`, routing stays as it is. `duplicate`: the
     /// rule is the panel's copy of another, held to `copy`'s match judgment
     /// (`RuleEdits.checkClash`) against the rules as they are at the save, as
     /// another save may have come in since the form judged it.
     public func add(_ rule: Rule, duplicate: Bool = false) async -> Result<Rule, ControlError> {
         await change {
-            let rules = config.rules + [rule]
+            let rules = RuleBook.adding(rule, to: config.rules)
             if duplicate {
                 do throws(ControlError) { try RuleEdits.checkClash(rule, in: rules) } catch { return .failure(error) }
             }
@@ -39,11 +39,11 @@ extension Controller {
     /// still that, the screen's rule goes over it whole. Any other is told
     /// too, the one `opened` included: the person decided over `told`.
     ///
-    /// A change of methods is held to the same match judgment as `update`
-    /// (`RuleEdits.checkClash`); an edit that keeps the methods is not, as
-    /// the panel's "추가" is not. The methods count as changed against
-    /// `opened` as well as against the rule saved now, since `pxs` may have
-    /// set the saved one's methods to the form's meanwhile. A new pattern is
+    /// A change of methods or GraphQL names is held to the same match judgment
+    /// as `update` (`RuleEdits.checkClash`); an edit that keeps both is not, as
+    /// the panel's "추가" is not. They count as changed against `opened` as
+    /// well as against the rule saved now, since `pxs` may have set the saved
+    /// one's to the form's meanwhile. A new pattern is
     /// judged too when the group or the switch changed since: neither side saw
     /// it beside the rules it now meets. A rule gone meanwhile is notFound,
     /// never a new one.
@@ -66,7 +66,7 @@ extension Controller {
             }
             let before = [now] + (opened.map { [$0] } ?? [])
             rules[index] = rule
-            if before.contains(where: { $0.methods != rule.methods || (isMoved && $0.match != rule.match) }) {
+            if before.contains(where: { $0.methods != rule.methods || $0.graphQLOperations != rule.graphQLOperations || (isMoved && $0.match != rule.match) }) {
                 do throws(ControlError) { try RuleEdits.checkClash(rule, in: rules) } catch { return .failure(error) }
             }
             if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
@@ -76,12 +76,14 @@ extension Controller {
 
     /// `pxs rules copy`: the copy goes through the same checks as every
     /// save, and routing stays as it is, as for the panel's "추가".
-    /// `methods`: the copy's, nil to keep the original's.
-    public func copy(_ reference: String, pattern: String, name: String?, methods: Set<RuleMethod>? = nil) async -> Result<Rule, ControlError> {
+    /// `methods` and `graphQLOperations`: the copy's, nil to keep the original's.
+    public func copy(_ reference: String, pattern: String, name: String?, methods: Set<RuleMethod>? = nil,
+                     graphQLOperations: Set<String>? = nil) async -> Result<Rule, ControlError> {
         await change {
             let copied: (ConfigFile, Rule)
             do throws(ControlError) {
-                copied = try RuleEdits.copy(reference, pattern: pattern, name: name, methods: methods, into: config, newID: env.newID)
+                copied = try RuleEdits.copy(reference, pattern: pattern, name: name, methods: methods, graphQLOperations: graphQLOperations,
+                                            into: config, newID: env.newID)
             } catch {
                 return .failure(error)
             }
@@ -105,11 +107,11 @@ extension Controller {
         await editRule(reference) { rule throws(ControlError) in rule.enabled = enabled }
     }
 
-    /// A change of methods is held to the same match judgment as `copy`: it
-    /// may not leave the rule sharing a method with another on its match.
+    /// A change of methods or GraphQL names is held to the same match judgment
+    /// as `copy`: it may not leave the rule sharing requests with another on its match.
     public func update(_ reference: String, _ change: RuleUpdate) async -> Result<Rule, ControlError> {
         var check: ((Rule, [Rule]) throws(ControlError) -> Void)?
-        if change.methods != nil { check = { rule, rules throws(ControlError) in try RuleEdits.checkClash(rule, in: rules) } }
+        if change.methods != nil || change.graphQLOperations != nil { check = { rule, rules throws(ControlError) in try RuleEdits.checkClash(rule, in: rules) } }
         return await editRule(reference, check: check) { rule throws(ControlError) in
             if let target = change.target { rule.target = try RuleEdits.target(target) }
             if let name = change.name { rule.name = name }
@@ -134,6 +136,7 @@ extension Controller {
             if let body = change.forcedBody { rule.forcedBody = body }
             if let group = change.group { rule.group = group.map(RuleGroups.normalizedName) }
             if let methods = change.methods { rule.methods = methods }
+            if let names = change.graphQLOperations { rule.graphQLOperations = names }
             if let names = change.dropHeaders { rule.dropHeaders = names }
             if let names = change.dropResponseHeaders { rule.dropResponseHeaders = names }
             if let cookies = change.cookies { rule.cookies = cookies }

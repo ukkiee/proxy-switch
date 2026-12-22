@@ -41,6 +41,20 @@ struct AddressTestSection: View {
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityElement(children: .combine)
+                if lines.asksGraphQLName {
+                    HStack(spacing: 6) {
+                        Text(Copy.addressTestGraphQLLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        TextField(Copy.addressTestGraphQLPlaceholder, text: $store.addressTestGraphQL)
+                            .compactPanelField(label: Copy.addressTestGraphQLLabel)
+                            .font(.system(size: 11))
+                            .autocorrectionDisabled()
+                            .onSubmit { store.runAddressTest() }
+                    }
+                    if let error = lines.graphQLNameError { ErrorLine(error) }
+                }
             case .refused(let reason)?:
                 ErrorLine(reason)
             case nil:

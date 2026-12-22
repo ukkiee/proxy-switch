@@ -47,6 +47,22 @@ enum ErrorPage {
                        "Remove overlapping repetition like (a|aa)+ from the regex, or use a simple pattern rule for this host."))
     }
 
+    static func graphQLBodyTooLarge(rule: String, limit: Int) -> Page {
+        page(title: t("본문이 너무 커서 규칙을 판정하지 못했어요", "The request body is too large to check against the rule"),
+             line: t("‘\(rule)’ 규칙은 GraphQL 이름을 \(limit)바이트 이하인 본문에서만 읽어요. 이 요청은 그보다 커서 어디로도 보내지 않았어요.",
+                     "The rule ‘\(rule)’ reads the GraphQL name only from bodies up to \(limit) bytes. This request was larger, so it wasn’t sent anywhere."),
+             advice: t("요청의 변수를 줄이거나, Proxy Switch 에서 이 규칙의 GraphQL 이름을 비우거나 규칙을 꺼 주세요.",
+                       "Send smaller variables, or clear this rule’s GraphQL names or turn it off in Proxy Switch."))
+    }
+
+    static func graphQLBodyEncoded(rule: String) -> Page {
+        page(title: t("압축된 본문이라 규칙을 판정하지 못했어요", "The request body is compressed, so the rule couldn’t be checked"),
+             line: t("‘\(rule)’ 규칙은 본문에서 GraphQL 이름을 읽는데, 이 요청은 Content-Encoding 이 붙어 읽을 수 없어서 어디로도 보내지 않았어요.",
+                     "The rule ‘\(rule)’ reads the GraphQL name from the body, but this request has a Content-Encoding and can’t be read, so it wasn’t sent anywhere."),
+             advice: t("앱에서 요청 압축을 끄거나, Proxy Switch 에서 이 규칙의 GraphQL 이름을 비우거나 규칙을 꺼 주세요.",
+                       "Turn off request compression in the app, or clear this rule’s GraphQL names or turn it off in Proxy Switch."))
+    }
+
     static func noResponse(_ address: String, waitedMilliseconds: Int64) -> Page {
         page(title: t("응답이 오지 않았어요", "No response"),
              line: t(address + " 에서 \(waitedMilliseconds)ms 안에 응답이 시작되지 않았어요.", address + " didn’t start responding within \(waitedMilliseconds)ms."),

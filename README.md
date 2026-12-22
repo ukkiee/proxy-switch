@@ -43,7 +43,7 @@ Click the Proxy Switch icon in the menu bar, add a rule, and turn the switch on.
 | Target | The server address or port to send requests to | `3000`, `localhost:3000`, `https://staging.example.com` |
 | Note | A name shown above the pattern in the rule list | Local dev, Staging test |
 
-The menu next to Pattern limits the rule to the methods you pick, such as POST or QUERY. `ANY` takes every method.
+The menu next to Pattern limits the rule to the methods you pick, such as POST or QUERY. `ANY` takes every method. On a GraphQL site, where every request goes to `/graphql`, choose "GraphQL Names…" in the same menu and enter names such as `GetUser`: the rule then takes only the requests with those names.
 
 "Add rule" opens a menu with two starting points. "Change target server" sends matching requests to another server. "Modify request and response" keeps them going to the original server and shows Request and Response tabs right under Target, each with headers, cookies and a body to change. Either one saves the same kind of rule: a rule that goes to another server can change requests and responses too, from the "Modify request and response" row on its screen.
 
@@ -80,12 +80,26 @@ They also take `--delay MS` (up to 60000) to wait before asking the target, and 
 
 To answer with a body too, add `--response-body TEXT` or `--response-body-file PATH` (UTF-8, up to 64 KB). A JSON object or array goes out as `application/json` and anything else as plain text, unless you set `--response-header Content-Type=…`. `pxs rules set --no-response-body` removes the body, and `--no-status` removes both. The bodies of all your rules can add up to 256 KB.
 
-To apply a rule to some methods only, add `--method` (repeat it or join with commas). Requests with other methods go on to the next rule, so one path can have a rule for reads and another for writes. A browser's CORS preflight follows the rule of the method it asks about. Two rules on the same pattern must not share a method. `pxs rules set --no-method` applies the rule to every method again.
+To apply a rule to some methods only, add `--method` (repeat it or join with commas). Requests with other methods go on to the next rule, so one path can have a rule for reads and another for writes. A browser's CORS preflight follows the rule of the method it asks about. Two rules on the same pattern must not share a method, unless GraphQL names tell them apart (below). `pxs rules set --no-method` applies the rule to every method again.
 
 ```sh
 pxs map app.example.com/api 3000 --method GET,HEAD           # reads go to the dev server
 pxs map app.example.com/api 3000 --method POST --status 500  # saves fail
 ```
+
+To pick out GraphQL requests, add `--graphql` with an operation name (repeat it or join with commas; case counts). The name is read from `operationName` in the body, or from `query` when it holds just one named operation; for GET and HEAD, from the same two parameters in the address. Requests with other names go on to the next rule. Rules on the same pattern may share a method when they have no name in common, or when only one of them has names. A new rule with names goes right above a rule on the same pattern without any. `pxs import --replace` keeps the file's order instead, and an import tells you which rules with names end up below a rule that takes their requests first. `pxs rules set --no-graphql` removes the condition.
+
+```sh
+pxs map api.example.com/graphql passthrough --graphql GetUser --replace-response-body '{"data":{"user":null}}'  # change GetUser's response only
+pxs map api.example.com/graphql 3000 --graphql SaveOrder --status 500                                          # only the SaveOrder mutation fails
+```
+
+**Careful:**
+
+- A batch (an array), a file upload and a persisted query sent as a hash without `operationName` have no name to read, so they go on to the next rule or the real server.
+- When a rule with names could take the request, a body over 1 MB that is a JSON object, or blank for the whole first 1 MB, can't be read for one, and neither can a compressed body. It is answered with an error page and not sent. Other large bodies, such as an array or a file, have no name and go on. GET and HEAD bodies are not looked at.
+- A CORS preflight has no name, so rules with names never take it.
+- Proxy Switch 3.9.0 and earlier don't know this condition. If one reads your rules file, the rule applies to every request to that address.
 
 QUERY is one of the methods: a read that carries its question in the body, like a search. In `fetch`, write `method: "QUERY"` in capitals. fetch capitalizes only DELETE, GET, HEAD, OPTIONS, POST and PUT, so `"query"` goes out lowercase and the proxy refuses it with a 400 before looking at any rule.
 
@@ -119,7 +133,7 @@ pxs test https://app.example.com/api/users  # which rule takes this request, and
 
 `pxs group use` leaves rules in no group alone, and once you have groups the panel shows a menu to switch between them. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
 
-`pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. Settings in the panel has the same test.
+`pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or GraphQL names, or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. When the answer depends on the GraphQL name it says so and exits 54; give the name with `--graphql NAME`. Settings in the panel has the same test.
 
 `pxs on --config FILE` turns on rules a project shares in a file, and asks first for what they could do as you. A file whose rules send to another server needs `--allow-remote`; set or remove headers, set or remove request cookies, or remove response cookies `--allow-headers`; set or replace a response body `--allow-body`; replace a request body `--allow-request-body`; and add response cookies `--allow-response-cookies`. Without them it exits 47 and names the flags it needs.
 

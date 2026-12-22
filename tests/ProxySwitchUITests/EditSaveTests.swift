@@ -94,7 +94,6 @@ extension FormSave {
             store.formRefusal = FormRefusal(save: .add(original, duplicate: true),
                                             error: ControlError(.ruleConflict, "refused", matchClash: otherGroup ? .sameGroup(writes) : .otherGroups([writes])))
             store.form.methods = [.POST, .PUT]
-            store.formMethodsChanged()
             let words = Language.$bound.withValue(language) { store.formFailure } ?? ""
             #expect(!words.isEmpty, "the clash was taken away")
             #expect(words.contains(groupWord) == otherGroup, "\(language)")

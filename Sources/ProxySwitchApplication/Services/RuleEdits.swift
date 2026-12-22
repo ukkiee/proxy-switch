@@ -29,6 +29,8 @@ public struct MapRequest: Equatable, Sendable {
     public var group: String?
     /// nil takes every method (`Rule.methods`).
     public var methods: Set<RuleMethod>?
+    /// nil takes every request (`Rule.graphQLOperations`).
+    public var graphQLOperations: Set<String>?
     public var dropHeaders: [String] = []
     public var dropResponseHeaders: [String] = []
     public var cookies: [CookieSetting] = []
@@ -86,7 +88,7 @@ public enum RuleEdits {
                         keepResponseAddresses: request.keepResponseAddresses,
                         delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus, forcedBody: request.forcedBody,
                         group: request.group.map(RuleGroups.normalizedName), methods: request.methods,
-                        dropHeaders: request.dropHeaders, dropResponseHeaders: request.dropResponseHeaders,
+                        graphQLOperations: request.graphQLOperations, dropHeaders: request.dropHeaders, dropResponseHeaders: request.dropResponseHeaders,
                         cookies: request.cookies, dropCookies: request.dropCookies,
                         responseCookies: request.responseCookies, dropResponseCookies: request.dropResponseCookies,
                         replaceRequestBody: request.replaceRequestBody.map { RequestBodySetting(text: $0) },
@@ -164,7 +166,11 @@ public enum RuleEdits {
             } catch {
                 throw ControlError(.invalidRule, "the rule does not pass the checks")
             }
-            if !plan.duplicates.isEmpty, replacedIndex == nil || existing.name == rule.name {
+            if !plan.duplicates.isEmpty {
+                // The named rule would become a second one on this match, which no request reaches.
+                guard replacedIndex == nil else {
+                    throw ControlError(.ruleConflict, "another rule already has this pattern, target and options", detail: .object(["existing": summary(existing)]))
+                }
                 rules[index].enabled = true
                 if let note = rule.note { rules[index].note = note }
                 return (config.replacing(rules: rules), rules[index], .alreadyPresent)
@@ -175,51 +181,57 @@ public enum RuleEdits {
             }
         }
         if let replacedIndex {
-            rules.insert(rule, at: replacedIndex)
+            // Its own place, or higher when a rule there would now take its requests first.
+            rules.insert(rule, at: min(replacedIndex, RuleBook.position(of: rule, in: rules)))
             return (config.replacing(rules: rules), rule, .replaced)
         }
-        rules.append(rule)
-        return (config.replacing(rules: rules), rule, .added)
+        return (config.replacing(rules: RuleBook.adding(rule, to: rules)), rule, .added)
     }
 
     /// `pxs rules copy`: the rule `reference` names, copied whole onto
-    /// `pattern` (a regex rule's: another regex) and added at the end, on or
-    /// off as the original is. Only a rule in the settings file is found, as
+    /// `pattern` (a regex rule's: another regex) and added where `RuleBook.position` puts a new
+    /// rule, on or off as the original is. Only a rule in the settings file is found, as
     /// for every other edit: project rules live in their own file. A copy on
     /// the match of a rule in its group is a conflict: one of the two would
-    /// never be reached; on the same match with methods that share none
-    /// (`methods`, else the original's) it is not. Another group's rule on
+    /// never be reached; on the same match with methods or GraphQL names that
+    /// share none (`methods` and `graphQLOperations`, else the original's) it is not. Another group's rule on
     /// that match is judged as `map` judges it.
-    public static func copy(_ reference: String, pattern: String, name: String?, methods: Set<RuleMethod>? = nil, into config: ConfigFile,
-                            newID: () -> String) throws(ControlError) -> (ConfigFile, Rule) {
+    public static func copy(_ reference: String, pattern: String, name: String?, methods: Set<RuleMethod>? = nil, graphQLOperations: Set<String>? = nil,
+                            into config: ConfigFile, newID: () -> String) throws(ControlError) -> (ConfigFile, Rule) {
         let rules = config.rules
         let original = rules[try find(reference, in: rules)]
         var copy = original.copy(id: newID(), match: original.match.replacingPattern(with: pattern), name: name, source: .cli)
         if let methods { copy.methods = methods }
+        if let graphQLOperations { copy.graphQLOperations = graphQLOperations }
         let problems = RuleBook.problems(in: ConfigFile(rules: [copy]))
         guard problems.isEmpty else {
             throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))
         }
         if let clash = rules.first(where: { $0.group == copy.group && RuleBook.sameMatch($0, copy) }) {
-            throw ControlError(.ruleConflict, "another rule has this pattern and one of its methods; give the copy another pattern or other methods",
+            throw ControlError(.ruleConflict, "another rule has this pattern and \(sharedText(copy)); give the copy another pattern, other methods or other GraphQL names",
                                detail: .object(["existing": summary(clash)]))
         }
         if let name, let holder = rules.first(where: { $0.name == name }) {
             throw ControlError(.ruleConflict, "another rule has this name", detail: .object(["existing": summary(holder)]))
         }
         if copy.enabled { try checkOtherGroups(copy, in: rules) }
-        return (config.replacing(rules: rules + [copy]), copy)
+        return (config.replacing(rules: RuleBook.adding(copy, to: rules)), copy)
+    }
+
+    /// What two rules on one match have in common when they clash (`RuleBook.sameMatch`).
+    private static func sharedText(_ rule: Rule) -> String {
+        rule.graphQLOperations == nil ? "one of these methods" : "one of these methods and GraphQL names"
     }
 
     /// `rule`, edited in place in `rules`, against every other rule as
     /// `copy` judges a copy: no rule in its group on its match with a method
-    /// in common, and, while it is on, none on in another group.
+    /// and a GraphQL name in common, and, while it is on, none on in another group.
     public static func checkClash(_ rule: Rule, in rules: [Rule]) throws(ControlError) {
         let found = clash(rule, in: rules)
         switch found {
         case nil: return
         case .sameGroup(let holder)?:
-            throw ControlError(.ruleConflict, "another rule has this pattern and one of these methods", detail: .object(["existing": summary(holder)]),
+            throw ControlError(.ruleConflict, "another rule has this pattern and \(sharedText(rule))", detail: .object(["existing": summary(holder)]),
                                matchClash: found)
         case .otherGroups(let blocking)?:
             throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: rule.group, in: rules),
@@ -277,6 +289,7 @@ public enum RuleEdits {
         if let note = rule.note { object["note"] = .string(note) }
         if let group = rule.group { object["group"] = .string(group) }
         if let methods = rule.methods { object["methods"] = .array(methods.sorted().map { .string($0.rawValue) }) }
+        if let names = rule.graphQLOperations { object["graphqlOperations"] = .array(names.sorted().map(JSONValue.string)) }
         return .object(object)
     }
 
