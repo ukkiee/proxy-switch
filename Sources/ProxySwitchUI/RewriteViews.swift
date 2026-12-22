@@ -27,7 +27,7 @@ struct RewriteEditor: View {
             rowsSection(.headers)
             rowsSection(.cookies)
             // A body area of its own per side, as with the rows below.
-            BodySection(store: store, side: side)
+            BodySection(store: store, side: side, reveal: reveal)
                 .id(FormField.rewrite(.body, side))
         }
         .font(.callout)
@@ -167,17 +167,17 @@ struct RewriteRowView: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            // One field for both widths: another view would lose the keys and
+            // what is being composed when the action changes.
             TextField(Copy.headerNamePlaceholder, text: $row.name)
                 .panelField(label: Copy.rewriteNameLabel(section, side, row: number))
-                .frame(width: 104)
+                .nameColumn(row.name, besideValue: row.action == .set)
                 .focused(focusedRow, equals: row.id)
             ActionMenu(row: $row, section: section, label: Copy.rewriteActionLabel(section, side, row: number))
             if row.action == .set {
                 TextField(valuePlaceholder, text: $row.value)
                     .panelField(label: Copy.rewriteValueLabel(section, side, row: number))
                     .font(.system(.callout, design: section == .cookies ? .monospaced : .default))
-            } else {
-                Spacer(minLength: 0)
             }
             Button(action: delete) {
                 Image(systemName: "minus.circle")
@@ -185,6 +185,25 @@ struct RewriteRowView: View {
             .buttonStyle(HoverButtonStyle(inset: 3))
             .accessibilityLabel(Copy.rewriteDeleteRow(section, side, row: number, name: row.trimmedName))
         }
+    }
+}
+
+extension View {
+    /// A row's name field: a column beside a value, else all the room there
+    /// is. A name the column cuts is shown whole under the pointer.
+    func nameColumn(_ name: String, besideValue: Bool) -> some View {
+        frame(minWidth: NameColumn.width, maxWidth: besideValue ? NameColumn.width : .infinity)
+            .help(besideValue && NameColumn.cuts(name) ? name : "")
+    }
+}
+
+enum NameColumn {
+    static let width: CGFloat = 104
+    /// The field's own padding, on both sides.
+    private static let padding: CGFloat = 16
+
+    @MainActor static func cuts(_ name: String) -> Bool {
+        (name as NSString).size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: .callout)]).width > width - padding
     }
 }
 
@@ -219,198 +238,6 @@ private struct ActionMenu: View {
         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: SegmentLook.cornerRadius, style: .continuous))
         .accessibilityLabel(label)
         .accessibilityValue(Copy.rewriteAction(row.action, section))
-    }
-}
-
-/// Keep the body or replace it with the text typed, whole.
-struct BodySection: View {
-    @Bindable var store: PanelStore
-    let side: MessageSide
-
-    private var body_: Binding<RewriteBody> {
-        side == .request ? $store.form.request.body : $store.form.response.body
-    }
-
-    var body: some View {
-        let field = FormField.rewrite(.body, side)
-        let current = body_.wrappedValue
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(Copy.rewriteSection(.body))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                SegmentedSwitch(label: Copy.bodyChoiceLabel(side), options: [(false, Copy.bodyKeep), (true, Copy.bodyReplace)],
-                                selection: body_.replaces)
-            }
-            if current.replaces {
-                BodyTextView(text: body_.text, label: Copy.bodyTextLabel(side), keysChanged: store.bodyArea)
-                    .frame(height: 80)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                    }
-                HStack(alignment: .firstTextBaseline) {
-                    if current.textMissing && current.text.isEmpty {
-                        Text(Copy.rewriteBodyMissing)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Text(Copy.bodySizeOfLimit(current.bytes))
-                        .monospacedDigit()
-                        .foregroundStyle(current.bytes > RuleBook.forcedBodyLimit ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
-                }
-                .font(.caption)
-            }
-            ErrorLines(field, store.formErrors.of(field))
-        }
-    }
-}
-
-/// A plain-text area for a body. JSON is typed here, so every automatic
-/// change macOS makes to text is off: quotes, dashes, replacements,
-/// corrections. Return types a line break; Tab moves on, Option-Tab types a tab.
-///
-/// `text` always holds what the area shows, a syllable an input method has
-/// not finished included. A text that lagged behind would be set back over the
-/// syllable at the next redraw, and lost when the area goes.
-struct BodyTextView: NSViewRepresentable {
-    @Binding var text: String
-    let label: String
-    /// The area got (true) or lost the keys, or is gone: the save button
-    /// gives up Return while it has them.
-    let keysChanged: @MainActor (ObjectIdentifier, Bool) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        let view = BodyNSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 96))
-        view.coordinator = context.coordinator
-        view.delegate = context.coordinator
-        view.minSize = .zero
-        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        view.isVerticallyResizable = true
-        view.isHorizontallyResizable = false
-        view.autoresizingMask = [.width]
-        view.textContainer?.widthTracksTextView = true
-        view.isRichText = false
-        view.importsGraphics = false
-        view.allowsUndo = true
-        view.drawsBackground = false
-        view.textColor = .labelColor
-        view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize(for: .small), weight: .regular)
-        view.textContainerInset = NSSize(width: 3, height: 5)
-        view.isAutomaticQuoteSubstitutionEnabled = false
-        view.isAutomaticDashSubstitutionEnabled = false
-        view.isAutomaticTextReplacementEnabled = false
-        view.isAutomaticSpellingCorrectionEnabled = false
-        view.isContinuousSpellCheckingEnabled = false
-        view.isGrammarCheckingEnabled = false
-        view.isAutomaticLinkDetectionEnabled = false
-        view.isAutomaticDataDetectionEnabled = false
-        view.isAutomaticTextCompletionEnabled = false
-        view.smartInsertDeleteEnabled = false
-        view.string = text
-        view.setAccessibilityLabel(label)
-        scroll.documentView = view
-        return scroll
-    }
-
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.parent = self
-        guard let view = scroll.documentView as? NSTextView else { return }
-        // Only a change from outside: setting the same text again would move
-        // the caret. By bytes: "==" takes a composed and a decomposed syllable as one.
-        if !view.string.utf8.elementsEqual(text.utf8) { context.coordinator.show(text, in: view) }
-        view.setAccessibilityLabel(label)
-    }
-
-    /// The window drops a removed view's keys without telling it.
-    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        coordinator.leave()
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: BodyTextView
-        /// Set while the text comes from outside, and once the area is gone:
-        /// what the view says then is not something typed.
-        private var silent = false
-
-        init(_ parent: BodyTextView) {
-            self.parent = parent
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
-            typed(view.string)
-        }
-
-        func typed(_ text: String) {
-            guard !silent, !parent.text.utf8.elementsEqual(text.utf8) else { return }
-            parent.text = text
-        }
-
-        func show(_ text: String, in view: NSTextView) {
-            silent = true
-            defer { silent = false }
-            view.finishComposing()
-            view.string = text
-        }
-
-        func leave() {
-            silent = true
-            keys(false)
-        }
-
-        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            switch selector {
-            case #selector(NSResponder.insertTab(_:)):
-                textView.window?.selectNextKeyView(nil)
-                return true
-            case #selector(NSResponder.insertBacktab(_:)):
-                textView.window?.selectPreviousKeyView(nil)
-                return true
-            default:
-                return false
-            }
-        }
-
-        func keys(_ has: Bool) { parent.keysChanged(ObjectIdentifier(self), has) }
-    }
-}
-
-/// Reports when it gains and loses the keys and what is being composed, which
-/// NSTextViewDelegate does not.
-final class BodyNSTextView: NSTextView {
-    weak var coordinator: BodyTextView.Coordinator?
-
-    override func becomeFirstResponder() -> Bool {
-        let became = super.becomeFirstResponder()
-        if became { coordinator?.keys(true) }
-        return became
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let resigned = super.resignFirstResponder()
-        if resigned {
-            finishComposing()
-            coordinator?.keys(false)
-        }
-        return resigned
-    }
-
-    override func setMarkedText(_ text: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        super.setMarkedText(text, selectedRange: selectedRange, replacementRange: replacementRange)
-        coordinator?.typed(string)
     }
 }
 

@@ -27,7 +27,8 @@ final class AppModel: PanelActions {
     private var onboarding: OnboardingController?
     private var removingCertificate = false
     /// The file being previewed and the rules revision the preview was made from.
-    private var pendingImport: (data: Data, revision: Int)?
+    /// `number`: the preview it is shown on (`PanelStore.importNumber`).
+    private var pendingImport: (data: Data, revision: Int, number: Int)?
     private var probing: Task<Void, Never>?
     private var localWatch = LocalTargetWatch()
     private var certificateTimer: Timer?
@@ -405,18 +406,17 @@ final class AppModel: PanelActions {
             store.showFormErrors(errors)
         case .success(let save):
             store.formErrors = FormErrors()
-            store.formFailure = nil
-            store.formFailureClash = nil
+            store.formRefusal = nil
             // The form's own check passed, so the list shows the rule at
             // once and the Controller's save (it restarts routing) runs behind it.
             store.savingRule = switch save {
-            case .add(let rule, _), .replace(_, let rule, _): rule
+            case .add(let rule, _), .replace(_, let rule, _, _): rule
             }
             let handed = store.handOverForm()
             Task {
                 let result = switch save {
                 case .add(let rule, let duplicate): await controller.add(rule, duplicate: duplicate)
-                case .replace(let id, let rule, let opened): await controller.replace(id: id, with: rule, opened: opened)
+                case .replace(let id, let rule, let opened, let told): await controller.replace(id: id, with: rule, opened: opened, told: told)
                 }
                 await showAnswer()
                 store.savingRule = nil
@@ -665,9 +665,8 @@ final class AppModel: PanelActions {
         let status = store.situation.status
         switch ImportPreview.make(data: data, current: status.rules) {
         case .success(let preview):
-            pendingImport = (data, status.revision)
-            store.importPreview = preview
-            store.navigation.push(.importPreview)
+            store.openImportPreview(preview)
+            pendingImport = (data, status.revision, store.importNumber)
         case .failure(let failure):
             store.importFailure = failure.message
         }
@@ -678,18 +677,22 @@ final class AppModel: PanelActions {
         store.busy = true
         Task {
             let result = await controller.importRules(pending.data, replace: false, apply: true, previewedAt: pending.revision)
+            let now = await controller.status()
             store.busy = false
+            // Another file was chosen meanwhile: the preview shown is that one's.
+            guard pendingImport?.number == pending.number else {
+                if case .failure(let error) = result { store.actionFailure = Copy.failure(error) }
+                return
+            }
             switch result {
             case .success:
                 pendingImport = nil
-                store.importPreview = nil
-                store.back()
+                store.importEnded(pending.number)
             case .failure(let error) where error.kind == .changedSincePreview:
                 // The preview is made again from the rules as they are now.
-                let now = await controller.status()
                 switch ImportPreview.make(data: pending.data, current: now.rules) {
                 case .success(let preview):
-                    pendingImport = (pending.data, now.revision)
+                    pendingImport = (pending.data, now.revision, pending.number)
                     store.importPreview = preview
                     store.importFailure = Copy.failure(error)
                 case .failure(let failure):

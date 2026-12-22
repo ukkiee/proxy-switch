@@ -30,22 +30,43 @@ extension Controller {
         }
     }
 
-    /// The panel's edit screen: the rule with this id becomes `rule`, in place.
+    /// The panel's edit screen: the rule with this id becomes `edited`, in place.
+    /// `opened`: the rule as the screen read it. Its name, group, switch and
+    /// source, which the screen has no field for, stay as they are saved now.
+    /// Everything else is one: when any of it changed since, nothing is saved
+    /// (`ControlError.staleEdit`), as a rule made of both sides is one nobody
+    /// has seen. `told` is the saved rule that refusal told of; while it is
+    /// still that, the screen's rule goes over it whole. Any other is told
+    /// too, the one `opened` included: the person decided over `told`.
+    ///
     /// A change of methods is held to the same match judgment as `update`
     /// (`RuleEdits.checkClash`); an edit that keeps the methods is not, as
-    /// the panel's "추가" is not. `opened`: the rule as the edit screen read
-    /// it. The methods count as changed against it as well as against the
-    /// rule saved now, since `pxs` may have set the saved one's methods to
-    /// the form's meanwhile. A rule gone meanwhile is notFound, never a new one.
-    public func replace(id: String, with rule: Rule, opened: Rule? = nil) async -> Result<Rule, ControlError> {
+    /// the panel's "추가" is not. The methods count as changed against
+    /// `opened` as well as against the rule saved now, since `pxs` may have
+    /// set the saved one's methods to the form's meanwhile. A new pattern is
+    /// judged too when the group or the switch changed since: neither side saw
+    /// it beside the rules it now meets. A rule gone meanwhile is notFound,
+    /// never a new one.
+    public func replace(id: String, with edited: Rule, opened: Rule? = nil, told: Rule? = nil) async -> Result<Rule, ControlError> {
         await change {
             var rules = config.rules
             guard let index = rules.firstIndex(where: { $0.id == id }) else {
                 return .failure(ControlError(.notFound, "no rule has this id", detail: .string(id)))
             }
-            let methodsChanged = rules[index].methods != rule.methods || (opened.map { $0.methods != rule.methods } ?? false)
+            let now = rules[index]
+            var rule = edited
+            var isMoved = false
+            if let opened {
+                let known = told ?? opened
+                guard now.isSameToEdit(as: known) else {
+                    return .failure(ControlError(.ruleConflict, "the rule changed after the edit was opened", staleEdit: StaleEdit(opened: known, now: now)))
+                }
+                rule = edited.savedOver(now)
+                isMoved = now.group != opened.group || now.enabled != opened.enabled
+            }
+            let before = [now] + (opened.map { [$0] } ?? [])
             rules[index] = rule
-            if methodsChanged {
+            if before.contains(where: { $0.methods != rule.methods || (isMoved && $0.match != rule.match) }) {
                 do throws(ControlError) { try RuleEdits.checkClash(rule, in: rules) } catch { return .failure(error) }
             }
             if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }

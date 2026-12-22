@@ -135,10 +135,14 @@ public final class PanelStore {
     public var editingBody: Bool { bodyWithKeys != nil }
     /// The window the panel's fields are in (`FieldWindow`), nil without one.
     @ObservationIgnored weak var fieldWindow: NSWindow?
-    public var formFailure: String?
-    /// Set while `formFailure` is the Controller's match judgment, so a change
-    /// of methods that ends the clash can take it away; nil for any other failure.
-    public var formFailureClash: MatchClash?
+    /// The Controller's refusal the form on screen is back for.
+    public var formRefusal: FormRefusal?
+    /// Its words, said under the form.
+    public var formFailure: String? { formRefusal?.words }
+    /// The rule as saved elsewhere that the person was told of (`Controller.replace`).
+    /// Outlives the refusal that told it: a later one, for another reason,
+    /// does not take the answer back.
+    @ObservationIgnored private var toldRule: Rule?
     public var actionFailure: String?
     /// What a switch was just set to, shown until the Controller's answer is
     /// in: a switch that waits for it looks stuck.
@@ -149,8 +153,13 @@ public final class PanelStore {
     /// A rule being deleted, left out of the list ahead of the Controller's answer.
     public var removingRule: String?
     public var busy = false
-    public var settings = SettingsState()
+    public var settings = SettingsState() {
+        didSet { if settings.language != oldValue.language { rewordFormErrors() } }
+    }
     public var importPreview: ImportPreview?
+    /// Goes up with each preview opened: an import can end after its preview
+    /// was left and another opened, which it must not close (`importEnded`).
+    public private(set) var importNumber = 0
     public var importFailure: String?
     public var logFeed = RequestFeed() {
         didSet {
@@ -251,10 +260,52 @@ public final class PanelStore {
         finishComposing()
         let id = editingID
         let (source, others, project) = judgedWith
-        let form = form
+        let form = judged(form)
         return RuleFormCheck.check(form, id: id ?? newID(), source: source, others: others, project: project).map { rule in
-            if let id { .replace(id: id, rule, opened: form.base) } else { .add(rule, duplicate: form.duplicating != nil) }
+            var rule = rule
+            // Listed while it is saved, with the switch it will be saved with (`judged`).
+            if let now = editingRule { rule.enabled = now.enabled }
+            return if let id { .replace(id: id, rule, opened: form.base, told: toldRule) } else { .add(rule, duplicate: form.duplicating != nil) }
         }
+    }
+
+    /// The form with what it has no field for as the list has it now: judged
+    /// with the group or switch it was opened with, it could be refused for a
+    /// clash there no longer is.
+    private func listed(_ form: RuleForm) -> RuleForm {
+        guard let now = editingRule else { return form }
+        var form = form
+        (form.name, form.group, form.enabled) = (now.name, now.group, now.enabled)
+        return form
+    }
+
+    /// The form as a save judges it. Off until the person was told, when only
+    /// the list has it on: what let it be turned on elsewhere, a value an
+    /// export left out, may be just what this form does not have yet. What is
+    /// already said is judged again as `listed`: that adds nothing new, and a
+    /// clash with another group's rule is there only while the rule is on.
+    private func judged(_ form: RuleForm) -> RuleForm {
+        var judged = listed(form)
+        if !form.enabled, toldRule == nil { judged.enabled = false }
+        return judged
+    }
+
+    /// The errors shown, in the language there is now. A form can lie under
+    /// the settings screen while that changes.
+    private func rewordFormErrors() {
+        guard !formErrors.isEmpty else { return }
+        let (source, others, project) = judgedWith
+        func found(_ form: RuleForm) -> FormErrors {
+            guard case .failure(let errors) = RuleFormCheck.check(form, id: judgedID, source: source, others: others, project: project) else { return FormErrors() }
+            return errors
+        }
+        var now = found(judged(form))
+        let clash = found(listed(form))
+        (now.messages[.match], now.matchClash) = (clash.messages[.match], clash.matchClash)
+        guard !now.isEmpty else { return }
+        now.messages = now.messages.filter { !formErrors.of($0.key).isEmpty }
+        if now.of(.match).isEmpty { now.matchClash = nil }
+        formErrors = now
     }
 
     /// Any change of the form, whichever screen made it. Errors a refused
@@ -264,7 +315,7 @@ public final class PanelStore {
         if form.hidesFields(shownFor: old) { finishComposing() }
         guard !formErrors.isEmpty else { return }
         let (source, others, project) = judgedWith
-        let errors = RuleFormCheck.edited(formErrors, from: old, to: form, id: judgedID, source: source, others: others, project: project)
+        let errors = RuleFormCheck.edited(formErrors, from: old, to: listed(form), id: judgedID, source: source, others: others, project: project)
         if errors != formErrors { formErrors = errors }
     }
 
@@ -284,17 +335,15 @@ public final class PanelStore {
     /// form stays while the same kind of clash does, takes the words of the
     /// clash there is now when that is another, and goes when none is left.
     public func formMethodsChanged() {
-        guard let shown = formFailureClash else { return }
+        guard let refusal = formRefusal, let shown = refusal.error.matchClash else { return }
         let (source, others, _) = judgedWith
-        switch (shown, RuleFormCheck.matchClash(form, id: judgedID, source: source, others: others)) {
+        switch (shown, RuleFormCheck.matchClash(listed(form), id: judgedID, source: source, others: others)) {
         case (_, nil):
-            formFailure = nil
-            formFailureClash = nil
+            formRefusal = nil
         case (.sameGroup, .sameGroup?), (.otherGroups, .otherGroups?):
             break
         case (_, let now?):
-            formFailure = Copy.matchClash(now)
-            formFailureClash = now
+            formRefusal = FormRefusal(save: refusal.save, error: ControlError(refusal.error.kind, refusal.error.message, matchClash: now))
         }
     }
 
@@ -353,6 +402,13 @@ public final class PanelStore {
         openSettings()
         confirmingCertificateRemoval = false
         confirmingCertificateRenewal = true
+    }
+
+    /// To `screen` from outside the panel, the status item's menu for one
+    /// (`PanelNavigation.jump`). The screen it covers keeps what its field was composing.
+    public func jump(to screen: PanelScreen) {
+        leaveFields()
+        navigation.jump(to: screen)
     }
 
     /// A failed phone action, shown on the phone screen.
@@ -426,12 +482,58 @@ public final class PanelStore {
         confirmingCertificateRemoval = false
         confirmingCertificateRenewal = false
         navigation.pop()
+        settleShownEditor()
+    }
+
+    /// The form or its editor's screen is on top again: rows or text by the
+    /// fields there are now (`RuleForm.settleBodyEditor`). The enlarged body
+    /// is text either way and may have the keys.
+    private func settleShownEditor() {
+        switch navigation.screen {
+        case .add, .edit, .rewrites: form.settleBodyEditor()
+        case .main, .bodyEditor, .settings, .importPreview, .log, .phone: break
+        }
+    }
+
+    /// What importing the chosen file would do, for the person to confirm.
+    public func openImportPreview(_ preview: ImportPreview) {
+        importNumber += 1
+        importPreview = preview
+        navigation.push(.importPreview)
+    }
+
+    /// The import confirmed on preview `number` is saved. Its screen goes, and
+    /// only that: it may have been left while the save ran.
+    public func importEnded(_ number: Int) {
+        guard number == importNumber else { return }
+        importPreview = nil
+        if navigation.screen == .importPreview { back() }
     }
 
     /// The editor on its own screen, over the add or edit screen.
     public func openRewrites() {
         leaveFields()
+        form.settleBodyEditor()
         navigation.push(.rewrites)
+    }
+
+    /// The shown tab's body as tall as the panel, over the screen the editor is on.
+    public func openBodyEditor() {
+        leaveFields()
+        navigation.push(.bodyEditor)
+    }
+
+    /// The body's format menu; nil is automatic. It writes the header rows,
+    /// one of which may be composing a value.
+    public func chooseBodyFormat(_ format: BodyFormat?, _ side: MessageSide) {
+        finishComposing()
+        form.chooseBodyFormat(format, side)
+    }
+
+    /// Keep the body or replace it (`RuleForm.setReplacesBody`).
+    public func setReplacesBody(_ replaces: Bool, _ side: MessageSide) {
+        finishComposing()
+        form.setReplacesBody(replaces, side)
     }
 
     /// The panel closed (`PanelNavigation.panelClosed`). A form that stays
@@ -439,6 +541,7 @@ public final class PanelStore {
     public func panelClosed() {
         finishComposing()
         navigation.panelClosed()
+        settleShownEditor()
     }
 
     /// A syllable an input method has not finished is on screen but not yet
@@ -521,26 +624,60 @@ public final class PanelStore {
         return HandedForm(form: form, screen: screen, below: navigation.screen)
     }
 
+    /// A refused form that could not come back, for the main screen's notice:
+    /// it stays until it is opened again or dismissed, through the panel
+    /// closing and other forms. Only the latest is held, and only in memory.
+    public struct KeptForm {
+        let form: RuleForm
+        let screen: PanelScreen
+        let refusal: FormRefusal
+        /// Why it was not saved, a sentence of its own. Worded as it is shown:
+        /// the language can change while the form is held.
+        public var reason: String { refusal.words }
+
+        public var notice: String { Copy.keptForm(pattern: form.pattern, reason: reason) }
+    }
+    public private(set) var keptForm: KeptForm?
+
+    /// The kept form back on its screen with the reason under it. Never over
+    /// another form: the notice stays while one is open.
+    public func reopenKeptForm() {
+        guard let kept = keptForm, navigation.formScreen == nil else { return }
+        keptForm = nil
+        leaveFields()
+        clearFormMessages()
+        form = kept.form
+        form.settleBodyEditor()
+        portChips = []
+        navigation.push(kept.screen)
+        show(kept.refusal)
+        if kept.screen == .add { actions?.suggestPorts() }
+    }
+
+    public func dismissKeptForm() { keptForm = nil }
+
     /// The Controller refused the save `handed` was given over for: the form
     /// comes back as it was left with the reason under it, where
-    /// `PanelNavigation.reopen` lets it; otherwise the main screen says why.
+    /// `PanelNavigation.reopen` lets it; otherwise the main screen says why
+    /// and offers it back (`keptForm`).
     public func saveRefused(_ save: FormSave, _ error: ControlError, handed: HandedForm) {
         var next = navigation
         guard next.reopen(handed.screen, leftFor: handed.below) else {
-            actionFailure = Copy.failure(error)
+            keptForm = KeptForm(form: handed.form, screen: handed.screen, refusal: FormRefusal(save: save, error: error))
             return
         }
         // A form opened and left meanwhile may have left its own errors behind.
         clearFormMessages()
         form = handed.form
+        form.settleBodyEditor()
         navigation = next
-        saveRefused(save.failure(error), clash: error.matchClash)
+        show(FormRefusal(save: save, error: error))
     }
 
     /// The Controller refused a save the form's own check passed; said under the form.
-    public func saveRefused(_ words: String, clash: MatchClash?) {
-        formFailure = words
-        formFailureClash = clash
+    public func show(_ refusal: FormRefusal) {
+        formRefusal = refusal
+        toldRule = refusal.told
         refusedSaves += 1
     }
 
@@ -552,8 +689,30 @@ public final class PanelStore {
 
     private func clearFormMessages() {
         formErrors = FormErrors()
-        formFailure = nil
-        formFailureClash = nil
+        formRefusal = nil
+        toldRule = nil
+    }
+}
+
+/// A save the Controller refused, and why. Kept as they are rather than as
+/// words, which are made in the language there is when they are shown.
+public struct FormRefusal: Sendable {
+    let save: FormSave
+    let error: ControlError
+
+    public init(save: FormSave, error: ControlError) {
+        self.save = save
+        self.error = error
+    }
+
+    public var words: String { save.failure(error) }
+
+    /// The rule saved elsewhere told of by now: by this refusal, or by the one
+    /// this save was the answer to.
+    var told: Rule? {
+        if let stale = error.staleEdit { return stale.now }
+        guard case .replace(_, _, _, let told) = save else { return nil }
+        return told
     }
 }
 
@@ -562,9 +721,10 @@ public enum FormSave: Equatable, Sendable {
     /// The add screen. `duplicate`: a copy of another rule, held to the
     /// match judgment at the save (`Controller.add`).
     case add(Rule, duplicate: Bool)
-    /// The edit screen of rule `id`. `opened`: the rule as the screen read it
+    /// The edit screen of rule `id`. `opened`: the rule as the screen read
+    /// it. `told`: the rule as saved since that it goes over knowingly
     /// (`Controller.replace`).
-    case replace(id: String, Rule, opened: Rule?)
+    case replace(id: String, Rule, opened: Rule?, told: Rule? = nil)
 
     /// The words under the form for the Controller's refusal of this save.
     public func failure(_ error: ControlError) -> String {

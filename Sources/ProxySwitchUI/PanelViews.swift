@@ -126,6 +126,7 @@ public struct PanelRootView: View {
         case .main: MainScreen(store: store)
         case .add, .edit: RuleFormScreen(store: store)
         case .rewrites: RewriteScreen(store: store)
+        case .bodyEditor: BodyScreen(store: store)
         case .settings: SettingsScreen(store: store)
         case .importPreview: ImportPreviewScreen(store: store)
         case .log: LogScreen(store: store)
@@ -373,6 +374,7 @@ struct NoticesView: View {
     var body: some View {
         let header = store.header
         if header.problem != nil || header.configIssue != nil || header.projectLine != nil || header.phoneLine != nil || store.actionFailure != nil
+            || store.keptForm != nil
             || header.certificateExpiryLine != nil || store.newVersion != nil
             || store.updateProblem != nil {
             ScrollView {
@@ -416,6 +418,7 @@ struct NoticesView: View {
                             .foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let kept = store.keptForm { KeptFormNotice(store: store, kept: kept) }
                     // Last: news about the app itself waits behind anything about routing.
                     UpdateNoticeLines(store: store)
                 }
@@ -425,6 +428,34 @@ struct NoticesView: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: PanelLook.noticesMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A form whose save was refused while another screen was open, offered back.
+struct KeptFormNotice: View {
+    let store: PanelStore
+    let kept: PanelStore.KeptForm
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Label(kept.notice, systemImage: "exclamationmark.circle")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(Copy.keptFormReopen) { store.reopenKeptForm() }
+                .font(.caption)
+                .controlSize(.small)
+                .fixedSize()
+            Button { store.dismissKeptForm() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .buttonStyle(HoverButtonStyle(inset: 4))
+            .help(Copy.keptFormDismissHelp)
+            .accessibilityLabel(Copy.keptFormDismiss)
+            .accessibilityHint(Copy.keptFormDismissHelp)
         }
     }
 }

@@ -801,8 +801,9 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "09n-edit-rule-gone", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
             store.openEdit("h-1")
+            guard case .success(let save) = store.checkForm(newID: { "new" }) else { return }
             store.situation = AppSituation(status: Fake.status(.on, rules: Fake.rules), certificate: store.situation.certificate)
-            store.formFailure = Copy.editedRuleGone
+            store.show(FormRefusal(save: save, error: ControlError(.notFound, "no rule has this id")))
         }
     },
     RenderCase(name: "10-settings") {
@@ -1305,7 +1306,7 @@ try Language.$bound.withValue(language) { try MainActor.assumeIsolated {
         FileHandle.standardError.write(Data("render-states: no SF Symbol named \(missing), or no update badge for \(badgeMissing)\n".utf8))
         exit(1)
     }
-    for item in allCases() {
+    for item in allCases() + bodyCases() {
         for (scheme, suffix) in [(ColorScheme.dark, "dark"), (.light, "light")] {
             let path = (folder as NSString).appendingPathComponent(item.name + "-" + suffix + ".png")
             let size = try renderWindow(item.make(), scheme, scale: checkedScales[0], to: path)

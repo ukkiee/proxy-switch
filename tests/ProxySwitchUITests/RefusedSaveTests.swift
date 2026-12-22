@@ -54,7 +54,10 @@ import Testing
         #expect(store.navigation.screen == .add)
         #expect(store.form.pattern == "other.example.com")
         #expect(store.formFailure == nil)
-        #expect(store.actionFailure == Copy.failure(refusal))
+        #expect(store.keptForm?.reason == Copy.failure(refusal))
+        // With that form open, the kept one does not take its place.
+        store.reopenKeptForm()
+        #expect(store.form.pattern == "other.example.com" && store.keptForm != nil)
     }
 
     /// On another screen the refusal is said and the screen stays.
@@ -64,7 +67,48 @@ import Testing
         store.openSettings()
         store.saveRefused(save, refusal, handed: handed)
         #expect(store.navigation.screen == .settings)
-        #expect(store.actionFailure == Copy.failure(refusal))
+        #expect(store.keptForm?.reason == Copy.failure(refusal))
+    }
+
+    /// The kept form stays through the panel closing and another rule's
+    /// edit, and opens again as it was typed, with the reason under it, once.
+    @Test func theKeptFormIsOfferedUntilItIsOpened() throws {
+        let store = panel()
+        let (save, handed) = try saveTyped(store)
+        store.openSettings()
+        store.saveRefused(save, refusal, handed: handed)
+        store.panelClosed()
+        store.openAdd(pattern: "other.example.com")
+        store.back()
+        #expect(store.keptForm != nil)
+
+        let shown = store.refusedSaves
+        store.reopenKeptForm()
+        #expect(store.navigation.screen == .edit(ruleID: "r"))
+        #expect(store.form.response.body.text == "typed")
+        #expect(store.formFailure == Copy.failure(refusal) && store.refusedSaves == shown + 1)
+        #expect(store.keptForm == nil)
+        #expect(try store.checkForm(newID: { "new" }).get() == save)
+        store.back()
+        #expect(store.navigation.screen == .main)
+    }
+
+    /// Of two refused forms the later is kept; dismissing lets it go.
+    @Test func theLatestRefusedFormIsKeptAndCanBeDismissed() throws {
+        let store = panel()
+        for typed in ["first", "second"] {
+            store.openAdd(pattern: "\(typed).example.com")
+            store.form.target = "3000"
+            let save = try store.checkForm(newID: { "new" }).get()
+            let handed = store.handOverForm()
+            store.openSettings()
+            store.saveRefused(save, refusal, handed: handed)
+            store.back()
+        }
+        #expect(store.keptForm?.notice.contains("second.example.com") == true)
+        store.dismissKeptForm()
+        store.reopenKeptForm()
+        #expect(store.keptForm == nil && store.navigation.screen == .main)
     }
 
     /// Errors another form was left with are not said about the one that comes back.

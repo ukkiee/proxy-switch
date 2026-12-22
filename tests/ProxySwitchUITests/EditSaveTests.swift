@@ -26,7 +26,7 @@ import Testing
         store.situation = AppSituation(status: ControllerStatus(power: .off, rules: deleted ? [donor] : [changed, donor]), certificate: nil)
 
         let save = try store.checkForm(newID: { "new" }).get()
-        guard case .replace(let id, let saved, let read) = save else {
+        guard case .replace(let id, let saved, let read, nil) = save else {
             Issue.record("saved as \(save)")
             return
         }
@@ -68,7 +68,7 @@ import Testing
 extension FormSave {
     var rule: Rule {
         switch self {
-        case .add(let rule, _), .replace(_, let rule, _): rule
+        case .add(let rule, _), .replace(_, let rule, _, _): rule
         }
     }
 }
@@ -91,17 +91,12 @@ extension FormSave {
             let store = PanelStore(situation: AppSituation(status: ControllerStatus(power: .off, rules: [original, writes]), certificate: nil))
             store.form = RuleForm(duplicating: original)
             store.form.methods = [.POST]
-            store.formFailure = "refused"
-            store.formFailureClash = otherGroup ? .sameGroup(writes) : .otherGroups([writes])
+            store.formRefusal = FormRefusal(save: .add(original, duplicate: true),
+                                            error: ControlError(.ruleConflict, "refused", matchClash: otherGroup ? .sameGroup(writes) : .otherGroups([writes])))
             store.form.methods = [.POST, .PUT]
-            Language.$bound.withValue(language) { store.formMethodsChanged() }
-            switch store.formFailureClash {
-            case .sameGroup?: #expect(!otherGroup)
-            case .otherGroups?: #expect(otherGroup)
-            case nil: Issue.record("the clash was taken away")
-            }
-            let words = store.formFailure ?? ""
-            #expect(words != "refused")
+            store.formMethodsChanged()
+            let words = Language.$bound.withValue(language) { store.formFailure } ?? ""
+            #expect(!words.isEmpty, "the clash was taken away")
             #expect(words.contains(groupWord) == otherGroup, "\(language)")
         }
     }

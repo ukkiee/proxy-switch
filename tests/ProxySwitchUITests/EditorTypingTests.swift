@@ -43,7 +43,7 @@ import Testing
         return body
     }
 
-    enum Exit: CaseIterable { case tab, keep, save, close, resign }
+    enum Exit: CaseIterable { case tab, keep, save, close, resign, enlarge, fields }
 
     @Test(arguments: Exit.allCases)
     func aComposedSyllableInTheBodyStays(_ exit: Exit) async throws {
@@ -52,7 +52,9 @@ import Testing
         #expect(body.string == "abc한")
         switch exit {
         case .tab: window.store.form.rewriteTab = .response
-        case .keep: window.store.form.request.body.replaces = false
+        case .keep: window.store.setReplacesBody(false, .request)
+        case .enlarge: window.store.openBodyEditor()
+        case .fields: window.store.chooseBodyFormat(.form, .request)
         case .save: #expect(try window.store.checkForm(newID: { "new" }).get().rule.replaceRequestBody?.text == "abc한")
         case .close: window.store.panelClosed()
         case .resign: window.focus(nil)
@@ -60,6 +62,69 @@ import Testing
         await window.settle()
         #expect(window.store.form.request.body.text == "abc한")
         #expect(window.store.form.response.body.text == "other")
+        if exit == .enlarge { #expect(window.body?.string == "abc한") }
+    }
+
+    /// The same on the enlarged screen, on the way back to the form.
+    @Test func aComposedSyllableStaysThroughTheEnlargedScreen() async throws {
+        let window = await inline()
+        window.store.openBodyEditor()
+        await window.settle()
+        _ = try await composeInBody(window)
+        window.store.back()
+        await window.settle()
+        #expect(window.store.navigation.screen == .add)
+        #expect(window.body?.string == "abc한" && window.store.form.request.body.text == "abc한")
+    }
+
+    /// The panel closed over the enlarged screen opens on it again with what was typed.
+    @Test func theEnlargedScreenSurvivesClosingThePanel() async throws {
+        let window = await inline()
+        window.store.openBodyEditor()
+        await window.settle()
+        _ = try await composeInBody(window)
+        window.store.panelClosed()
+        await window.settle()
+        #expect(window.store.navigation.screen == .bodyEditor && window.store.navigation.formScreen == .add)
+        #expect(window.body?.string == "abc한" && window.store.form.request.body.text == "abc한")
+    }
+
+    /// Choosing a format writes over the header value being composed, and
+    /// the field does not put its own text back when it lets the keys go.
+    @Test func aChosenFormatWinsOverAHeaderValueBeingComposed() async throws {
+        let window = await inline()
+        window.store.form.request.headers = [RewriteRow(name: "Content-Type", value: "odd")]
+        await window.settle()
+        #expect(window.focus(window.field(holding: "odd")))
+        await window.settle()
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.moveToEnd()
+        editor.compose("한")
+        window.store.chooseBodyFormat(.json, .request)
+        await window.settle()
+        window.focus(nil)
+        await window.settle()
+        #expect(window.store.form.request.headers.map(\.value) == ["application/json"])
+        #expect(window.field(holding: "application/json") != nil)
+    }
+
+    /// A form field's value composes as a header's does, and the row keeps it when another goes.
+    @Test func aComposedSyllableInAFormFieldStays() async throws {
+        let window = await inline()
+        window.store.form.request.body.text = "a=one&b=two"
+        window.store.chooseBodyFormat(.form, .request)
+        await window.settle()
+        #expect(window.body == nil)
+        let field = try #require(window.field(holding: "two"))
+        #expect(window.focus(field))
+        await window.settle()
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.moveToEnd()
+        editor.compose("한")
+        window.store.chooseBodyFormat(.text, .request)
+        await window.settle()
+        #expect(window.store.form.request.body.text == "a=one&b=two%ED%95%9C")
+        #expect(window.body?.string == "a=one&b=two%ED%95%9C")
     }
 
     @Test func aComposedSyllableStaysThroughBackAndIsSavedAndReopened() async throws {
@@ -150,7 +215,7 @@ import Testing
 
     // MARK: Return
 
-    enum Gone: CaseIterable { case tab, keep, back, otherField, resign, newForm }
+    enum Gone: CaseIterable { case tab, keep, back, otherField, resign, newForm, fields, enlargedAndBack }
 
     /// Return is the body's while it has the keys, and the save button's
     /// again however the body goes.
@@ -165,7 +230,15 @@ import Testing
         #expect(window.actions.saves == 0)
         switch gone {
         case .tab: window.store.form.rewriteTab = .response
-        case .keep: window.store.form.request.body.replaces = false
+        case .keep: window.store.setReplacesBody(false, .request)
+        case .fields: window.store.chooseBodyFormat(.form, .request)
+        case .enlargedAndBack:
+            window.store.openBodyEditor()
+            await window.settle()
+            #expect(window.focus(window.body))
+            await window.settle()
+            #expect(window.store.editingBody)
+            window.store.back()
         case .back: window.store.back()
         case .otherField: window.focus(window.field(holding: "memo"))
         case .resign: window.focus(nil)

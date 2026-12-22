@@ -65,18 +65,19 @@ final class PanelController {
         }
     }
 
-    /// `screen`: where to open; nil is where the last closing left the
+    /// `screen`: where to open, over a rule form left open
+    /// (`PanelNavigation.jump`); nil is where the last closing left the
     /// panel (`PanelNavigation.panelClosed`).
     func open(from button: NSStatusBarButton, screen: PanelScreen? = nil) {
         guard !isOpen else {
-            if let screen { store.navigation.reset(to: screen) }
+            if let screen { store.jump(to: screen) }
             return
         }
         if let screen {
             // Out of sight, so no screen change plays while the panel fades in.
             var instant = Transaction()
             instant.disablesAnimations = true
-            withTransaction(instant) { store.navigation.reset(to: screen) }
+            withTransaction(instant) { store.jump(to: screen) }
         }
         let panel = self.panel ?? makePanel()
         guard let buttonWindow = button.window else { return }
