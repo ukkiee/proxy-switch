@@ -129,6 +129,36 @@ import Testing
         #expect(navigation.stack == [.main, .settings])
     }
 
+    /// A refused save's form comes back over the screen the save went to, and
+    /// over the main one, where closing the panel puts the log back to.
+    @Test(arguments: [PanelScreen.main, .log], [PanelScreen.add, .edit(ruleID: "r-1")])
+    func aRefusedFormComesBackUnlessThePersonMovedOn(below: PanelScreen, form: PanelScreen) {
+        var left = PanelNavigation()
+        left.push(below)
+        let under = left.stack
+
+        var stayed = left
+        let overStayed = stayed.reopen(form, leftFor: below)
+        #expect(overStayed)
+        #expect(stayed.stack == under + [form])
+        #expect(stayed.isForward)
+
+        var closed = left
+        closed.panelClosed()
+        let overClosed = closed.reopen(form, leftFor: below)
+        #expect(overClosed)
+        #expect(closed.stack == [.main, form])
+
+        for elsewhere in [PanelScreen.settings, .add, .edit(ruleID: "other"), .rewrites] {
+            var moved = left
+            moved.push(elsewhere)
+            let before = moved
+            let overMoved = moved.reopen(form, leftFor: below)
+            #expect(!overMoved, "\(elsewhere)")
+            #expect(moved == before)
+        }
+    }
+
     @Test func closingThePanelKeepsARuleFormAndLeavesEveryOtherScreen() {
         for form in [PanelScreen.add, .edit(ruleID: "r-1")] {
             var navigation = PanelNavigation()

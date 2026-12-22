@@ -119,22 +119,49 @@ extension CLIRunTests {
 /// The body limits are set by the socket's line limit: the longest lines
 /// that carry bodies must fit, at JSON's widest escape.
 @Suite struct ForcedBodyLineTests {
-    @Test func theLongestLinesWithBodiesAtTheTotalFitTheSocketLine() {
+    /// The bodies one rule may hold at once: a forced one with a request
+    /// body, or a request and a response body.
+    enum Bodies: CaseIterable, Sendable { case forced, forcedAndRequest, requestAndResponse }
+
+    /// `map`'s answer and an export, as the service writes them, with the
+    /// list at its total. The room left is for every other field.
+    @Test(arguments: Bodies.allCases)
+    func theLongestLinesWithBodiesAtTheTotalFitTheSocketLine(_ bodies: Bodies) async throws {
         // A control character is the widest a body gets: \u0001 in JSON.
         let body = String(repeating: "\u{1}", count: RuleBook.forcedBodyLimit)
-        let rules = (0..<(RuleBook.forcedBodyTotalLimit / RuleBook.forcedBodyLimit)).map { index in
-            Rule(id: "r\(index)", match: .pattern("s\(index).example.com", stripPath: false), target: .local(port: 3000),
-                 forcedStatus: 503, forcedBody: body)
+        func rule(_ index: Int) -> Rule {
+            var rule = localRule("r\(index)", "s\(index).example.com", name: "n\(index)")
+            if bodies != .requestAndResponse { (rule.forcedStatus, rule.forcedBody) = (503, body) }
+            if bodies != .forced { rule.replaceRequestBody = RequestBodySetting(text: body) }
+            if bodies == .requestAndResponse { rule.replaceResponseBody = body }
+            return rule
         }
-        #expect(RuleBook.saveProblems(in: ConfigFile(rules: rules)).isEmpty)
-        let map = ControlResponse.success(.object([
-            "rule": JSONValue(encoding: rules[0]), "status": .object(["rules": .array(rules.map { JSONValue(encoding: $0) })]),
-        ])).json.line()
-        let export = ControlResponse.success(.object([
-            "file": .string(String(decoding: ConfigFile(rules: rules).encoded(), as: UTF8.self)),
-        ])).json.line()
-        for line in [map, export] {
-            #expect(line.utf8.count < ControlSocketServer.lineLimit / 2)
+        let count = RuleBook.forcedBodyTotalLimit / RuleBook.bodyBytes(rule(0))
+        let rules = (0..<count).map(rule)
+        #expect(rules.map(RuleBook.bodyBytes).reduce(0, +) == RuleBook.forcedBodyTotalLimit)
+        let rig = Rig(rules: rules)
+        _ = await rig.controller.start()
+        let service = ControlService(controller: rig.controller)
+
+        // The last rule mapped again as it is: the answer holds it beside the whole list.
+        var arguments: [String: JSONValue] = ["pattern": .string("s\(count - 1).example.com"), "target": .string("3000"),
+                                              "name": .string("n\(count - 1)")]
+        if bodies != .requestAndResponse { arguments["forcedStatus"] = .int(503); arguments["forcedBody"] = .string(body) }
+        if bodies != .forced { arguments["replaceRequestBody"] = .string(body) }
+        if bodies == .requestAndResponse { arguments["replaceResponseBody"] = .string(body) }
+        let map = await service.handle(ControlRequest(command: "map", arguments: arguments))
+        guard case .success = map else {
+            Issue.record("\(map)")
+            return
+        }
+        let mapped = map.json.line().utf8.count
+        let exported = await service.handle(ControlRequest(command: "export", arguments: [:])).json.line().utf8.count
+
+        // Six bytes for each of the body's in an answer, seven in a file sent as text.
+        #expect(mapped > 6 * (RuleBook.forcedBodyTotalLimit + RuleBook.bodyBytes(rule(0))))
+        #expect(exported > 7 * RuleBook.forcedBodyTotalLimit)
+        for line in [mapped, exported] {
+            #expect(line < ControlSocketServer.lineLimit - 3 * 512 * 1024)
         }
     }
 }

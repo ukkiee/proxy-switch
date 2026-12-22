@@ -55,6 +55,16 @@ public struct PanelNavigation: Equatable, Sendable {
         stack[stack.count - 1] = screen
     }
 
+    /// Puts `form` back after its save was refused: over `below`, the screen
+    /// the save went to, or over the main screen, where closing the panel
+    /// leaves the log for. False, with nothing changed, on any other screen:
+    /// the person went there meanwhile, and a rule form there holds its own typing.
+    public mutating func reopen(_ form: PanelScreen, leftFor below: PanelScreen) -> Bool {
+        guard screen == below || screen == .main else { return false }
+        push(form)
+        return true
+    }
+
     /// The panel closed: a rule form stays, so the next opening carries on
     /// with what was typed; any other screen goes back to the main one.
     public mutating func panelClosed() {

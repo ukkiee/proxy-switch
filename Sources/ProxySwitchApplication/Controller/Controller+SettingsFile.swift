@@ -25,7 +25,7 @@ extension Controller {
                 settingsFileSeen = true
                 saveBlocked = false
                 configIssue = nil
-                guard fresh != config else { return }
+                guard !fresh.isIdentical(to: config) else { return }
                 if let project, case .failure(let error) = check(ProjectRules.effective(fresh, project)) {
                     configIssue = ConfigIssue(kind: .rejectedEdit, detail: error.message)
                     return

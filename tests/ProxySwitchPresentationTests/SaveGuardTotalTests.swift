@@ -1,5 +1,5 @@
 import Foundation
-import ProxySwitchApplication
+@testable import ProxySwitchApplication
 import ProxySwitchCore
 import ProxySwitchPresentation
 import Testing
@@ -62,6 +62,26 @@ extension PanelGuardTests {
         guard case .success = RuleFormCheck.check(copy, id: "c", source: .app, others: [original], project: [onAPI("p", [.POST])]) else {
             Issue.record("refused for a project rule")
             return
+        }
+    }
+
+    /// A save the form passed and the Controller refused for the total says
+    /// the limit, and whose bodies are over it, wherever the panel says it.
+    @Test func theControllersTotalRefusalSaysTheLimit() throws {
+        let over = savedBodies(room: 0) + [carrying("n", "n.example.com", bytes: 1)]
+        let saved = try #require(Controller.totalError(over, withProject: false))
+        let project = try #require(Controller.totalError(over, withProject: true))
+        for (language, bodies, projectWord) in [(Language.korean, ["강제", "요청 본문", "응답 본문", "256"], "프로젝트"),
+                                                (.english, ["orced", "request", "response", "256"], "project")] {
+            Language.$bound.withValue(language) {
+                for words in [Copy.failure(saved), Copy.failure(project), Copy.groupFailure(saved, rules: over)] {
+                    #expect(bodies.allSatisfy { words.contains($0) }, "\(words)")
+                }
+                #expect(!Copy.failure(saved).contains(projectWord))
+                #expect(Copy.failure(project).contains(projectWord))
+                // Any other refused rule keeps the general words.
+                #expect(!Copy.failure(ControlError(.invalidRule, "x")).contains("256"))
+            }
         }
     }
 

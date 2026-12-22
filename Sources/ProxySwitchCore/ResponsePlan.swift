@@ -204,10 +204,12 @@ public struct ResponsePlan: Equatable, Sendable {
     }
 }
 
-/// The same lines in any order, names without case: a rule that sets a
-/// header to the value it had has not changed the response.
+/// The same lines in any order, names without case and values by their bytes:
+/// a rule that sets a header to the value it had has not changed the response.
 private func sameFields(_ one: [HTTPHeaderField], _ other: [HTTPHeaderField]) -> Bool {
-    func key(_ fields: [HTTPHeaderField]) -> [String] { fields.map { $0.name.lowercased() + ":" + $0.value }.sorted() }
+    func key(_ fields: [HTTPHeaderField]) -> [[UInt8]] {
+        fields.map { ($0.name.lowercased() + ":" + $0.value).bytes }.sorted { $0.lexicographicallyPrecedes($1) }
+    }
     return key(one) == key(other)
 }
 

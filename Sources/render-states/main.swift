@@ -796,7 +796,8 @@ func allCases() -> [RenderCase] { [
             store.form.request.body = RewriteBody(replaces: true, text: "{\n  \"fields\": [\"name\", \"plan\"]\n}")
         }
     },
-    // The rule was deleted while its edit screen was open: the save is refused, not made a new rule.
+    // The rule was deleted while its edit screen was open: the save is refused, not made a new rule,
+    // and duplicate and delete, which are about that rule, are not offered.
     RenderCase(name: "09n-edit-rule-gone", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
             store.openEdit("h-1")

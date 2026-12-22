@@ -54,6 +54,23 @@ final class EditorWindow {
     }
     func field(holding text: String) -> NSTextField? { fields.first { $0.stringValue == text } }
 
+    /// The accessibility names of the buttons on screen.
+    var buttonNames: Set<String> {
+        // SwiftUI builds its accessibility tree only once a client has asked
+        // the app for it, as VoiceOver does with this attribute.
+        NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")
+        hosting.layoutSubtreeIfNeeded()
+        // SwiftUI's elements answer the accessibility methods without
+        // declaring NSAccessibilityProtocol, so they are read by key.
+        func names(_ element: NSObject) -> [String] {
+            let role = element.value(forKey: "accessibilityRole") as? String
+            let own = role == NSAccessibility.Role.button.rawValue ? element.value(forKey: "accessibilityLabel") as? String : nil
+            let children = element.value(forKey: "accessibilityChildren") as? [NSObject] ?? []
+            return (own.map { [$0] } ?? []) + children.flatMap(names)
+        }
+        return Set(names(hosting))
+    }
+
     @discardableResult
     func focus(_ view: NSView?) -> Bool { window.makeFirstResponder(view) }
     var firstResponder: NSResponder? { window.firstResponder }

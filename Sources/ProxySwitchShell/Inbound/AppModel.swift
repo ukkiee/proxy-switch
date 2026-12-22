@@ -409,13 +409,10 @@ final class AppModel: PanelActions {
             store.formFailureClash = nil
             // The form's own check passed, so the list shows the rule at
             // once and the Controller's save (it restarts routing) runs behind it.
-            let form = store.form
-            let screen = store.navigation.screen
             store.savingRule = switch save {
             case .add(let rule, _), .replace(_, let rule, _): rule
             }
-            store.back()
-            let below = store.navigation.screen
+            let handed = store.handOverForm()
             Task {
                 let result = switch save {
                 case .add(let rule, let duplicate): await controller.add(rule, duplicate: duplicate)
@@ -427,15 +424,7 @@ final class AppModel: PanelActions {
                     store.actionFailure = nil
                     return
                 }
-                // Back to the form as it was left, unless the user has moved on
-                // from the screen the form returned to (the main one or the log).
-                if store.navigation.screen == below {
-                    store.form = form
-                    store.navigation.push(screen)
-                    store.saveRefused(save.failure(error), clash: error.matchClash)
-                } else {
-                    store.actionFailure = Copy.failure(error)
-                }
+                store.saveRefused(save, error, handed: handed)
             }
         }
     }

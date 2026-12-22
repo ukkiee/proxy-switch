@@ -120,8 +120,14 @@ public struct ImportPlan: Equatable, Sendable {
 
 /// Names compare without case, as HTTP reads them; the checks allow no
 /// name twice, so a set loses nothing.
-private func responseHeaderSet(_ rule: Rule) -> Set<[String]> {
-    Set(rule.responseHeaders.map { [$0.name.lowercased(), $0.value] })
+private func responseHeaderSet(_ rule: Rule) -> Set<[[UInt8]]> {
+    Set(rule.responseHeaders.map { [$0.name.lowercased().bytes, $0.value.bytes] })
+}
+
+extension String {
+    /// What goes on the wire. `==` on strings takes texts of the same
+    /// letters in different code points (U+AC00, U+1100 U+1161) as equal.
+    var bytes: [UInt8] { Array(utf8) }
 }
 
 private func headerNameSet(_ names: [String]) -> Set<String> {
@@ -139,7 +145,8 @@ private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
 /// addresses, delay, forced status, forced body, and every rewrite: headers
 /// and cookies taken out, cookies set, Set-Cookie lines and replaced bodies.
 /// A request value (header, cookie, body) the incoming rule has none for
-/// matches any value; response values are always there.
+/// matches any value; response values are always there. Values compare by
+/// their bytes, which are what the rule sends.
 private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool {
     guard current.matchKey == incoming.matchKey,
           current.rule.methods == incoming.rule.methods,
@@ -154,25 +161,25 @@ private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool
           current.rule.keepResponseAddresses == incoming.rule.keepResponseAddresses,
           current.rule.delayMilliseconds == incoming.rule.delayMilliseconds,
           current.rule.forcedStatus == incoming.rule.forcedStatus,
-          current.rule.forcedBody == incoming.rule.forcedBody,
+          current.rule.forcedBody?.bytes == incoming.rule.forcedBody?.bytes,
           responseHeaderSet(current.rule) == responseHeaderSet(incoming.rule),
           headerNameSet(current.rule.dropHeaders) == headerNameSet(incoming.rule.dropHeaders),
           headerNameSet(current.rule.dropResponseHeaders) == headerNameSet(incoming.rule.dropResponseHeaders),
           Set(current.rule.dropCookies) == Set(incoming.rule.dropCookies),
-          Set(current.rule.responseCookies) == Set(incoming.rule.responseCookies),
+          Set(current.rule.responseCookies.map(\.bytes)) == Set(incoming.rule.responseCookies.map(\.bytes)),
           Set(current.rule.dropResponseCookies) == Set(incoming.rule.dropResponseCookies),
-          current.rule.replaceResponseBody == incoming.rule.replaceResponseBody,
+          current.rule.replaceResponseBody?.bytes == incoming.rule.replaceResponseBody?.bytes,
           sameRequestBody(current.rule.replaceRequestBody, incoming.rule.replaceRequestBody),
           current.rule.headers.count == incoming.rule.headers.count,
           current.rule.cookies.count == incoming.rule.cookies.count
     else { return false }
     let headers = incoming.rule.headers.allSatisfy { header in
         current.rule.headers.contains { other in
-            other.name.lowercased() == header.name.lowercased() && (header.value == nil || header.value == other.value)
+            other.name.lowercased() == header.name.lowercased() && (header.value == nil || header.value?.bytes == other.value?.bytes)
         }
     }
     let cookies = incoming.rule.cookies.allSatisfy { cookie in
-        current.rule.cookies.contains { other in other.name == cookie.name && (cookie.value == nil || cookie.value == other.value) }
+        current.rule.cookies.contains { other in other.name == cookie.name && (cookie.value == nil || cookie.value?.bytes == other.value?.bytes) }
     }
     return headers && cookies
 }
@@ -182,7 +189,7 @@ private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool
 private func sameRequestBody(_ current: RequestBodySetting?, _ incoming: RequestBodySetting?) -> Bool {
     switch (current, incoming) {
     case (nil, nil): true
-    case (let current?, let incoming?): incoming.text == nil || incoming.text == current.text
+    case (let current?, let incoming?): incoming.text == nil || incoming.text?.bytes == current.text?.bytes
     default: false
     }
 }

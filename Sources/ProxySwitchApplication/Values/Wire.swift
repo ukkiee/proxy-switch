@@ -119,16 +119,28 @@ public struct ControlError: Error, Equatable, Sendable, Codable {
     /// so an in-process caller can word it without reading `message`. Not
     /// on the wire: the socket's callers have `message` and `detail`.
     public let matchClash: MatchClash?
+    /// Set when the refusal is the body total (`Controller.totalError`), as
+    /// `matchClash` is for its own: for an in-process caller, not on the wire.
+    public let bodyTotal: BodyTotal?
+
+    /// Whose bodies add up to more than `RuleBook.forcedBodyTotalLimit`.
+    public enum BodyTotal: Equatable, Sendable {
+        case savedRules
+        /// The saved rules and the project's together.
+        case withProject
+    }
 
     enum CodingKeys: String, CodingKey {
         case kind, message, detail
     }
 
-    public init(_ kind: ControlErrorKind, _ message: String, detail: JSONValue? = nil, matchClash: MatchClash? = nil) {
+    public init(_ kind: ControlErrorKind, _ message: String, detail: JSONValue? = nil, matchClash: MatchClash? = nil,
+                bodyTotal: BodyTotal? = nil) {
         self.kind = kind
         self.message = message
         self.detail = detail
         self.matchClash = matchClash
+        self.bodyTotal = bodyTotal
     }
 
     public init(from decoder: any Decoder) throws {
@@ -137,5 +149,6 @@ public struct ControlError: Error, Equatable, Sendable, Codable {
         message = try container.decode(String.self, forKey: .message)
         detail = try container.decodeIfPresent(JSONValue.self, forKey: .detail)
         matchClash = nil
+        bodyTotal = nil
     }
 }
