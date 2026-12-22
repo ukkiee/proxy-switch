@@ -15,22 +15,39 @@ extension Controller {
     }
 
     /// The panel's "추가": appends the rule as written, through the same checks
-    /// as every save. Unlike `map`, routing stays as it is.
-    public func add(_ rule: Rule) async -> Result<Rule, ControlError> {
+    /// as every save. Unlike `map`, routing stays as it is. `duplicate`: the
+    /// rule is the panel's copy of another, held to `copy`'s match judgment
+    /// (`RuleEdits.checkClash`) against the rules as they are at the save, as
+    /// another save may have come in since the form judged it.
+    public func add(_ rule: Rule, duplicate: Bool = false) async -> Result<Rule, ControlError> {
         await change {
-            if case .failure(let error) = await commit(config.replacing(rules: config.rules + [rule]), save: true) { return .failure(error) }
+            let rules = config.rules + [rule]
+            if duplicate {
+                do throws(ControlError) { try RuleEdits.checkClash(rule, in: rules) } catch { return .failure(error) }
+            }
+            if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
             return .success(rule)
         }
     }
 
     /// The panel's edit screen: the rule with this id becomes `rule`, in place.
-    public func replace(id: String, with rule: Rule) async -> Result<Rule, ControlError> {
+    /// A change of methods is held to the same match judgment as `update`
+    /// (`RuleEdits.checkClash`); an edit that keeps the methods is not, as
+    /// the panel's "추가" is not. `opened`: the rule as the edit screen read
+    /// it. The methods count as changed against it as well as against the
+    /// rule saved now, since `pxs` may have set the saved one's methods to
+    /// the form's meanwhile. A rule gone meanwhile is notFound, never a new one.
+    public func replace(id: String, with rule: Rule, opened: Rule? = nil) async -> Result<Rule, ControlError> {
         await change {
             var rules = config.rules
             guard let index = rules.firstIndex(where: { $0.id == id }) else {
                 return .failure(ControlError(.notFound, "no rule has this id", detail: .string(id)))
             }
+            let methodsChanged = rules[index].methods != rule.methods || (opened.map { $0.methods != rule.methods } ?? false)
             rules[index] = rule
+            if methodsChanged {
+                do throws(ControlError) { try RuleEdits.checkClash(rule, in: rules) } catch { return .failure(error) }
+            }
             if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
             return .success(rule)
         }
@@ -96,6 +113,14 @@ extension Controller {
             if let body = change.forcedBody { rule.forcedBody = body }
             if let group = change.group { rule.group = group.map(RuleGroups.normalizedName) }
             if let methods = change.methods { rule.methods = methods }
+            if let names = change.dropHeaders { rule.dropHeaders = names }
+            if let names = change.dropResponseHeaders { rule.dropResponseHeaders = names }
+            if let cookies = change.cookies { rule.cookies = cookies }
+            if let names = change.dropCookies { rule.dropCookies = names }
+            if let lines = change.responseCookies { rule.responseCookies = lines }
+            if let names = change.dropResponseCookies { rule.dropResponseCookies = names }
+            if let body = change.replaceRequestBody { rule.replaceRequestBody = body.map { RequestBodySetting(text: $0) } }
+            if let body = change.replaceResponseBody { rule.replaceResponseBody = body }
         }
     }
 
@@ -129,9 +154,9 @@ extension Controller {
         switch error {
         case .noSuchGroup(let name):
             ControlError(.notFound, "no rule is in this group", detail: .string(name))
-        case .needsHeaderValues(let ids):
-            ControlError(.invalidRule, "some rules in the group have a header without a value and cannot be on; nothing was switched",
-                         detail: .array(ids.map(JSONValue.string)))
+        case .needsRequestValues(let missing):
+            ControlError(.invalidRule, "some rules in the group are missing \(RuleScopeText.missingValuesText(missing.flatMap(\.values))) and cannot be on; nothing was switched",
+                         detail: .array(missing.map { .string($0.id) }))
         }
     }
 

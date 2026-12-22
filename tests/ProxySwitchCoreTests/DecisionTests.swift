@@ -18,7 +18,8 @@ import Testing
             patternRule("app", "example.com", .local(port: 3000)),
         ])
         let untouched = HeaderPlan(host: .keepOriginal, originRewrite: nil, set: [])
-        #expect(rules.decide(try request("https://example.com/login"), method: "GET", headers: []) == .passthrough(RuleRef(index: 0, id: "keep", name: "login stays"), untouched))
+        #expect(rules.decide(try request("https://example.com/login"), method: "GET", headers: [])
+            == .passthrough(RuleRef(index: 0, id: "keep", name: "login stays"), untouched, ResponsePlan(noStoreWhenChanged: true)))
         #expect(rules.decide(try request("https://other.com/login"), method: "GET", headers: []) == .noMatch)
     }
 
@@ -27,7 +28,7 @@ import Testing
             patternRule("keep", "example.com/login", .passthrough, keepHost: false, rewriteOrigin: true,
                         headers: [HeaderSetting(name: "X-Debug", value: "1")]),
         ])
-        guard case .passthrough(_, let plan) = rules.decide(try request("https://example.com/login"), method: "GET", headers: []) else {
+        guard case .passthrough(_, let plan, _) = rules.decide(try request("https://example.com/login"), method: "GET", headers: []) else {
             Issue.record("expected passthrough")
             return
         }
@@ -86,7 +87,7 @@ import Testing
     ])
     func threeAppsExceptionsStayOnTheRealServer(_ url: String, _ rule: String) throws {
         let decision = try book(Self.threeApps).decide(try request(url), method: "GET", headers: [])
-        guard case .passthrough(let ref, _) = decision else {
+        guard case .passthrough(let ref, _, _) = decision else {
             Issue.record("expected passthrough, got \(decision)")
             return
         }

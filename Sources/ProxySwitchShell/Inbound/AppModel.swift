@@ -221,7 +221,7 @@ final class AppModel: PanelActions {
         }
         store.reachAnswers = [:]
         store.actionFailure = nil
-        store.navigation.panelClosed()
+        store.panelClosed()
         store.confirmingExport = false
         store.confirmingCertificateRemoval = false
     }
@@ -374,7 +374,7 @@ final class AppModel: PanelActions {
         let controller = controller
         Task {
             if case .failure(let error) = await run(controller) {
-                store.actionFailure = Copy.groupFailure(error)
+                store.actionFailure = Copy.groupFailure(error, rules: store.situation.status.rules)
             } else {
                 store.actionFailure = nil
             }
@@ -400,28 +400,27 @@ final class AppModel: PanelActions {
     }
 
     func saveForm() {
-        let editing = store.editingRule
-        let rules = store.situation.status.rules
-        let others = rules.filter { $0.id != editing?.id }
-        let id = editing?.id ?? environment.newID()
-        switch RuleFormCheck.check(store.form, id: id, source: editing?.source ?? .app, others: others) {
+        switch store.checkForm(newID: environment.newID) {
         case .failure(let errors):
-            store.formErrors = errors
-            if !errors.of(.headers).isEmpty {
-                store.form.showsAdvanced = true
-            }
-        case .success(let rule):
+            store.showFormErrors(errors)
+        case .success(let save):
             store.formErrors = FormErrors()
             store.formFailure = nil
+            store.formFailureClash = nil
             // The form's own check passed, so the list shows the rule at
             // once and the Controller's save (it restarts routing) runs behind it.
             let form = store.form
             let screen = store.navigation.screen
-            store.savingRule = rule
+            store.savingRule = switch save {
+            case .add(let rule, _), .replace(_, let rule, _): rule
+            }
             store.back()
             let below = store.navigation.screen
             Task {
-                let result = if let editing { await controller.replace(id: editing.id, with: rule) } else { await controller.add(rule) }
+                let result = switch save {
+                case .add(let rule, let duplicate): await controller.add(rule, duplicate: duplicate)
+                case .replace(let id, let rule, let opened): await controller.replace(id: id, with: rule, opened: opened)
+                }
                 await showAnswer()
                 store.savingRule = nil
                 guard case .failure(let error) = result else {
@@ -433,7 +432,7 @@ final class AppModel: PanelActions {
                 if store.navigation.screen == below {
                     store.form = form
                     store.navigation.push(screen)
-                    store.formFailure = Copy.failure(error)
+                    store.saveRefused(save.failure(error), clash: error.matchClash)
                 } else {
                     store.actionFailure = Copy.failure(error)
                 }

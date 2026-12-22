@@ -108,7 +108,7 @@ import Testing
 
     @Test func aPassthroughLeavesXForwardedHeadersAsSent() throws {
         let rules = try book([patternRule("keep", "shop.example.com", .passthrough)])
-        guard case .passthrough(_, let headers) = rules.decide(try request("https://shop.example.com/app"), method: "GET", headers: []) else {
+        guard case .passthrough(_, let headers, _) = rules.decide(try request("https://shop.example.com/app"), method: "GET", headers: []) else {
             Issue.record("expected a passthrough")
             return
         }

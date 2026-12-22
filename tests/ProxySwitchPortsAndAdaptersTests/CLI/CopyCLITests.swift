@@ -5,14 +5,18 @@ import Testing
 @testable import ProxySwitchApplication
 @testable import ProxySwitchCLI
 
-/// Every setting away from its default, and together still passing the checks.
+/// Every setting away from its default, and together still passing the checks,
+/// but `replaceResponseBody`: the checks refuse it beside a forced status.
 let fullRule = Rule(
     id: "full", name: "staging-api", note: "payments on staging", enabled: false, source: .cli,
     match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://staging.example.com"),
     keepHost: true, rewriteOrigin: true, headers: [HeaderSetting(name: "X-Debug", value: "1")],
     cors: true, cacheOff: true, responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")],
     keepResponseAddresses: true, delayMilliseconds: 1500, forcedStatus: 503,
-    forcedBody: #"{"error":"maintenance"}"#, group: "staging", methods: [.POST])
+    forcedBody: #"{"error":"maintenance"}"#, group: "staging", methods: [.POST],
+    dropHeaders: ["X-Old"], dropResponseHeaders: ["Server"], cookies: [CookieSetting(name: "flag", value: "on")],
+    dropCookies: ["tracking"], responseCookies: ["seen=1; Path=/"], dropResponseCookies: ["ads"],
+    replaceRequestBody: RequestBodySetting(text: #"{"amount":1}"#))
 
 /// The stored properties of `rule` that still hold `Rule`'s defaults: a
 /// fixture with none of them shows a copy that drops a setting, including
@@ -85,7 +89,7 @@ extension CLIRunTests {
     }
 
     @Test func copyAddsTheWholeRuleOnTheNewPattern() async throws {
-        #expect(settingsAtDefault(fullRule) == [])
+        #expect(settingsAtDefault(fullRule) == ["replaceResponseBody"])
         let rig = await copyRig()
         let output = Output()
         #expect(await PXSCLI.run(["rules", "copy", "staging-api", "api.example.com/v2", "--json"], environment: environment(rig, output: output)) == 0)

@@ -76,13 +76,18 @@ import Testing
         #expect(reasons([with { $0.responseHeaders = [header(name)] }]) == [])
     }
 
-    @Test func aPassthroughRuleCarriesNoneOfThem() {
+    /// CORS and cache off would open or change a real server's answer for
+    /// other origins; response headers change only what this browser reads.
+    @Test func aPassthroughRuleCarriesResponseHeadersAlone() {
         let passthrough = patternRule("p", "a.test", .passthrough)
-        for change in [{ (rule: inout Rule) in rule.cors = true }, { $0.cacheOff = true }, { $0.responseHeaders = [ResponseHeader(name: "X-A", value: "1")] }] {
+        for change in [{ (rule: inout Rule) in rule.cors = true }, { $0.cacheOff = true }] {
             var rule = passthrough
             change(&rule)
             #expect(reasons([rule]) == [.responseOptionsOnPassthrough])
         }
+        var headed = passthrough
+        headed.responseHeaders = [ResponseHeader(name: "X-A", value: "1")]
+        #expect(reasons([headed]) == [])
         #expect(reasons([passthrough]) == [])
     }
 

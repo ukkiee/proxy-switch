@@ -276,6 +276,17 @@ public struct RuleUpdate: Equatable, Sendable {
     public var group: String??
     /// .some(nil) takes every method again.
     public var methods: Set<RuleMethod>??
+    /// Each replaces its whole list; an empty list clears it.
+    public var dropHeaders: [String]?
+    public var dropResponseHeaders: [String]?
+    public var cookies: [CookieSetting]?
+    public var dropCookies: [String]?
+    public var responseCookies: [String]?
+    public var dropResponseCookies: [String]?
+    /// .some(nil) sends the browser's own body again.
+    public var replaceRequestBody: String??
+    /// .some(nil) passes the target's body through again.
+    public var replaceResponseBody: String??
 
     public init() {}
 }

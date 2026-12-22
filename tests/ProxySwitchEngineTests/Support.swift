@@ -228,6 +228,10 @@ final class FakeServer: @unchecked Sendable {
         /// `headers` with every "{port}" in the lines replaced by the port
         /// this server listens on, for a target that names itself.
         case headersNamingPort([String], body: String)
+        /// These bytes as they are, the connection left open: a response the
+        /// other replies cannot frame, such as chunks that never end. Counted
+        /// in `activeStreams`.
+        case raw(String)
     }
 
     /// One listening channel per address, all on `port`.
@@ -281,6 +285,8 @@ final class FakeServer: @unchecked Sendable {
     }
 
     var openStreams: Int { streams.withLock { $0.count } }
+    /// `.pushedEvents` and `.raw` connections still open, whichever side closes them.
+    var activeStreams: Int { streams.withLock { $0.filter(\.isActive).count } }
     /// Body bytes of a `.bulk` reply the socket has taken so far.
     var bulkWritten: Int { written.withLock { $0 } }
 
@@ -411,6 +417,9 @@ private final class FakeHandler: ChannelInboundHandler {
             for _ in 0..<count { _ = write(context, "HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\n") }
         case .pushedEvents:
             _ = write(context, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+            onStream(channel)
+        case .raw(let text):
+            _ = write(context, text)
             onStream(channel)
         case .webSocketEcho(let greeting):
             echoing = true

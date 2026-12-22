@@ -12,6 +12,7 @@ public struct AddressTest: Equatable, Sendable {
     /// `decide`'s own answer for this request.
     public let decision: Decision
     /// Whether the PAC file sends this host to the proxy (`RuleBook.routes(host:)`).
+    /// A passthrough rule that rewrites nothing (`Rule.rewrites`) adds no host.
     /// When it does not, the browser goes straight to the server and `decision`
     /// never runs; a client set to use the proxy directly is refused.
     public let routed: Bool
@@ -54,7 +55,7 @@ public struct AddressTest: Equatable, Sendable {
     public var rule: RuleRef? {
         switch decision {
         case .noMatch: nil
-        case .passthrough(let ref, _), .undecidable(let ref, _): ref
+        case .passthrough(let ref, _, _), .undecidable(let ref, _): ref
         case .forward(let forwarding): forwarding.rule
         }
     }
@@ -70,6 +71,57 @@ public struct AddressTest: Equatable, Sendable {
         }
         guard case .forward(let forwarding) = decision else { return url.matchText }
         return forwarding.forcedStatus == nil ? forwarding.destination.url : nil
+    }
+
+    /// The method of the request that leaves: OPTIONS for a preflight.
+    public var sentMethod: String {
+        preflight ? RuleMethod.OPTIONS.rawValue : method.rawValue
+    }
+
+    /// The taking rule's changes to the request a server gets, which every
+    /// view of the test shows: nil when no rule takes it, and when no request
+    /// leaves at all (`sentTo` is nil: a forced answer). A preflight the
+    /// engine answers for a page on a rule host still goes to the target from
+    /// any other page, so its OPTIONS carries them; `HeaderPlan.body` is
+    /// worked out for `sentMethod`.
+    public var sentRequest: HeaderPlan? {
+        guard verdict == .taken, sentTo != nil else { return nil }
+        switch decision {
+        case .forward(let forwarding): return forwarding.headers
+        case .passthrough(_, let plan, _): return plan
+        case .noMatch, .undecidable: return nil
+        }
+    }
+
+    /// `sentMethod` while `sentRequest` leaves, nil when no request does.
+    public var sentRequestMethod: String? {
+        sentRequest == nil ? nil : sentMethod
+    }
+
+    /// The taking rule's response plan, nil when no rule takes the request.
+    public var responsePlan: ResponsePlan? {
+        guard verdict == .taken else { return nil }
+        switch decision {
+        case .forward(let forwarding): return forwarding.response
+        case .passthrough(_, _, let response): return response
+        case .noMatch, .undecidable: return nil
+        }
+    }
+
+    /// The response header names the rule takes out of the answer that comes
+    /// back. Only a server's own head loses them: with no request sent (a
+    /// forced answer) the engine's own head comes back and keeps every line
+    /// (`ResponsePlan.forcedAnswer`).
+    public var droppedResponseHeaders: [String] {
+        guard sentRequest != nil else { return [] }
+        return responsePlan?.drop ?? []
+    }
+
+    /// The response cookie names the rule takes out, by the same reading as
+    /// `droppedResponseHeaders`: a forced answer has no server cookie to lose.
+    public var droppedResponseCookies: [String] {
+        guard sentRequest != nil else { return [] }
+        return responsePlan?.cookies.drop ?? []
     }
 
     public struct PassedOver: Equatable, Sendable {
@@ -124,7 +176,7 @@ extension RuleBook {
         let matching = Self.matchingMethod(sent, headers: headers)
         let chosen: RuleRef? = switch decision {
         case .noMatch: nil
-        case .passthrough(let ref, _), .undecidable(let ref, _): ref
+        case .passthrough(let ref, _, _), .undecidable(let ref, _): ref
         case .forward(let forwarding): forwarding.rule
         }
         var passedOver: [AddressTest.PassedOver] = []

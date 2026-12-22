@@ -1,5 +1,9 @@
 import Foundation
 
+/// Whether an export keeps the request values (`Rule.carriesRequestValues`):
+/// request header and cookie values and request bodies, what goes to a
+/// server as the person. Response values stay either way: they reach the
+/// browser anyway.
 public enum HeaderValues: Sendable {
     case include
     /// Names stay, values become null: the receiver fills them in.
@@ -7,23 +11,17 @@ public enum HeaderValues: Sendable {
 }
 
 public enum RuleExport {
-    /// Whether any rule carries a header value, the cue to warn before an
+    /// Whether any rule carries a request value, the cue to warn before an
     /// export and offer `HeaderValues.omit`.
     public static func carriesHeaderValues(_ rules: [Rule]) -> Bool {
-        rules.contains { $0.headers.contains { $0.value != nil } }
+        rules.contains(where: \.carriesRequestValues)
     }
 
     /// The rules alone, in the settings file format, so import and `--config`
     /// read it with the same parser. Certificates and keys never live in this
     /// file, so nothing else has to be left out.
     public static func export(_ rules: [Rule], headerValues: HeaderValues) -> Data {
-        var rules = rules
-        if headerValues == .omit {
-            for index in rules.indices {
-                rules[index].headers = rules[index].headers.map { HeaderSetting(name: $0.name, value: nil) }
-            }
-        }
-        return ConfigFile(rules: rules).encoded()
+        ConfigFile(rules: headerValues == .omit ? rules.map { $0.withoutRequestValues() } : rules).encoded()
     }
 }
 
@@ -51,21 +49,21 @@ public struct ImportConflict: Equatable, Sendable {
 public struct ImportPlan: Equatable, Sendable {
     public let mode: ImportMode
     /// As they will be added: a clashing id replaced, and switched off when an
-    /// export left a header value out.
+    /// export left a request value out.
     public let additions: [Rule]
     /// Already there with the same match, group, target, options and headers.
     /// Name, note, id and on/off are not compared.
     public let duplicates: [Rule]
     /// Not added; the person decides.
     public let conflicts: [ImportConflict]
-    /// Ids of additions switched off for want of header values.
+    /// Ids of additions switched off for want of request values (`Rule.lacksRequestValues`).
     public let needHeaderValues: [String]
     /// What `--replace` takes away: every current rule.
     public let removed: [Rule]
     public let result: [Rule]
 
     /// Reads `data` with the settings file parser and the same rule checks,
-    /// except that header values may be missing. `newID` names an addition
+    /// except that request values may be missing. `newID` names an addition
     /// whose id a current rule already has.
     public static func make(importing data: Data, into existing: [Rule], mode: ImportMode, newID: () -> String) throws(ConfigFileError) -> ImportPlan {
         let incoming = try ConfigFile.parse(data).rules
@@ -75,7 +73,7 @@ public struct ImportPlan: Equatable, Sendable {
         if mode == .replace {
             let additions = incoming.map(switchedOffWithoutValues)
             return ImportPlan(mode: mode, additions: additions, duplicates: [], conflicts: [],
-                              needHeaderValues: additions.filter(lacksValues).map(\.id), removed: existing, result: additions)
+                              needHeaderValues: additions.filter(\.lacksRequestValues).map(\.id), removed: existing, result: additions)
         }
 
         // The current list passed its checks when it was saved; a rule that does
@@ -116,7 +114,7 @@ public struct ImportPlan: Equatable, Sendable {
                                      headers: candidate.headers))
         }
         return ImportPlan(mode: mode, additions: additions, duplicates: duplicates, conflicts: conflicts,
-                          needHeaderValues: additions.filter(lacksValues).map(\.id), removed: [], result: existing + additions)
+                          needHeaderValues: additions.filter(\.lacksRequestValues).map(\.id), removed: [], result: existing + additions)
     }
 }
 
@@ -126,21 +124,22 @@ private func responseHeaderSet(_ rule: Rule) -> Set<[String]> {
     Set(rule.responseHeaders.map { [$0.name.lowercased(), $0.value] })
 }
 
-private func lacksValues(_ rule: Rule) -> Bool {
-    rule.headers.contains { $0.value == nil }
+private func headerNameSet(_ names: [String]) -> Set<String> {
+    Set(names.map { $0.lowercased() })
 }
 
 private func switchedOffWithoutValues(_ rule: Rule) -> Rule {
     var rule = rule
-    if lacksValues(rule) { rule.enabled = false }
+    if rule.lacksRequestValues { rule.enabled = false }
     return rule
 }
 
 /// Same match, methods, group, target, path stripping, PAC hosts, Host and Origin
 /// options, headers, CORS, cache off, response headers, kept response
-/// addresses, delay, forced status and forced body. A request header the
-/// incoming rule has no value for matches any value; response headers always
-/// carry theirs.
+/// addresses, delay, forced status, forced body, and every rewrite: headers
+/// and cookies taken out, cookies set, Set-Cookie lines and replaced bodies.
+/// A request value (header, cookie, body) the incoming rule has none for
+/// matches any value; response values are always there.
 private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool {
     guard current.matchKey == incoming.matchKey,
           current.rule.methods == incoming.rule.methods,
@@ -157,11 +156,33 @@ private func sameRule(_ current: CompiledRule, _ incoming: CompiledRule) -> Bool
           current.rule.forcedStatus == incoming.rule.forcedStatus,
           current.rule.forcedBody == incoming.rule.forcedBody,
           responseHeaderSet(current.rule) == responseHeaderSet(incoming.rule),
-          current.rule.headers.count == incoming.rule.headers.count
+          headerNameSet(current.rule.dropHeaders) == headerNameSet(incoming.rule.dropHeaders),
+          headerNameSet(current.rule.dropResponseHeaders) == headerNameSet(incoming.rule.dropResponseHeaders),
+          Set(current.rule.dropCookies) == Set(incoming.rule.dropCookies),
+          Set(current.rule.responseCookies) == Set(incoming.rule.responseCookies),
+          Set(current.rule.dropResponseCookies) == Set(incoming.rule.dropResponseCookies),
+          current.rule.replaceResponseBody == incoming.rule.replaceResponseBody,
+          sameRequestBody(current.rule.replaceRequestBody, incoming.rule.replaceRequestBody),
+          current.rule.headers.count == incoming.rule.headers.count,
+          current.rule.cookies.count == incoming.rule.cookies.count
     else { return false }
-    return incoming.rule.headers.allSatisfy { header in
+    let headers = incoming.rule.headers.allSatisfy { header in
         current.rule.headers.contains { other in
             other.name.lowercased() == header.name.lowercased() && (header.value == nil || header.value == other.value)
         }
+    }
+    let cookies = incoming.rule.cookies.allSatisfy { cookie in
+        current.rule.cookies.contains { other in other.name == cookie.name && (cookie.value == nil || cookie.value == other.value) }
+    }
+    return headers && cookies
+}
+
+/// Both without a replaced body, or both with one whose text matches; text
+/// an export left out matches any.
+private func sameRequestBody(_ current: RequestBodySetting?, _ incoming: RequestBodySetting?) -> Bool {
+    switch (current, incoming) {
+    case (nil, nil): true
+    case (let current?, let incoming?): incoming.text == nil || incoming.text == current.text
+    default: false
     }
 }

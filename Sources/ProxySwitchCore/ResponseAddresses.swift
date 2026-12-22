@@ -50,11 +50,13 @@ public struct AddressFix: Equatable, Sendable {
 }
 
 extension RuleBook {
-    /// The response head the browser gets from a forward target: addresses
-    /// first (`AddressFix`), then `ResponsePlan.apply`. Header lines are
-    /// changed one by one and never joined, so each Set-Cookie stays its own line.
-    public func responseHead(_ response: [HTTPHeaderField], plan: ResponsePlan, requestHeaders: [HTTPHeaderField]) -> [HTTPHeaderField] {
-        guard let fix = plan.addresses else { return plan.apply(to: response, requestHeaders: requestHeaders) }
+    /// The response head the browser gets for a response with `status` from
+    /// a rule's target or, on a passthrough rule, the real server, and what
+    /// becomes of its body: addresses first (`AddressFix`), then
+    /// `ResponsePlan.finish`. Header lines are changed one by one and never
+    /// joined, so each Set-Cookie stays its own line.
+    public func responseHead(_ response: [HTTPHeaderField], status: Int, plan: ResponsePlan, requestHeaders: [HTTPHeaderField]) -> ResponseHead {
+        guard let fix = plan.addresses else { return plan.finish(response, original: response, status: status, requestHeaders: requestHeaders) }
         let fixed = response.map { field -> HTTPHeaderField in
             let value: String?
             switch field.name.lowercased() {
@@ -64,7 +66,7 @@ extension RuleBook {
             }
             return value.map { HTTPHeaderField(name: field.name, value: $0) } ?? field
         }
-        return plan.apply(to: fixed, requestHeaders: requestHeaders)
+        return plan.finish(fixed, original: response, status: status, requestHeaders: requestHeaders)
     }
 
     /// The Location the browser should get, or nil to leave it as sent. An
@@ -101,10 +103,9 @@ extension RuleBook {
 }
 
 /// One Set-Cookie line as the browser should get it, or nil to leave it byte
-/// for byte as sent. Read with RFC 6265bis 5.6: the name-value pair runs to
-/// the first ";", attributes are split on ";" and at their first "=", names
-/// compare without case, and the last of a repeated attribute counts. Only
-/// what makes the browser drop the cookie is fixed:
+/// for byte as sent. Read with `SetCookieLine` (RFC 6265bis 5.6); attribute
+/// names compare without case, and the last of a repeated attribute counts.
+/// Only what makes the browser drop the cookie is fixed:
 /// - a Domain the request host does not domain-match (5.1.3) is taken out,
 ///   leaving a host-only cookie; it is never widened to a parent domain
 /// - a "__Host-" cookie loses its Domain, which that prefix forbids
@@ -112,18 +113,11 @@ extension RuleBook {
 ///   "__Host-" name, or Partitioned needs it. Never over http, where the
 ///   browser would drop a Secure cookie instead.
 func fixedCookie(_ line: String, _ fix: AddressFix) -> String? {
-    let segments = line.split(separator: ";", omittingEmptySubsequences: false).map(String.init)
-    guard let pair = segments.first else { return nil }
-    let name = (pair.firstIndex(of: "=").map { String(pair[..<$0]) } ?? "").trimmingCharacters(in: cookieWhitespace).lowercased()
-    var attributes: [(index: Int, name: String, value: String)] = []
-    for (index, segment) in segments.enumerated().dropFirst() {
-        let equals = segment.firstIndex(of: "=")
-        let attributeName = String(segment[..<(equals ?? segment.endIndex)]).trimmingCharacters(in: cookieWhitespace).lowercased()
-        let value = equals.map { String(segment[segment.index(after: $0)...]) }?.trimmingCharacters(in: cookieWhitespace) ?? ""
-        // 5.6: an attribute value over this many octets is ignored.
-        guard value.utf8.count <= 1024 else { continue }
-        attributes.append((index, attributeName, value))
-    }
+    let parsed = SetCookieLine(line)
+    let segments = parsed.segments
+    let attributes = parsed.attributes
+    // The prefixes are matched without case (RFC 6265bis 4.1.3).
+    let name = parsed.name.lowercased()
     let hostPrefixed = name.hasPrefix("__host-")
     var dropped = Set<Int>()
     // 5.6.3: an empty Domain is ignored, so the last non-empty one decides.
@@ -154,6 +148,3 @@ private func isIPv4(_ text: String) -> Bool {
     let labels = text.split(separator: ".", omittingEmptySubsequences: false)
     return labels.count == 4 && labels.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }
 }
-
-/// WSP in RFC 6265bis: space and horizontal tab.
-private let cookieWhitespace = CharacterSet(charactersIn: " \t")

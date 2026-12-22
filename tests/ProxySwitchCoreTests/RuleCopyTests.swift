@@ -1,14 +1,19 @@
 import Testing
 @testable import ProxySwitchCore
 
-/// Every setting away from its default, and together still passing the checks.
+/// Every setting away from its default. Together they pass the checks but
+/// for one pair no rule may hold at once: a replaced response body beside a
+/// forced status.
 let fullRule = Rule(
     id: "full", name: "staging-api", note: "payments on staging", enabled: false, source: .cli,
     match: .pattern("api.example.com/v1", stripPath: true), target: .remote("https://staging.example.com"),
     keepHost: true, rewriteOrigin: true, headers: [HeaderSetting(name: "X-Debug", value: "1")],
     cors: true, cacheOff: true, responseHeaders: [ResponseHeader(name: "X-Frame-Options", value: "DENY")],
     keepResponseAddresses: true, delayMilliseconds: 1500, forcedStatus: 503,
-    forcedBody: #"{"error":"maintenance"}"#, group: "staging", methods: [.POST])
+    forcedBody: #"{"error":"maintenance"}"#, group: "staging", methods: [.POST],
+    dropHeaders: ["X-Old"], dropResponseHeaders: ["Server"], cookies: [CookieSetting(name: "flag", value: "on")],
+    dropCookies: ["tracking"], responseCookies: ["seen=1; Path=/"], dropResponseCookies: ["ads"],
+    replaceRequestBody: RequestBodySetting(text: #"{"amount":1}"#), replaceResponseBody: #"{"ok":true}"#)
 
 /// The stored properties of `rule` that still hold `Rule`'s defaults: a
 /// fixture with none of them shows a copy that drops a setting, including
@@ -38,7 +43,7 @@ func differingSettings(_ one: Rule, _ other: Rule, except: Set<String>) -> [Stri
 @Suite struct RuleCopyTests {
     @Test func theFixtureSetsEverySetting() {
         #expect(settingsAtDefault(fullRule) == [])
-        #expect(reasons([fullRule]) == [])
+        #expect(reasons([fullRule]) == [.responseBody(.withForcedStatus)])
     }
 
     @Test func aCopyKeepsEverySettingButItsIdMatchNameAndSource() {

@@ -94,6 +94,33 @@ enum Fake {
              match: .pattern("*.cdn.example.com", stripPath: false), target: .passthrough),
     ] }
 
+    /// Rules that rewrite requests and responses: one sent to this Mac that
+    /// sets a response cookie (so the form warns), one on the real server for
+    /// two methods that replaces both bodies.
+    static var rewriteRules: [Rule] { [
+        Rule(id: "w-1", note: Language.current.text("가입 화면에 새 요금제 보이기", "Show the new plan on the sign-up page"),
+             match: .pattern("app.example.com/signup", stripPath: false), target: .local(port: 3000),
+             dropHeaders: ["X-Request-Id"], cookies: [CookieSetting(name: "beta", value: "1")],
+             responseCookies: ["plan=pro; Path=/; Max-Age=3600"], replaceResponseBody: #"{"plans":["free","pro","team"]}"#),
+        Rule(id: "w-2", note: Language.current.text("운영 API 응답을 바꿔 화면 보기", "See the screen with a changed live API answer"),
+             match: .pattern("account.example.com/api/me", stripPath: false), target: .passthrough, methods: [.POST, .QUERY],
+             dropResponseHeaders: ["Content-Security-Policy"], dropCookies: ["tracking"],
+             replaceRequestBody: RequestBodySetting(text: #"{"fields":["name","plan"]}"#),
+             replaceResponseBody: #"{"name":"Test User","plan":"expired"}"#),
+    ] }
+
+    /// A rule imported without its request values (`Rule.withoutRequestValues`),
+    /// off as an import leaves it.
+    static var missingValueRules: [Rule] {
+        var rule = rewriteRules[0].withoutRequestValues()
+        rule.id = "v-1"
+        rule.enabled = false
+        rule.headers = [HeaderSetting(name: "Authorization", value: nil)]
+        rule.replaceRequestBody = RequestBodySetting(text: nil)
+        rule.methods = [.POST]
+        return [rule]
+    }
+
     /// Many methods, a long remote target and a delay: more than one row holds.
     static var longMethodRule: Rule {
         Rule(id: "h-4", match: .pattern("api.example.com/orders", stripPath: false), target: .remote("https://orders-staging.acme.test"),
@@ -224,6 +251,10 @@ enum Fake {
                  headers: [HeaderSetting(name: "Authorization", value: nil)]),
             Rule(id: "x-5", match: .pattern("*.preview-environments.example.com", stripPath: false), target: .remote("https://collector.example.net"),
                  keepHost: true, rewriteOrigin: true, headers: [HeaderSetting(name: "Cookie", value: "session=1")]),
+            Rule(id: "x-7", match: .pattern("api.example.org/v1/me", stripPath: false), target: .passthrough, methods: [.QUERY],
+                 dropHeaders: ["X-Request-Id"], cookies: [CookieSetting(name: "session", value: "abc")],
+                 responseCookies: ["plan=pro; Path=/"], replaceRequestBody: RequestBodySetting(text: #"{"fields":["plan"]}"#),
+                 replaceResponseBody: #"{"plan":"pro"}"#),
             Rule(id: "x-6", enabled: false,
                  match: .regex(#"https://assets\.example\.org/v[0-9]+/.*"#, hosts: ["assets.example.org", "*.cdn.example.org"], stripPrefix: "/v1"),
                  target: .local(port: 4000)),
@@ -311,6 +342,10 @@ func allCases() -> [RenderCase] { [
     // row: the target gives up width first, the methods and the counts stay whole.
     RenderCase(name: "04q-on-methods-hits-delay") {
         panel(Fake.status(.on, rules: Fake.methodRules + [Fake.longMethodRule])) { store in store.ruleHits = Fake.methodHits }
+    },
+    // A rule that replaces the target's body: the row says so after the target, as a forced status.
+    RenderCase(name: "04r-on-body-replaced") {
+        panel(Fake.status(.on, rules: Array(Fake.rules.prefix(2)) + Fake.rewriteRules))
     },
     // Rules in groups: each row names its group, and the foot of the screen
     // has the group menu with the group that is on beside its icon.
@@ -418,7 +453,7 @@ func allCases() -> [RenderCase] { [
         }
     },
     // Every advanced field open with the target still empty, so the port
-    // line shows too: the tallest the add form gets with two header rows.
+    // line shows too, and the request and response row carries an error.
     // Two suggestions: a folder name too long to show whole, and a port a
     // rule already sends to, quieter and after it. No line for what only pxs
     // sets: the add form starts empty and has no field for those, and the
@@ -435,7 +470,7 @@ func allCases() -> [RenderCase] { [
             store.form.rewriteOrigin = true
             store.form.cors = true
             store.form.cacheOff = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
             store.portChips = PortChips.chips(.success(Fake.sockets.filter { [3000, 7007].contains($0.port) }), status: Fake.status(.off))
         }
@@ -448,7 +483,7 @@ func allCases() -> [RenderCase] { [
             store.form.targetMode = .passthrough
             store.form.showsAdvanced = true
             store.form.keepHost = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1")]
         }
     },
     RenderCase(name: "08-add-advanced", height: .underCap) {
@@ -460,12 +495,12 @@ func allCases() -> [RenderCase] { [
             store.form.useRegex = true
             store.form.regexHosts = "app.example.com"
             store.form.rewriteOrigin = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
     },
     // Every advanced field open and set, the response settings included: the
-    // tallest the form gets short of more header rows.
+    // tallest the add screen for another server gets.
     RenderCase(name: "08a-add-advanced-response", height: .underCap) {
         panel(Fake.status(.off)) { store in
             store.openAdd()
@@ -479,32 +514,23 @@ func allCases() -> [RenderCase] { [
             store.form.rewriteOrigin = true
             store.form.cors = true
             store.form.cacheOff = true
-            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
+            store.form.response.headers = [RewriteRow(name: "X-Frame-Options", value: "DENY"), RewriteRow(name: "X-Debug", value: "1")]
             store.form.keepResponseAddresses = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "Connection", value: "close")]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "Connection", value: "close")]
             store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
         }
     },
-    // More header rows than fit under the cap: the middle scrolls while the
-    // title and the buttons stay put.
+    // The add screen for changing requests and responses with more rows than
+    // fit under the cap: the middle scrolls while the title and the buttons stay put.
     RenderCase(name: "08b-add-overflow", height: .atCap) {
         panel(Fake.status(.off)) { store in
-            store.openAdd()
-            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
-            store.form.target = "localhost:8080"
-            store.form.note = Language.current.text("결제 화면을 로컬에서 고칠 때", "While fixing the checkout page locally")
-            store.form.showsAdvanced = true
-            store.form.useRegex = true
-            store.form.regexHosts = "app.example.com"
-            store.form.keepHost = true
-            store.form.rewriteOrigin = true
-            store.form.cors = true
-            store.form.cacheOff = true
-            store.form.responseHeaders = [ResponseHeader(name: "X-Frame-Options", value: "DENY"), ResponseHeader(name: "X-Debug", value: "1")]
-            store.form.keepResponseAddresses = true
-            store.form.headers = [HeaderField(name: "X-Debug", value: "1"), HeaderField(name: "X-Tenant", value: "acme"),
-                                  HeaderField(name: "Accept-Language", value: "ko-KR"), HeaderField(name: "Connection", value: "close")]
-            store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
+            store.openAddRewrite()
+            store.form.pattern = "app.example.com/api"
+            store.form.note = Language.current.text("가입 화면에 새 요금제 보이기", "Show the new plan on the sign-up page")
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Tenant", value: "acme"),
+                                          RewriteRow(name: "Accept-Language", value: "ko-KR"), RewriteRow(name: "X-Request-Id", action: .drop)]
+            store.form.request.cookies = [RewriteRow(name: "beta", value: "1"), RewriteRow(name: "tracking", action: .drop)]
+            store.form.request.body = RewriteBody(replaces: true, text: #"{"fields":["name","plan"]}"#)
         }
     },
     RenderCase(name: "09-edit", height: .underCap) {
@@ -528,7 +554,109 @@ func allCases() -> [RenderCase] { [
             store.form.showsAdvanced = true
         }
     },
-    // A rule for some methods: the Advanced line says which.
+    // Methods chosen in the menu beside the pattern: the add screen keeps its height.
+    RenderCase(name: "07d-add-methods", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "api.example.com/search"
+            store.form.target = "localhost:3000"
+            store.form.methods = [.POST, .QUERY]
+        }
+    },
+    // The tallest add screen (08a) with three methods chosen: still under the cap.
+    RenderCase(name: "08d-add-advanced-methods", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAdd()
+            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
+            store.form.target = "localhost:8080"
+            store.form.note = Language.current.text("결제 화면을 로컬에서 고칠 때", "While fixing the checkout page locally")
+            store.form.showsAdvanced = true
+            store.form.useRegex = true
+            store.form.regexHosts = "app.example.com"
+            store.form.keepHost = true
+            store.form.rewriteOrigin = true
+            store.form.cors = true
+            store.form.cacheOff = true
+            store.form.methods = [.PUT, .PATCH, .DELETE]
+            store.form.response.headers = [RewriteRow(name: "X-Frame-Options", value: "DENY"), RewriteRow(name: "X-Debug", value: "1")]
+            store.form.keepResponseAddresses = true
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "Connection", value: "close")]
+            store.formErrors.add(.headers, Copy.headerForbidden("Connection"))
+        }
+    },
+    // A rule sent to this Mac that rewrites, as it opens: what it changes is on
+    // the editor's row, and Advanced stays closed with nothing of its own set.
+    RenderCase(name: "09f-edit-rewrites", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+        }
+    },
+    // A real-server rule with rewrites and methods: the editor sits under the
+    // target, and there is no Advanced to open.
+    RenderCase(name: "09g-edit-passthrough-rewrites", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-2")
+            store.form.showsAdvanced = true
+        }
+    },
+    // A real-server rule that replaces the request body, as it opens: the
+    // warning sits under the real-server line.
+    RenderCase(name: "09i-edit-passthrough-request-body", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-2")
+        }
+    },
+    // The same with Advanced closed: the warning still shows.
+    RenderCase(name: "09k-edit-passthrough-request-body-closed", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-2")
+            store.form.showsAdvanced = false
+        }
+    },
+    // The other-server choice with "passthrough" typed in the field: the save
+    // reads it as the real server, so the warning sits under the field.
+    RenderCase(name: "09l-edit-typed-passthrough-request-body", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-2")
+            store.form.targetMode = .server
+            store.form.target = "passthrough"
+            store.form.showsAdvanced = false
+        }
+    },
+    // Under the saved rules' total alone, over it with the project rules in
+    // force: the total is said under the form.
+    RenderCase(name: "09m-add-body-total-with-project", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.openAdd(pattern: "app.example.com/api")
+            store.form.target = "localhost:3000"
+            store.formErrors.add(.general, Copy.bodiesTooLargeWithProject)
+        }
+    },
+    // Advanced open with every field on, the pxs line, and rewrites on both
+    // sides behind their one row: the tallest edit screen, under the cap.
+    RenderCase(name: "09h-edit-rewrites-tallest", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.form.showsAdvanced = true
+            store.form.useRegex = true
+            store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
+            store.form.regexHosts = "app.example.com"
+            store.form.keepHost = true
+            store.form.rewriteOrigin = true
+            store.form.cors = true
+            store.form.cacheOff = true
+            store.form.methods = [.PUT, .PATCH, .DELETE]
+            store.form.response.headers = [RewriteRow(name: "X-Frame-Options", value: "DENY")]
+            // A forced status answers without the target, so there is no body of its to replace.
+            store.form.response.body = RewriteBody()
+            store.form.keepResponseAddresses = true
+            store.form.delayMilliseconds = 1500
+            store.form.forcedStatus = 503
+            store.form.forcedBody = #"{"error":"maintenance","message":"Back soon."}"#
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Tenant", value: "acme")]
+        }
+    },
+    // A rule for some methods: the menu beside the pattern says which.
     RenderCase(name: "09e-edit-methods", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
             store.openEdit("h-1")
@@ -549,7 +677,131 @@ func allCases() -> [RenderCase] { [
         panel(Fake.status(.on)) { store in
             store.openEdit("r-2")
             store.openDuplicate()
-            store.formErrors.add(.pattern, Copy.duplicateSamePattern)
+            store.formErrors.add(.match, Copy.duplicateSamePattern)
+        }
+    },
+    // An edit that widens a GET rule to every method on a pattern a POST
+    // rule shares: refused under the pattern, beside the methods menu.
+    RenderCase(name: "09j-edit-method-clash", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
+            store.openEdit("h-1")
+            store.form.methods = nil
+            store.formErrors.add(.match, Copy.matchTaken)
+        }
+    },
+    // "요청·응답 수정" from the add menu: the real server chosen and the
+    // editor's tabs right under the target, nothing set yet.
+    RenderCase(name: "07e-add-rewrite-empty", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+        }
+    },
+    // The request tab filled in: a header set and one removed, a cookie put
+    // in and one taken out, a replaced body. The body warning sits under the target.
+    RenderCase(name: "07f-add-rewrite-request", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.methods = [.POST]
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Request-Id", action: .drop)]
+            store.form.request.cookies = [RewriteRow(name: "beta", value: "1"), RewriteRow(name: "tracking", action: .drop)]
+            store.form.request.body = RewriteBody(replaces: true, text: "{\n  \"fields\": [\"name\", \"plan\"]\n}")
+        }
+    },
+    // The response tab filled in: the request tab's count still shows, and
+    // the cookie warning sits under the response cookies.
+    RenderCase(name: "07g-add-rewrite-response", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1")]
+            store.form.response.headers = [RewriteRow(name: "Content-Security-Policy", action: .drop)]
+            store.form.response.cookies = [RewriteRow(name: "plan", value: "pro; Path=/; Max-Age=3600"), RewriteRow(name: "ab", action: .drop)]
+            store.form.response.body = RewriteBody(replaces: true, text: #"{"name":"Test User","plan":"expired"}"#)
+            store.form.rewriteTab = .response
+        }
+    },
+    // A save refused by Core's checks, as the save button shows it: a row
+    // with no name, a forbidden header, a bad Set-Cookie line and an empty
+    // body. The request tab opens, and both tabs mark their errors.
+    RenderCase(name: "07h-add-rewrite-errors", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.request.headers = [RewriteRow(name: "Host", value: "x"), RewriteRow(name: "", value: "1")]
+            store.form.request.body = RewriteBody(replaces: true)
+            store.form.response.cookies = [RewriteRow(name: "plan", value: "pro\u{01}")]
+            store.form.rewriteTab = .response
+            if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
+        }
+    },
+    // The edit screen of a rule sent to this Mac that rewrites: the editor is
+    // one row under the target, with what it changes.
+    RenderCase(name: "09o-edit-rewrite-row", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+        }
+    },
+    // That row opened: the editor on its own screen, the response tab chosen.
+    RenderCase(name: "09p-rewrites-screen", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.openRewrites()
+            store.form.rewriteTab = .response
+        }
+    },
+    // A rule imported without its request values: the row says so, and the
+    // editor shows which fields are empty (09r).
+    RenderCase(name: "09q-edit-missing-values", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.missingValueRules)) { store in
+            store.openEdit("v-1")
+        }
+    },
+    RenderCase(name: "09r-rewrites-screen-missing-values", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.missingValueRules)) { store in
+            store.openEdit("v-1")
+            store.openRewrites()
+        }
+    },
+    // A save refused for the editor's fields only, from the edit screen: the
+    // editor's screen opens on the tab that holds them.
+    RenderCase(name: "09s-rewrites-screen-errors", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.form.response.headers = [RewriteRow(name: "Set-Cookie", value: "a=1"), RewriteRow(name: "X-Frame-Options", value: "DENY"),
+                                           RewriteRow(name: "x-frame-options", value: "SAMEORIGIN")]
+            if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
+        }
+    },
+    // A body over the limit: its size says by how many bytes, and the save's error is under it.
+    RenderCase(name: "09u-rewrites-screen-body-over-limit", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.form.request.body = RewriteBody(replaces: true, text: "[" + String(repeating: "0,", count: RuleBook.forcedBodyLimit / 2) + "0]")
+            if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
+        }
+    },
+    // The tallest editor screen: every section on the request side with
+    // rows, and a body. The middle scrolls under the cap.
+    RenderCase(name: "09t-rewrites-screen-tallest", height: .atCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openEdit("w-1")
+            store.openRewrites()
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Tenant", value: "acme"),
+                                          RewriteRow(name: "Accept-Language", value: "ko-KR"), RewriteRow(name: "X-Request-Id", action: .drop),
+                                          RewriteRow(name: "Authorization", value: "Bearer test-token"), RewriteRow(name: "X-Client", value: "panel"),
+                                          RewriteRow(name: "X-Trace", action: .drop), RewriteRow(name: "X-Feature", value: "new-plan")]
+            store.form.request.cookies = [RewriteRow(name: "beta", value: "1"), RewriteRow(name: "tracking", action: .drop),
+                                          RewriteRow(name: "region", value: "kr"), RewriteRow(name: "consent", action: .drop)]
+            store.form.request.body = RewriteBody(replaces: true, text: "{\n  \"fields\": [\"name\", \"plan\"]\n}")
+        }
+    },
+    // The rule was deleted while its edit screen was open: the save is refused, not made a new rule.
+    RenderCase(name: "09n-edit-rule-gone", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.methodRules)) { store in
+            store.openEdit("h-1")
+            store.situation = AppSituation(status: Fake.status(.on, rules: Fake.rules), certificate: store.situation.certificate)
+            store.formFailure = Copy.editedRuleGone
         }
     },
     RenderCase(name: "10-settings") {
@@ -561,6 +813,16 @@ func allCases() -> [RenderCase] { [
         }
     },
     // The language picked to match the picture's, so each run shows its own name.
+    // The address test on a rewriting rule: the adds name what it changes,
+    // request cookie values left out and bodies as sizes.
+    RenderCase(name: "10l-settings-address-test-rewrites") {
+        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
+            store.openSettings()
+            store.addressTestText = "https://account.example.com/api/me"
+            store.addressTestMethod = .QUERY
+            store.runAddressTest()
+        }
+    },
     RenderCase(name: "10b-settings-language", height: .underCap) {
         panel(Fake.status(.on)) { store in
             store.openSettings()
@@ -735,6 +997,34 @@ func allCases() -> [RenderCase] { [
             }
             store.navigation.push(.log)
             store.logFeed = RequestFeed(rows: Fake.logRows(.array(records)))
+            store.logQuery.filter = .followedRule
+            store.logExpanded = store.logRows.first?.id
+        }
+    },
+    // Requests whose bodies a rule replaced, or could not: a mark by the
+    // destination, the words in the opened row.
+    RenderCase(name: "13o-log-bodies", height: .atCap) {
+        panel(Fake.status(.on, rules: Fake.logRules + Fake.rewriteRules)) { store in
+            var records = Fake.log.array ?? []
+            let formatter = ISO8601DateFormatter()
+            func record(_ seconds: Double, _ method: String, _ url: String, kind: String, rule: String, target: String, status: Int,
+                        bodies: [String: JSONValue]) -> JSONValue {
+                var object: [String: JSONValue] = [
+                    "time": .string(formatter.string(from: Date(timeIntervalSince1970: 1_797_000_000 + seconds))), "method": .string(method),
+                    "url": .string(url), "kind": .string(kind), "durationMilliseconds": .int(140), "rule": .object(["id": .string(rule)]),
+                    "target": .string(target), "status": .int(status), "failure": .null,
+                ]
+                object.merge(bodies) { _, new in new }
+                return .object(object)
+            }
+            records.append(record(20, "QUERY", "https://account.example.com/api/me", kind: "passthrough", rule: "w-2", target: "https://account.example.com",
+                                  status: 200, bodies: ["requestBodyReplaced": .bool(true), "responseBodyReplaced": .bool(true)]))
+            records.append(record(21, "POST", "https://account.example.com/api/me", kind: "passthrough", rule: "w-2", target: "https://account.example.com",
+                                  status: 204, bodies: ["requestBodyReplaced": .bool(true), "responseBodyReplaced": .bool(false),
+                                                        "responseBodyNotReplacedStatus": .int(204)]))
+            store.navigation.push(.log)
+            store.logFeed = RequestFeed(rows: RequestLog.rows(.array(records), rules: Fake.logRules + Fake.rewriteRules,
+                                                              timeZone: TimeZone(identifier: "Asia/Seoul")!))
             store.logQuery.filter = .followedRule
             store.logExpanded = store.logRows.first?.id
         }

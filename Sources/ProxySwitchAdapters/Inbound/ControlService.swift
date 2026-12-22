@@ -34,16 +34,15 @@ public struct ControlService: Sendable {
         case "on":
             let path = try arguments.string("projectPath")
             let contents = try arguments.string("projectContents")
-            let allowRemote = try arguments.bool("allowRemote") ?? false
-            let allowHeaders = try arguments.bool("allowHeaders") ?? false
-            let allowBody = try arguments.bool("allowBody") ?? false
+            var allowed = Set<ProjectConsent>()
+            for consent in ProjectConsent.allCases where try arguments.bool(consent.argument) == true { allowed.insert(consent) }
             try arguments.finish()
             var project: ProjectRules?
             switch (path, contents) {
             case (nil, nil): break
             case (let path?, let contents?):
                 let rules = try ProjectRules.projectRules(path: path, contents: contents)
-                try ProjectRules.checkConsent(rules, allowRemote: allowRemote, allowHeaders: allowHeaders, allowBody: allowBody)
+                try ProjectRules.checkConsent(rules, allowed: allowed)
                 project = rules
             default: throw ControlError(.usage, "projectPath and projectContents go together")
             }
@@ -84,6 +83,15 @@ public struct ControlService: Sendable {
             map.forcedBody = try arguments.string("forcedBody")
             map.group = try arguments.string("group")
             map.methods = try arguments.strings("methods").map(Self.methods)
+            let lists = try Self.rewriteLists(&arguments, clearing: false)
+            map.dropHeaders = lists[.dropHeaders] ?? []
+            map.dropResponseHeaders = lists[.dropResponseHeaders] ?? []
+            map.cookies = try (lists[.cookies] ?? []).map(Self.cookie)
+            map.dropCookies = lists[.dropCookies] ?? []
+            map.responseCookies = lists[.responseCookies] ?? []
+            map.dropResponseCookies = lists[.dropResponseCookies] ?? []
+            map.replaceRequestBody = try arguments.string("replaceRequestBody")
+            map.replaceResponseBody = try arguments.string("replaceResponseBody")
             try arguments.finish()
             let (rule, outcome, status) = try await controller.map(map).get()
             return .object(["outcome": .string(outcome.rawValue), "rule": JSONValue(encoding: rule), "status": status.json])
@@ -162,6 +170,15 @@ public struct ControlService: Sendable {
                 guard change.responseHeaders == nil else { throw ControlError(.usage, "responseHeaders and clearResponseHeaders together") }
                 change.responseHeaders = []
             }
+            let lists = try Self.rewriteLists(&arguments, clearing: true)
+            change.dropHeaders = lists[.dropHeaders]
+            change.dropResponseHeaders = lists[.dropResponseHeaders]
+            change.cookies = try lists[.cookies].map { cookies throws(ControlError) in try cookies.map(Self.cookie) }
+            change.dropCookies = lists[.dropCookies]
+            change.responseCookies = lists[.responseCookies]
+            change.dropResponseCookies = lists[.dropResponseCookies]
+            change.replaceRequestBody = try Self.replacement("replaceRequestBody", &arguments)
+            change.replaceResponseBody = try Self.replacement("replaceResponseBody", &arguments)
             try arguments.finish()
             guard change != RuleUpdate() else { throw ControlError(.usage, "rules set needs at least one change") }
             return .object(["rule": JSONValue(encoding: try await controller.update(reference, change).get())])
@@ -279,6 +296,48 @@ public struct ControlService: Sendable {
         return HeaderSetting(name: String(text[..<equals]), value: String(text[text.index(after: equals)...]))
     }
 
+    /// The `rules.set` argument that takes off what `key` sets: "clear"
+    /// and the key, as "clearDropHeaders" for "dropHeaders".
+    public static func clearArgument(_ key: String) -> String {
+        "clear" + key.prefix(1).uppercased() + key.dropFirst()
+    }
+
+    /// The rewrite lists `map` and `rules.set` take, each under its
+    /// `RewriteList` field name; a list not given has no entry. `clearing`
+    /// (`rules.set`) reads each list's `clearArgument` too, which leaves it empty.
+    static func rewriteLists(_ arguments: inout ArgumentReader, clearing: Bool) throws(ControlError) -> [RewriteList: [String]] {
+        var lists: [RewriteList: [String]] = [:]
+        for list in RewriteList.allCases {
+            let given = try arguments.strings(list.rawValue)
+            if clearing, try arguments.bool(clearArgument(list.rawValue)) == true {
+                guard given == nil else { throw ControlError(.usage, "\(list.rawValue) and \(clearArgument(list.rawValue)) together") }
+                lists[list] = []
+            } else if let given {
+                lists[list] = given
+            }
+        }
+        return lists
+    }
+
+    /// A replaced body for `rules.set`: .some(text) sets it, .some(nil)
+    /// (the "clear" argument) takes it off, nil leaves it.
+    static func replacement(_ key: String, _ arguments: inout ArgumentReader) throws(ControlError) -> String?? {
+        let clearKey = clearArgument(key)
+        let text = try arguments.string(key)
+        guard try arguments.bool(clearKey) == true else { return text.map { .some($0) } }
+        guard text == nil else { throw ControlError(.usage, "\(key) and \(clearKey) together") }
+        return .some(nil)
+    }
+
+    /// "name=value", as `--cookie` takes it; the name is everything before
+    /// the first "=". Whether name and value may be stored is Core's check.
+    static func cookie(_ text: String) throws(ControlError) -> CookieSetting {
+        guard let equals = text.firstIndex(of: "="), equals != text.startIndex else {
+            throw ControlError(.usage, "a cookie is name=value", detail: .string(text))
+        }
+        return CookieSetting(name: String(text[..<equals]), value: String(text[text.index(after: equals)...]))
+    }
+
     /// Read as `pxs map --method` reads it (`RuleMethod.parse`), so the
     /// socket takes no method the CLI would refuse.
     static func methods(_ words: [String]) throws(ControlError) -> Set<RuleMethod> {
@@ -329,28 +388,37 @@ public struct ControlService: Sendable {
             return .object(object)
         }
         var answer: JSONValue = .null
+        // The answer's effects are what happens to this request: none when it
+        // never reaches the proxy (notRouted). The rule's own settings stay in "rule".
+        let taken = test.verdict == .taken
         switch test.decision {
         case .forward(let forwarding):
-            let host: String = switch forwarding.headers.host {
-            case .keepOriginal: "original"
-            case .set: "target"
+            // Host and Origin are what the target is told: nothing when no request reaches it.
+            let host: JSONValue = switch test.sentRequest?.host {
+            case .keepOriginal?: .string("original")
+            case .set?: .string("target")
+            case nil: .null
             }
             answer = .object([
                 "kind": .string("forward"),
                 "target": .string(forwarding.destination.url),
-                "requestHeaderNames": .array(forwarding.headers.set.map { .string($0.name) }),
-                "hostHeader": .string(host),
-                "rewritesOrigin": .bool(forwarding.headers.originRewrite != nil),
-                "cors": .bool(forwarding.response.cors != nil),
-                "cacheOff": .bool(forwarding.response.cacheOff),
-                "responseHeaderNames": .array(forwarding.response.set.map { .string($0.name) }),
+                "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
+                "hostHeader": host,
+                "rewritesOrigin": .bool(test.sentRequest?.originRewrite != nil),
+                "cors": .bool(taken && forwarding.response.cors != nil),
+                "cacheOff": .bool(taken && forwarding.response.cacheOff),
+                "responseHeaderNames": .array(taken ? forwarding.response.set.map { .string($0.name) } : []),
                 "keepsResponseAddresses": .bool(forwarding.response.addresses == nil),
-                "delayMilliseconds": forwarding.delayMilliseconds.map(JSONValue.int) ?? .null,
-                "forcedStatus": forwarding.forcedStatus.map(JSONValue.int) ?? .null,
-                "forcedBodyBytes": forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null,
-            ])
-        case .passthrough(_, let plan):
-            answer = .object(["kind": .string("passthrough"), "requestHeaderNames": .array(plan.set.map { .string($0.name) })])
+                "delayMilliseconds": taken ? forwarding.delayMilliseconds.map(JSONValue.int) ?? .null : .null,
+                "forcedStatus": taken ? forwarding.forcedStatus.map(JSONValue.int) ?? .null : .null,
+                "forcedBodyBytes": taken ? forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null : .null,
+            ].merging(rewriteJSON(test, forwarding.response)) { first, _ in first })
+        case .passthrough(_, _, let response):
+            answer = .object([
+                "kind": .string("passthrough"),
+                "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
+                "responseHeaderNames": .array(taken ? response.set.map { .string($0.name) } : []),
+            ].merging(rewriteJSON(test, response)) { first, _ in first })
         case .noMatch, .undecidable:
             break
         }
@@ -398,6 +466,28 @@ public struct ControlService: Sendable {
             }),
             "projectRules": report.projectPath.map(JSONValue.string) ?? .null,
         ])
+    }
+
+    /// What a rule's rewrites do to this request, names and sizes only:
+    /// request cookie values stay hidden like request header values. The
+    /// request side is `AddressTest.sentRequest`, empty when no request
+    /// leaves; its body is the one sent for the method that leaves. The
+    /// response side is empty too when the request never reaches the proxy.
+    static func rewriteJSON(_ test: AddressTest, _ response: ResponsePlan) -> [String: JSONValue] {
+        let strings = { (names: [String]) in JSONValue.array(names.map(JSONValue.string)) }
+        let request = test.sentRequest
+        let taken = test.verdict == .taken
+        return [
+            "sentMethod": test.sentRequestMethod.map(JSONValue.string) ?? .null,
+            "dropHeaderNames": strings(request?.drop ?? []),
+            "requestCookieNames": strings(request?.cookies.set.map(\.name) ?? []),
+            "dropCookieNames": strings(request?.cookies.drop ?? []),
+            "requestBodyBytes": request?.body.map { .int($0.text.utf8.count) } ?? .null,
+            "dropResponseHeaderNames": strings(test.droppedResponseHeaders),
+            "responseCookieNames": strings(taken ? response.cookies.addedNames : []),
+            "dropResponseCookieNames": strings(test.droppedResponseCookies),
+            "responseBodyBytes": taken ? response.body.map { .int($0.utf8.count) } ?? .null : .null,
+        ]
     }
 
     /// The same "Name=value" form; a response header always has its value.

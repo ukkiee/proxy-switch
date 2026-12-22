@@ -74,7 +74,15 @@ public enum Copy {
                      "The network settings command didn’t finish, so the proxy stayed off, and some network settings weren’t restored")
                 + remainingSuffix(restore) + ". " + restoreAction
         }
-        return failure(error.kind)
+        return error.matchClash.map(matchClash) ?? failure(error.kind)
+    }
+
+    /// The Controller's match judgment and the form's, in the same words.
+    public static func matchClash(_ clash: MatchClash) -> String {
+        switch clash {
+        case .sameGroup: matchTaken
+        case .otherGroups: matchTakenInOtherGroup
+        }
     }
 
     // MARK: Accessibility names
@@ -259,7 +267,63 @@ public enum Copy {
         case .forcedBody(let problem): forcedBodyProblem(problem)
         case .methodsEmpty: t("메서드를 하나 이상 정해야 해요", "Name at least one method")
         case .forcedBodiesTooLarge:
-            t("응답 본문은 모두 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요", "Response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit))")
+            t("강제 응답 본문, 요청 본문, 응답 본문은 모든 규칙을 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요",
+              "Forced response, request and response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit)) across all rules")
+        case .droppedHeader(let name, let problem): rewriteProblem(name, problem, ko: "헤더", en: "header")
+        case .droppedResponseHeader(let name, let problem): rewriteProblem(name, problem, ko: "응답 헤더", en: "response header")
+        case .cookie(let name, let problem): rewriteProblem(name, problem, ko: "쿠키", en: "cookie")
+        case .responseCookie(let name, let problem): rewriteProblem(name, problem, ko: "응답 쿠키", en: "response cookie")
+        case .tooMany(let list): rewriteListTooLong(list)
+        case .cookieHeaderWithCookies:
+            t("Cookie 헤더를 바꾸거나 지우는 규칙에는 쿠키를 넣거나 뺄 수 없어요", "A rule that sets or removes the Cookie header can’t also set or remove cookies")
+        case .requestBody(let problem): replacedBodyProblem(problem, request: true)
+        case .responseBody(let problem): replacedBodyProblem(problem, request: false)
+        case .headerClearedByBody(let name, let header, let body):
+            t("\(body == .request ? "요청" : "응답") 본문을 바꾸는 규칙이라 \(name) \(header == .request ? "요청" : "응답") 헤더는 넣을 수 없어요. 본문을 바꿀 때 지우는 헤더예요",
+              "This rule replaces the \(body.rawValue) body, so it can’t set the \(name) \(header.rawValue) header: replacing the body removes it")
+        }
+    }
+
+    /// A header or cookie entry of a rewrite list; `ko` ends in a vowel, so the particles below fit.
+    static func rewriteProblem(_ name: String, _ problem: RewriteProblem, ko: String, en: String) -> String {
+        switch problem {
+        case .nameInvalid: t("\(ko) 이름을 쓸 수 없어요: \(name)", "Invalid \(en) name: \(name)")
+        case .forbidden: t("\(name) \(ko)는 지울 수 없어요", "The \(name) \(en) can’t be removed")
+        case .duplicate: t("\(name) \(ko)가 두 번 있어요", "The \(name) \(en) appears twice")
+        case .setAndDropped: t("\(name) \(ko)를 넣으면서 지울 수는 없어요", "The \(name) \(en) can’t be both set and removed")
+        case .overridesCacheOff: t("캐시 끄기와 \(name) \(ko) 지우기는 함께 쓸 수 없어요", "Cache off and removing the \(name) \(en) can’t be used together")
+        case .valueInvalid: t("\(name) \(ko) 값을 쓸 수 없어요", "The \(name) \(en) value isn’t valid")
+        case .valueTooLong:
+            t("\(name) \(ko) 값은 \(RuleBook.responseHeaderValueLimit)바이트까지예요", "The \(name) \(en) value is limited to \(RuleBook.responseHeaderValueLimit) bytes")
+        case .valueMissing: t("\(name) \(ko) 값을 채워 주세요", "Enter a value for the \(name) \(en)")
+        }
+    }
+
+    static func rewriteListTooLong(_ list: RewriteList) -> String {
+        let (ko, en): (String, String) = switch list {
+        case .dropHeaders: ("지울 헤더", "headers to remove")
+        case .dropResponseHeaders: ("지울 응답 헤더", "response headers to remove")
+        case .cookies: ("넣을 쿠키", "cookies to set")
+        case .dropCookies: ("뺄 쿠키", "cookies to remove")
+        case .responseCookies: ("넣을 응답 쿠키", "response cookies to set")
+        case .dropResponseCookies: ("뺄 응답 쿠키", "response cookies to remove")
+        }
+        return t("\(ko)는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can list at most \(RuleBook.responseHeaderLimit) \(en)")
+    }
+
+    static func replacedBodyProblem(_ problem: ReplacedBodyProblem, request: Bool) -> String {
+        let ko = request ? "요청 본문" : "응답 본문"
+        let en = request ? "request body" : "response body"
+        switch problem {
+        case .empty: return t("바꿀 \(ko)이 비어 있어요", "The replacement \(en) is empty")
+        case .tooLarge: return t("바꿀 \(ko)은 \(bodySize(RuleBook.forcedBodyLimit))까지예요", "A replacement \(en) can be at most \(bodySize(RuleBook.forcedBodyLimit))")
+        case .valueMissing: return t("바꿀 \(ko)을 채워 주세요", "Enter the replacement \(en)")
+        case .noMethodSendsBody:
+            let methods = RuleMethod.text(RuleBook.requestBodyMethods)
+            return t("요청 본문은 \(methods) 요청에만 바꿔요. 메서드에 그중 하나를 넣어 주세요",
+                     "A request body is replaced only on \(methods) requests. Add one of them to the methods")
+        case .withForcedStatus:
+            return t("응답 본문 바꾸기와 상태 코드 강제는 함께 쓸 수 없어요", "Replacing the response body and forcing a status can’t be used together")
         }
     }
 
@@ -269,7 +333,8 @@ public enum Copy {
         case .usage, .invalidRule: t("규칙 내용을 확인해 주세요", "Check the rule")
         case .ambiguousRule: t("같은 패턴의 규칙이 여러 개예요", "More than one rule has this pattern")
         case .notFound: t("그 규칙을 찾지 못했어요", "Couldn’t find that rule")
-        case .ruleConflict: t("같은 패턴에 다른 대상을 가진 규칙이 있어요", "Another rule has this pattern with a different target")
+        // Also an id or name another rule has, and project rules that clash with the saved ones.
+        case .ruleConflict: t("다른 규칙이나 프로젝트 규칙과 겹쳐요", "It clashes with another rule or a project rule")
         case .projectNeedsApproval: t("프로젝트 규칙이 다른 서버로 보내거나 헤더나 응답 본문을 정해요. 허용 옵션을 붙여 다시 켜 주세요",
                                       "Project rules send requests to another server, change headers or set a response body. Turn on again with the allow options")
         case .onboardingIncomplete: t("인증서를 먼저 설치해 주세요", "Install the certificate first")
@@ -353,8 +418,17 @@ public enum Copy {
     // switch has a fixed width (ModeSwitch.segmentWidth at its call site).
     public static var targetModeServer: String { t("다른 서버", "Custom") }
     public static var targetModePassthrough: String { t("실서버 유지", "Original") }
+    /// Under the real-server choice while the editor sits right below it.
     public static var passthroughExplained: String {
-        t("요청을 원래 서버로 그대로 보내요. 헤더는 고급에서 바꿔요", "Sends requests to the original server as they are. You can change headers in Advanced")
+        t("요청을 원래 가던 서버로 보내요", "Sends requests on to the server they were going to")
+    }
+    /// Under the real-server choice while the editor is a row further down.
+    public static var passthroughExplainedWithRow: String {
+        t("요청을 원래 가던 서버로 보내요. 헤더·쿠키·본문은 요청·응답 수정에서 바꿔요",
+          "Sends requests on to the server they were going to. Change headers, cookies and bodies in Modify request and response")
+    }
+    public static var passthroughSendsRequestBody: String {
+        t("정해 둔 요청 본문이 로그인한 계정으로 실서버에 가요", "The set request body goes to the real server as you, signed in")
     }
     public static var portSuggestionsLabel: String { t("열려 있는 포트", "Listening now") }
     public static func portSuggestionFill(port: Int, process: String, folder: String) -> String {
@@ -386,17 +460,11 @@ public enum Copy {
         t("고친 파일이 안 보일 때 켜세요. 남은 캐시는 강력 새로고침으로 비워요",
           "Turn on if changes don't show. Hard-reload clears old cache")
     }
-    public static func responseHeadersSetWithPxs(_ count: Int) -> String {
-        t("응답 헤더 \(count)개는 pxs 로 설정해요", (count == 1 ? "1 response header is" : "\(count) response headers are") + " set with pxs")
-    }
     public static var responseAddressesKeptWithPxs: String {
         t("리다이렉트·쿠키 주소는 대상이 보낸 그대로 둬요 (pxs 로 설정)", "Redirect and cookie addresses stay as sent (set with pxs)")
     }
     public static func delaySetWithPxs(_ milliseconds: Int) -> String {
         t("대상에 보내기 전에 \(delayLength(milliseconds)) 기다려요 (pxs 로 설정)", "Waits \(delayLength(milliseconds)) before asking the target (set with pxs)")
-    }
-    public static func methodsSetWithPxs(_ methods: String) -> String {
-        t("\(methods) 요청에만 적용해요 (pxs 로 설정)", "Only for \(methods) requests (set with pxs)")
     }
     public static func methodsPhrase(_ methods: String) -> String { t("\(methods) 요청만", "\(methods) only") }
     public static func forcedStatusSetWithPxs(_ status: Int) -> String {
@@ -413,39 +481,67 @@ public enum Copy {
     }
     /// One line for everything only pxs sets: Advanced has no room for two.
     /// One setting gets its sentence; more are listed after one label.
-    public static func setWithPxs(responseHeaders count: Int, keepsAddresses: Bool, delayMilliseconds: Int? = nil, forcedStatus: Int? = nil,
-                                  forcedBodyBytes: Int? = nil, methods: String? = nil) -> String? {
-        var sentences: [String] = []
-        var parts: [String] = []
-        if let methods {
-            sentences.append(methodsSetWithPxs(methods))
-            parts.append(methodsPhrase(methods))
+    public static func setWithPxs(_ settings: [PxsSetting]) -> String? {
+        switch settings.count {
+        case 0: nil
+        case 1: pxsSentence(settings[0])
+        default: t("pxs 로 설정: ", "Set with pxs: ") + settings.map(pxsPhrase).joined(separator: ", ")
         }
-        if count > 0 {
-            sentences.append(responseHeadersSetWithPxs(count))
-            parts.append(t("응답 헤더 \(count)개", count == 1 ? "1 response header" : "\(count) response headers"))
+    }
+    /// A setting alone on the Advanced line.
+    static func pxsSentence(_ setting: PxsSetting) -> String {
+        switch setting {
+        case .keptAddresses: responseAddressesKeptWithPxs
+        case .delay(let milliseconds): delaySetWithPxs(milliseconds)
+        case .forcedStatus(let status): forcedStatusSetWithPxs(status)
+        // Never alone: a forced body needs a forced status.
+        case .forcedBody(let bytes): forcedBodyPhrase(bytes)
+        // The editor holds these, so the line never does (`RuleForm.setWithPxs`).
+        case .droppedHeaders, .requestCookies, .droppedCookies, .requestBody, .responseHeaders, .droppedResponseHeaders,
+             .responseCookies, .droppedResponseCookies, .responseBody: pxsPhrase(setting)
         }
-        if keepsAddresses {
-            sentences.append(responseAddressesKeptWithPxs)
-            parts.append(t("리다이렉트·쿠키 주소 그대로", "addresses as sent"))
+    }
+    /// A setting in the Advanced line's list, and in the address test's "adds".
+    public static func pxsPhrase(_ setting: PxsSetting) -> String {
+        switch setting {
+        case .droppedHeaders(let n): t("요청 헤더 \(n)개 지움", "\(counted(n, "request header")) removed")
+        case .requestCookies(let n): t("요청 쿠키 \(n)개", counted(n, "request cookie"))
+        case .droppedCookies(let n): t("요청 쿠키 \(n)개 뺌", "\(counted(n, "request cookie")) removed")
+        case .requestBody(let bytes?): t("요청 본문 교체(\(bodySize(bytes)))", "request body replaced (\(bodySize(bytes)))")
+        case .requestBody(nil): t("요청 본문 교체(글 빠짐)", "request body replaced (text left out)")
+        case .responseHeaders(let n): t("응답 헤더 \(n)개", counted(n, "response header"))
+        case .droppedResponseHeaders(let n): t("응답 헤더 \(n)개 지움", "\(counted(n, "response header")) removed")
+        case .responseCookies(let n): t("응답 쿠키 \(n)개", counted(n, "response cookie"))
+        case .droppedResponseCookies(let n): t("응답 쿠키 \(n)개 뺌", "\(counted(n, "response cookie")) removed")
+        case .keptAddresses: t("리다이렉트·쿠키 주소 그대로", "addresses as sent")
+        case .delay(let milliseconds): delayPhrase(milliseconds)
+        case .forcedStatus(let status): forcedStatusPhrase(status)
+        case .forcedBody(let bytes): forcedBodyPhrase(bytes)
+        case .responseBody(let bytes): t("응답 본문 교체(\(bodySize(bytes)))", "response body replaced (\(bodySize(bytes)))")
         }
-        if let delayMilliseconds {
-            sentences.append(delaySetWithPxs(delayMilliseconds))
-            parts.append(delayPhrase(delayMilliseconds))
-        }
-        if let forcedStatus {
-            sentences.append(forcedStatusSetWithPxs(forcedStatus))
-            parts.append(forcedStatusPhrase(forcedStatus))
-        }
-        if let forcedBodyBytes {
-            sentences.append(forcedBodyPhrase(forcedBodyBytes))
-            parts.append(forcedBodyPhrase(forcedBodyBytes))
-        }
-        switch sentences.count {
-        case 0: return nil
-        case 1: return sentences[0]
-        default: return t("pxs 로 설정: ", "Set with pxs: ") + parts.joined(separator: ", ")
-        }
+    }
+    /// "1 request header", "2 request headers": every noun counted here takes an s.
+    static func counted(_ count: Int, _ noun: String) -> String { count == 1 ? "1 \(noun)" : "\(count) \(noun)s" }
+    /// Under the response cookies of a rule that sets one.
+    public static var responseCookiesStay: String {
+        t("응답 쿠키는 규칙을 꺼도 남고, 같은 이름의 운영 쿠키를 덮어써요",
+          "Response cookies outlive the rule and replace live ones of the same name")
+    }
+    public static var methodsLabel: String { t("메서드", "Methods") }
+    /// The methods menu with nothing chosen: the rule takes every method.
+    /// The same in both languages, in capitals like the method names around it.
+    public static let methodsAny = "ANY"
+    /// What VoiceOver says for `methodsAny`.
+    public static var methodsAll: String { t("모든 메서드", "All methods") }
+    /// The method menus, top to bottom, a divider between groups: the methods
+    /// that carry an API's work, QUERY beside GET as the other read, then the rest.
+    /// Only the menus' order; lists of methods are written in `allCases` order.
+    public static let methodMenuGroups: [[RuleMethod]] = [
+        [.GET, .QUERY, .POST, .PUT, .PATCH, .DELETE],
+        [.HEAD, .OPTIONS],
+    ]
+    public static var methodsHelp: String {
+        t("고른 메서드의 요청만 이 규칙이 받아요. 고르지 않으면 모든 메서드예요", "The rule takes only requests with the chosen methods, or every method when none is chosen")
     }
     /// Under a second in milliseconds, else in seconds with only the
     /// decimals it needs: 1500 is "1.5초", short enough for a rule row.
@@ -462,16 +558,119 @@ public enum Copy {
     public static func forcedStatusPhrase(_ status: Int) -> String { t("\(status) 응답 강제", "forced \(status)") }
     /// What a rule row adds after its target when the answer is not the
     /// target's own as it comes: nil when nothing is set.
-    public static func ruleRowResponse(delayMilliseconds: Int?, forcedStatus: Int?) -> String? {
-        let parts = [delayMilliseconds.map(delayPhrase), forcedStatus.map(forcedStatusPhrase)].compactMap { $0 }
+    public static func ruleRowResponse(delayMilliseconds: Int?, forcedStatus: Int?, replacesResponseBody: Bool = false) -> String? {
+        let parts = [delayMilliseconds.map(delayPhrase), forcedStatus.map(forcedStatusPhrase),
+                     replacesResponseBody ? t("본문 교체", "body replaced") : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
-    public static var headersLabel: String { t("요청 헤더", "Request headers") }
     public static var headerNamePlaceholder: String { t("이름", "Name") }
     public static var headerValuePlaceholder: String { t("값", "Value") }
-    public static var headerNameLabel: String { t("헤더 이름", "Header name") }
-    public static var headerValueLabel: String { t("헤더 값", "Header value") }
     public static var addHeader: String { t("헤더 추가", "Add header") }
+
+    // MARK: Request and response editor
+
+    /// The two add choices; the second opens the add screen with the editor under the target.
+    public static var addTargetRule: String { t("대상 서버 변경", "Change target server") }
+    public static var addRewriteRule: String { t("요청·응답 수정", "Modify request and response") }
+    /// The form's row and the editor's own screen.
+    public static var rewriteTitle: String { t("요청·응답 수정", "Modify request and response") }
+    public static var rewriteRowHint: String { t("헤더, 쿠키, 본문을 바꿔요", "Changes headers, cookies and bodies") }
+    public static var rewriteTabsLabel: String { t("요청과 응답", "Request and response") }
+    public static func rewriteTab(_ side: MessageSide) -> String {
+        side == .request ? t("요청", "Request") : t("응답", "Response")
+    }
+    /// What VoiceOver adds to a tab: how many settings it holds and whether one is wrong.
+    public static func rewriteTabValue(count: Int, hasErrors: Bool) -> String {
+        let settings = count == 0 ? t("설정 없음", "nothing set") : t("설정 \(count)개", count == 1 ? "1 setting" : "\(count) settings")
+        return hasErrors ? settings + t(", 오류 있음", ", has errors") : settings
+    }
+    public static func rewriteSection(_ section: RewriteSection) -> String {
+        switch section {
+        case .headers: t("헤더", "Headers")
+        case .cookies: t("쿠키", "Cookies")
+        case .body: t("본문", "Body")
+        }
+    }
+    /// The design's words: a header is set or removed, a cookie put in or taken out.
+    public static func rewriteAction(_ action: RewriteAction, _ section: RewriteSection) -> String {
+        switch (action, section) {
+        case (.set, .cookies): t("넣기", "Set")
+        case (.drop, .cookies): t("빼기", "Remove")
+        case (.set, _): t("바꾸기", "Set")
+        case (.drop, _): t("지우기", "Remove")
+        }
+    }
+    /// What one row is, as VoiceOver names its fields and buttons.
+    static func rewriteNoun(_ section: RewriteSection, _ side: MessageSide) -> (ko: String, en: String) {
+        switch (section, side) {
+        case (.cookies, .request): ("요청 쿠키", "request cookie")
+        case (.cookies, .response): ("응답 쿠키", "response cookie")
+        case (_, .request): ("요청 헤더", "request header")
+        case (_, .response): ("응답 헤더", "response header")
+        }
+    }
+    /// "요청 헤더 2 이름": rows told apart by their place, which stays while names are typed.
+    public static func rewriteNameLabel(_ section: RewriteSection, _ side: MessageSide, row: Int) -> String {
+        let noun = rewriteNoun(section, side)
+        return t("\(noun.ko) \(row) 이름", "Name of \(noun.en) \(row)")
+    }
+    public static func rewriteValueLabel(_ section: RewriteSection, _ side: MessageSide, row: Int) -> String {
+        let noun = rewriteNoun(section, side)
+        return t("\(noun.ko) \(row) 값", "Value of \(noun.en) \(row)")
+    }
+    public static func rewriteActionLabel(_ section: RewriteSection, _ side: MessageSide, row: Int) -> String {
+        let noun = rewriteNoun(section, side)
+        return t("\(noun.ko) \(row) 동작", "Action of \(noun.en) \(row)")
+    }
+    public static func rewriteDeleteRow(_ section: RewriteSection, _ side: MessageSide, row: Int, name: String) -> String {
+        let noun = rewriteNoun(section, side)
+        let named = name.isEmpty ? "" : " (\(name))"
+        return t("\(noun.ko) \(row)\(named) 줄 삭제", "Delete \(noun.en) \(row)\(named)")
+    }
+    public static var addCookie: String { t("쿠키 추가", "Add cookie") }
+    /// A Set-Cookie line after its name: attributes go in the same field.
+    public static let responseCookieValuePlaceholder = "on; Path=/; Max-Age=3600"
+    public static var rewriteValueMissing: String { t("빠진 값", "Left out") }
+    public static var rewriteValuesMissing: String {
+        t("내보낼 때 빠진 값이 있어요. 채워야 규칙을 켤 수 있어요", "Values were left out at export. Fill them in to turn the rule on")
+    }
+    public static var rewriteBodyMissing: String {
+        t("내보낼 때 본문이 빠졌어요. 채워야 규칙을 켤 수 있어요", "The body was left out at export. Fill it in to turn the rule on")
+    }
+    public static var rewriteNameMissing: String {
+        t("이름이 빈 줄이 있어요. 이름을 넣거나 줄을 삭제해 주세요", "A row has no name. Enter one or delete the row")
+    }
+    public static var bodyKeep: String { t("그대로", "Keep") }
+    public static var bodyReplace: String { t("바꾸기", "Replace") }
+    public static func bodyChoiceLabel(_ side: MessageSide) -> String {
+        side == .request ? t("요청 본문", "Request body") : t("응답 본문", "Response body")
+    }
+    public static func bodyTextLabel(_ side: MessageSide) -> String {
+        side == .request ? t("바꿀 요청 본문", "Replacement request body") : t("바꿀 응답 본문", "Replacement response body")
+    }
+    /// "12바이트 / 64KB": the body's size against `RuleBook.forcedBodyLimit`.
+    /// Over it, how many bytes too many to the byte: the sizes are rounded, so
+    /// a body one byte over reads "64KB / 64KB".
+    public static func bodySizeOfLimit(_ bytes: Int) -> String {
+        let limit = RuleBook.forcedBodyLimit
+        let size = "\(bodySize(bytes)) / \(bodySize(limit))"
+        guard bytes > limit else { return size }
+        let over = (bytes - limit).formatted(.number.locale(Locale(identifier: "en_US")))
+        return size + t(", \(over)바이트 넘음", bytes - limit == 1 ? ", 1 byte over" : ", \(over) bytes over")
+    }
+    /// The form row's words for what the editor changes, request side first.
+    public static func rewriteSummary(request: RewriteCount, response: RewriteCount) -> String {
+        var parts: [String] = []
+        for (count, ko, en) in [(request, "요청", "request"), (response, "응답", "response")] {
+            if count.headers > 0 { parts.append(t("\(ko) 헤더 \(count.headers)", counted(count.headers, "\(en) header"))) }
+            if count.cookies > 0 { parts.append(t("\(ko) 쿠키 \(count.cookies)", counted(count.cookies, "\(en) cookie"))) }
+            if count.body { parts.append(t("\(ko) 본문", "\(en) body")) }
+        }
+        return parts.isEmpty ? t("바꾸는 것 없음", "Nothing changed") : parts.joined(separator: " · ")
+    }
+    public static var rewriteHasErrors: String { t("고칠 곳이 있어요", "Needs a fix") }
+    public static var rewriteSavedFromForm: String { t("저장은 규칙 화면에서 해요", "Save from the rule screen") }
+    public static var done: String { t("완료", "Done") }
     public static var save: String { t("저장", "Save") }
     public static var cancel: String { t("취소", "Cancel") }
     public static var delete: String { t("규칙 삭제", "Delete rule") }
@@ -480,7 +679,25 @@ public enum Copy {
     public static var duplicateRule: String { t("규칙 복제", "Duplicate rule") }
     public static var duplicateHelp: String { t("이 규칙의 설정을 그대로 채운 새 규칙을 열어요", "Opens a new rule with this rule’s settings filled in") }
     public static var duplicateSamePattern: String {
-        t("복제한 규칙과 패턴이 같아요. 다른 패턴을 넣어 주세요", "This is the pattern of the rule you duplicated. Enter a different one")
+        t("복제한 규칙과 패턴이 같아요. 다른 패턴을 넣거나 겹치지 않는 메서드를 골라 주세요",
+          "This is the pattern of the rule you duplicated. Enter a different one, or choose methods it doesn’t take")
+    }
+    public static var matchTaken: String {
+        t("같은 패턴에 이 메서드를 받는 규칙이 이미 있어요. 다른 패턴이나 메서드를 골라 주세요",
+          "Another rule already takes this pattern with one of these methods. Choose another pattern or other methods")
+    }
+    /// The form's own rule fits the saved rules' total; the project rules in force take it over.
+    public static var bodiesTooLargeWithProject: String {
+        t("켜진 프로젝트 규칙까지 합치면 강제 응답 본문, 요청 본문, 응답 본문이 \(bodySize(RuleBook.forcedBodyTotalLimit))를 넘어요",
+          "With the project rules in force, forced response, request and response bodies add up to more than \(bodySize(RuleBook.forcedBodyTotalLimit))")
+    }
+    public static var matchTakenInOtherGroup: String {
+        t("다른 묶음에서 켜진 규칙이 같은 패턴과 메서드를 받고 있어요", "An on rule in another group already takes this pattern with one of these methods")
+    }
+    /// The rule an edit screen was opened on was deleted before its save.
+    public static var editedRuleGone: String {
+        t("편집하던 규칙이 그사이 지워져서 저장하지 않았어요. 필요하면 새 규칙으로 추가해 주세요",
+          "The rule you were editing was deleted meanwhile, so nothing was saved. Add it as a new rule if you still need it")
     }
     public static var back: String { t("뒤로", "Back") }
     public static var ruleOn: String { t("이 규칙 켜기", "Turn on this rule") }
@@ -539,8 +756,8 @@ public enum Copy {
         t("응답 헤더는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can set at most \(RuleBook.responseHeaderLimit) response headers")
     }
     public static var responseOptionsOnPassthrough: String {
-        t("실서버 유지 규칙은 CORS·캐시 끄기·응답 헤더·주소 그대로 두기·지연·상태 코드 강제·응답 본문을 쓸 수 없어요",
-          "An Original server rule can’t use CORS, cache off, response headers, kept addresses, a delay, a forced status or a response body")
+        t("실서버 유지 규칙은 CORS·캐시 끄기·주소 그대로 두기·지연·상태 코드 강제와 그 본문을 쓸 수 없어요",
+          "An Original server rule can’t use CORS, cache off, kept addresses, a delay, or a forced status and its body")
     }
     public static var delayOutOfRange: String {
         t("지연은 1부터 \(RuleBook.delayLimitMilliseconds)ms 까지예요", "The delay must be between 1 and \(RuleBook.delayLimitMilliseconds) ms")
@@ -582,12 +799,13 @@ public enum Copy {
     public static var rulesSection: String { t("규칙", "Rules") }
     public static var importRules: String { t("가져오기…", "Import…") }
     public static var exportRules: String { t("내보내기…", "Export…") }
-    public static var exportWarningTitle: String { t("헤더 값도 함께 내보내요", "Header values are exported too") }
+    public static var exportWarningTitle: String { t("요청 값도 함께 내보내요", "Request values are exported too") }
     public static var exportWarningBody: String {
-        t("규칙의 요청 헤더에 토큰 같은 값이 있으면 받는 사람이 볼 수 있어요.", "If a rule’s request headers hold values like tokens, anyone who gets the file can see them.")
+        t("요청 헤더 값, 요청 쿠키 값, 요청 본문에 토큰 같은 값이 있으면 받는 사람이 볼 수 있어요. 요청 값을 빼도 응답 헤더·쿠키·본문은 남아요.",
+          "Anyone who gets the file can see request header values, request cookie values and request bodies, tokens included. Leaving them out still keeps response headers, cookies and bodies.")
     }
     public static var exportWithValues: String { t("값 포함해서 내보내기", "Export with values") }
-    public static var exportWithoutValues: String { t("헤더 값 빼고 내보내기", "Export without header values") }
+    public static var exportWithoutValues: String { t("요청 값 빼고 내보내기", "Export without request values") }
     public static var exportDone: String { t("내보냈어요", "Exported") }
     public static var certificateSection: String { t("인증서", "Certificate") }
     public static var certificateReady: String { t("설치됐어요", "Installed") }
@@ -724,7 +942,29 @@ public enum Copy {
     public static func importConflicts(_ count: Int) -> String { t("충돌 \(count)개 (추가하지 않아요)", "\(count) in conflict (not added)") }
     public static var importConflictSameMatch: String { t("같은 패턴에 대상이나 옵션이 달라요", "Same pattern, different target or options") }
     public static var importConflictName: String { t("같은 이름의 규칙이 이미 있어요", "A rule with this name already exists") }
-    public static var importNeedsHeaderValues: String { t("헤더 값이 빠져 있어서 꺼진 채로 추가돼요", "Header values are missing, so it’s added turned off") }
+    /// `missing`: what the export left out of the rule, never empty.
+    public static func importNeedsValues(_ missing: [MissingRequestValue]) -> String {
+        t("\(missingValues(missing))이 빠져 있어서 꺼진 채로 추가돼요. ", "Missing \(missingValues(missing)), so it’s added turned off. ") + fillMissing(missing)
+    }
+
+    /// The kinds in `MissingRequestValue.allCases` order, each once.
+    static func missingValues(_ missing: [MissingRequestValue]) -> String {
+        let words = MissingRequestValue.allCases.filter(missing.contains).map { kind in
+            switch kind {
+            case .headerValue: t("요청 헤더 값", "request header values")
+            case .cookieValue: t("요청 쿠키 값", "request cookie values")
+            case .requestBody: t("요청 본문", "the request body")
+            }
+        }
+        return words.joined(separator: ", ")
+    }
+
+    /// Where the left-out values are filled in: every kind has a field in
+    /// the rule's request and response editor, and pxs rules set takes them too.
+    static func fillMissing(_ missing: [MissingRequestValue]) -> String {
+        t("규칙을 열어 요청·응답 수정에서 채우거나 pxs rules set 으로 채워요",
+          "Fill them in under Modify request and response in the rule, or with pxs rules set")
+    }
     public static var importNothing: String { t("추가할 규칙이 없어요", "No rules to add") }
     public static var importConfirm: String { t("추가하기", "Add rules") }
     public static func importUnreadable(_ detail: String) -> String { t("규칙 파일로 읽지 못했어요: \(detail)", "Couldn’t read this as a rules file: \(detail)") }
@@ -743,17 +983,51 @@ public enum Copy {
     public static func importDelays(_ milliseconds: Int) -> String { t("\(delayLength(milliseconds)) 지연", "Delays \(delayLength(milliseconds))") }
     public static func importForcesStatus(_ status: Int) -> String { t("\(status) 응답 강제", "Forces \(status)") }
     public static func importSetsBody(_ bytes: Int) -> String { t("응답 본문 \(bodySize(bytes))", "Answers with a body (\(bodySize(bytes)))") }
+    public static func importDropsHeaders(_ names: [String]) -> String { t("요청 헤더 지움: ", "Removes request headers: ") + names.joined(separator: ", ") }
+    /// `leftOut`: the export left the values out, so there is nothing to hide.
+    /// `held`: cookies whose values the file has, not shown; `leftOut`:
+    /// cookies an export left without one. Each group is marked on its own.
+    public static func importSetsCookies(held: [String], leftOut: [String]) -> String {
+        var groups: [String] = []
+        if !held.isEmpty { groups.append(held.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")) }
+        if !leftOut.isEmpty { groups.append(leftOut.joined(separator: ", ") + t(" (값 빠짐)", " (values left out)")) }
+        return t("요청 쿠키 넣음: ", "Sets request cookies: ") + groups.joined(separator: "; ")
+    }
+    public static func importDropsCookies(_ names: [String]) -> String { t("요청 쿠키 뺌: ", "Removes request cookies: ") + names.joined(separator: ", ") }
+    public static func importReplacesRequestBody(_ body: RuleScope.RequestBody) -> String {
+        switch body {
+        case .bytes(let bytes): t("요청 본문 교체 \(bodySize(bytes))", "Replaces the request body (\(bodySize(bytes)))")
+        case .leftOut: t("요청 본문 교체(글 빠짐)", "Replaces the request body (text left out)")
+        }
+    }
+    public static func importDropsResponseHeaders(_ names: [String]) -> String {
+        t("응답 헤더 지움: ", "Removes response headers: ") + names.joined(separator: ", ")
+    }
+    public static func importSetsResponseCookies(_ names: [String]) -> String {
+        t("응답 쿠키 넣음: ", "Sets response cookies: ") + names.joined(separator: ", ") + t(" (규칙을 꺼도 남아요)", " (they stay after the rule is off)")
+    }
+    public static func importDropsResponseCookies(_ names: [String]) -> String {
+        t("응답 쿠키 뺌: ", "Removes response cookies: ") + names.joined(separator: ", ")
+    }
+    public static func importReplacesResponseBody(_ bytes: Int) -> String {
+        t("응답 본문 교체 \(bodySize(bytes))", "Replaces the response body (\(bodySize(bytes)))")
+    }
     public static func importResponseHeaders(_ names: [String]) -> String {
         t("응답 헤더 바꿈: ", "Sets response headers: ") + names.joined(separator: ", ") + t(" (값 숨김)", " (values hidden)")
     }
     /// Why the group menu's choice did not go through.
-    public static func groupFailure(_ error: ControlError) -> String {
+    /// `rules`: the list as it is now. The rules the error names (its
+    /// detail holds their ids) say which request values are missing.
+    public static func groupFailure(_ error: ControlError, rules: [Rule]) -> String {
         switch error.kind {
         case .invalidRule:
-            t("헤더 값이 빠진 규칙이 있어서 묶음을 켜지 못했어요. 그 규칙을 열어 값을 채워 주세요",
-              "Couldn’t turn the group on because a rule in it is missing header values. Open that rule and fill them in")
-        case .notFound: t("그 묶음에 든 규칙이 없어요", "No rule is in that group")
-        default: failure(error)
+            let named = Set((error.detail?.array ?? []).compactMap(\.string))
+            let missing = rules.filter { named.contains($0.id) }.flatMap(\.missingRequestValues)
+            guard !missing.isEmpty else { return failure(error) }
+            return t("\(missingValues(missing))이 빠진 규칙이 있어서 묶음을 켜지 못했어요. ",
+                     "A rule in the group is missing \(missingValues(missing)), so the group stayed as it was. ") + fillMissing(missing)
+        case .notFound: return t("그 묶음에 든 규칙이 없어요", "No rule is in that group")
+        default: return failure(error)
         }
     }
     public static func importGroup(_ name: String) -> String { t("묶음: \(name)", "Group: \(name)") }
@@ -775,6 +1049,18 @@ public enum Copy {
     public static var logForcedTarget: String { t("강제 응답", "Forced response") }
     /// As `logForcedTarget`, when the answer carried the rule's set body.
     public static var logForcedBodyTarget: String { t("강제 응답·본문", "Forced with body") }
+    /// What the rule did to the bodies, beside where the request went; nil when it replaced neither.
+    /// `responseNotReplaced`: the status whose answer carries no body, so the rule's body was not sent.
+    public static func logBodies(requestReplaced: Bool, responseReplaced: Bool, responseNotReplaced: Int?) -> String? {
+        var parts: [String] = []
+        if requestReplaced { parts.append(t("요청 본문 바꿈", "Request body replaced")) }
+        if responseReplaced { parts.append(t("응답 본문 바꿈", "Response body replaced")) }
+        if let status = responseNotReplaced {
+            parts.append(t("응답 본문 그대로: \(status) 응답에는 본문이 없어요", "Response body kept: a \(status) carries none"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    public static var logDetailBodies: String { t("본문", "Bodies") }
 
     public static var logFilterLabel: String { t("보기", "Show") }
     /// No counts here: the summary line counts what the list shows.
@@ -879,6 +1165,7 @@ public enum Copy {
         parts.append(t("보낸 곳 ", "sent to ") + logDestination(row.destination))
         parts.append(row.rule == .none ? logNoRule : t("규칙 ", "rule ") + logRule(row.rule))
         if let delay = row.delay { parts.append(delay) }
+        if let bodies = row.bodies { parts.append(bodies) }
         parts.append(row.duration + (row.slow ? " " + logSlow : ""))
         parts.append(row.time)
         return parts.joined(separator: ", ")
@@ -1098,6 +1385,10 @@ public enum Copy {
     }
     public static func addressTestPassthrough(_ rule: String) -> String {
         t("\(rule)이 받아서 실서버로 그대로 보내요", "\(rule) takes it and sends it to the real server as is")
+    }
+    /// As `addressTestPassthrough`, for a rule that changes the request or the answer on the way.
+    public static func addressTestPassthroughChanged(_ rule: String) -> String {
+        t("\(rule)이 받아서 실서버로 보내고, 오가는 동안 아래 것을 바꿔요", "\(rule) takes it and sends it to the real server, changing what’s below on the way")
     }
     public static var addressTestNoRule: String { t("받는 규칙이 없어요. 실서버로 그대로 가요", "No rule takes it. It goes to the real server") }
     public static var addressTestNotRouted: String {

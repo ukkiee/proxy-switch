@@ -104,6 +104,8 @@ extension Rule: Codable {
     enum Keys: String, CodingKey {
         case id, name, note, enabled, source, match, target, keepHost, rewriteOrigin, headers
         case cors, cacheOff, responseHeaders, keepResponseAddresses, delayMilliseconds, forcedStatus, forcedBody, group, methods
+        case dropHeaders, dropResponseHeaders, cookies, dropCookies, responseCookies, dropResponseCookies
+        case replaceRequestBody, replaceResponseBody
     }
 
     public init(from decoder: any Decoder) throws {
@@ -138,6 +140,14 @@ extension Rule: Codable {
             }
             return found
         }
+        dropHeaders = try container.decodeIfPresent([String].self, forKey: .dropHeaders) ?? []
+        dropResponseHeaders = try container.decodeIfPresent([String].self, forKey: .dropResponseHeaders) ?? []
+        cookies = try container.decodeIfPresent([CookieSetting].self, forKey: .cookies) ?? []
+        dropCookies = try container.decodeIfPresent([String].self, forKey: .dropCookies) ?? []
+        responseCookies = try container.decodeIfPresent([String].self, forKey: .responseCookies) ?? []
+        dropResponseCookies = try container.decodeIfPresent([String].self, forKey: .dropResponseCookies) ?? []
+        replaceRequestBody = try container.decodeIfPresent(RequestBodySetting.self, forKey: .replaceRequestBody)
+        replaceResponseBody = try container.decodeIfPresent(String.self, forKey: .replaceResponseBody)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -163,6 +173,14 @@ extension Rule: Codable {
         try container.encodeIfPresent(forcedBody, forKey: .forcedBody)
         try container.encodeIfPresent(group, forKey: .group)
         try container.encodeIfPresent(methods.map { $0.sorted().map(\.rawValue) }, forKey: .methods)
+        if !dropHeaders.isEmpty { try container.encode(dropHeaders, forKey: .dropHeaders) }
+        if !dropResponseHeaders.isEmpty { try container.encode(dropResponseHeaders, forKey: .dropResponseHeaders) }
+        if !cookies.isEmpty { try container.encode(cookies, forKey: .cookies) }
+        if !dropCookies.isEmpty { try container.encode(dropCookies, forKey: .dropCookies) }
+        if !responseCookies.isEmpty { try container.encode(responseCookies, forKey: .responseCookies) }
+        if !dropResponseCookies.isEmpty { try container.encode(dropResponseCookies, forKey: .dropResponseCookies) }
+        try container.encodeIfPresent(replaceRequestBody, forKey: .replaceRequestBody)
+        try container.encodeIfPresent(replaceResponseBody, forKey: .replaceResponseBody)
     }
 }
 
@@ -254,15 +272,58 @@ extension HeaderSetting: Codable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         name = try container.decode(String.self, forKey: .name)
-        guard container.contains(.value) else {
-            throw ConfigFileError.missingField(at: codingPathText(container.codingPath + [Keys.value]))
-        }
-        value = try container.decodeNil(forKey: .value) ? nil : try container.decode(String.self, forKey: .value)
+        value = try decodeLeftOut(String.self, in: container, forKey: .value)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
         try container.encode(name, forKey: .name)
-        if let value { try container.encode(value, forKey: .value) } else { try container.encodeNil(forKey: .value) }
+        try encodeLeftOut(value, in: &container, forKey: .value)
     }
+}
+
+extension CookieSetting: Codable {
+    enum Keys: String, CodingKey { case name, value }
+
+    /// Read as `HeaderSetting` is: "value" must be there, null when an export left it out.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        name = try container.decode(String.self, forKey: .name)
+        value = try decodeLeftOut(String.self, in: container, forKey: .value)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        try container.encode(name, forKey: .name)
+        try encodeLeftOut(value, in: &container, forKey: .value)
+    }
+}
+
+extension RequestBodySetting: Codable {
+    enum Keys: String, CodingKey { case text }
+
+    /// Read as `HeaderSetting` is: "text" must be there, null when an export left it out.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        text = try decodeLeftOut(String.self, in: container, forKey: .text)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        try encodeLeftOut(text, in: &container, forKey: .text)
+    }
+}
+
+/// A request value an export may leave out: the key must be there, and null
+/// says it was left out, so a file that lost the key by mistake is not read
+/// as one that left the value out on purpose.
+private func decodeLeftOut<T: Decodable, K: CodingKey>(_ type: T.Type, in container: KeyedDecodingContainer<K>, forKey key: K) throws -> T? {
+    guard container.contains(key) else {
+        throw ConfigFileError.missingField(at: codingPathText(container.codingPath + [key]))
+    }
+    return try container.decodeNil(forKey: key) ? nil : try container.decode(T.self, forKey: key)
+}
+
+private func encodeLeftOut<T: Encodable, K: CodingKey>(_ value: T?, in container: inout KeyedEncodingContainer<K>, forKey key: K) throws {
+    if let value { try container.encode(value, forKey: key) } else { try container.encodeNil(forKey: key) }
 }

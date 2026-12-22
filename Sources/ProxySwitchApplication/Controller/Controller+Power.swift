@@ -8,6 +8,10 @@ extension Controller {
         await change {
             let wanted = source ?? project
             if power == .on {
+                // A project given is checked before it is compared with the one in force:
+                // rules equal by value can still differ in bytes (Unicode-equal text), so
+                // "the same project" may not skip the total. A refusal leaves routing as it was.
+                if source != nil, case .failure(let error) = Self.checkProject(config, wanted) { return .failure(error) }
                 if wanted != project {
                     let previous = project
                     project = wanted
@@ -90,14 +94,12 @@ extension Controller {
     /// that sends somewhere arrives (`rulesChanged`).
     func turnOnNow(project wanted: ProjectRules?) async -> Result<Void, ControlError> {
         if certificateChanging { return .failure(Self.certificateChangingError) }
-        let effective = ProjectRules.effective(config, wanted)
+        let effective: ConfigFile
         let book: RuleBook
-        do { book = try RuleBook(effective) } catch {
-            return .failure(ControlError(.ruleConflict, "the project rules clash with the saved rules",
-                                         detail: .array(error.problems.map { .string("\($0.id): \($0.reason)") })))
+        switch Self.checkProject(config, wanted) {
+        case .success(let checked): (effective, book) = checked
+        case .failure(let error): return .failure(error)
         }
-        // Only with project rules: the saved rules alone passed this at their save.
-        if wanted != nil, let error = Self.totalError(effective.rules, withProject: true) { return .failure(error) }
         if let refusal = certificateRefusal() { return .failure(refusal) }
         project = wanted
         let hosts = book.routedHostPatterns
@@ -106,6 +108,21 @@ extension Controller {
             return .success(())
         }
         return await startEngine(effective, hosts: hosts)
+    }
+
+    /// The checks a project goes through before it is put in force, on and
+    /// off alike: its rules with the saved ones must build a `RuleBook`
+    /// (`ruleConflict`), and their bodies must fit the total (`totalError`).
+    static func checkProject(_ config: ConfigFile, _ wanted: ProjectRules?) -> Result<(ConfigFile, RuleBook), ControlError> {
+        let effective = ProjectRules.effective(config, wanted)
+        let book: RuleBook
+        do { book = try RuleBook(effective) } catch {
+            return .failure(ControlError(.ruleConflict, "the project rules clash with the saved rules",
+                                         detail: .array(error.problems.map { .string("\($0.id): \($0.reason)") })))
+        }
+        // Only with project rules: the saved rules alone passed this at their save.
+        if wanted != nil, let error = totalError(effective.rules, withProject: true) { return .failure(error) }
+        return .success((effective, book))
     }
 
     private static let certificateChangingError = ControlError(.certificateChanging,

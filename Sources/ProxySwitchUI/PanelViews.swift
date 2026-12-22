@@ -101,6 +101,7 @@ public struct PanelRootView: View {
                 .onGeometryChange(for: CGSize.self, of: { $0.size }, action: fitChanged)
                 .layoutValue(key: SurfaceProbeKey.self, value: true)
         }
+        .background(FieldWindow(store: store))
         .clipShape(RoundedRectangle(cornerRadius: PanelLook.cornerRadius, style: .continuous))
         .modifier(PanelSurfaceModifier(surface: store.surface))
         .animation(PanelLook.screenAnimation, value: store.navigation.screen)
@@ -124,6 +125,7 @@ public struct PanelRootView: View {
         switch store.navigation.screen {
         case .main: MainScreen(store: store)
         case .add, .edit: RuleFormScreen(store: store)
+        case .rewrites: RewriteScreen(store: store)
         case .settings: SettingsScreen(store: store)
         case .importPreview: ImportPreviewScreen(store: store)
         case .log: LogScreen(store: store)
@@ -345,12 +347,7 @@ struct MainScreen: View {
             HStack(spacing: 8) {
                 // The empty state has its own add button.
                 if !store.rows.isEmpty {
-                    Button {
-                        store.openAdd()
-                    } label: {
-                        Label(Copy.addRule, systemImage: "plus")
-                    }
-                    .buttonStyle(HoverButtonStyle())
+                    AddRuleMenu(store: store, prominent: false)
                 }
                 Spacer()
                 // Only for someone who has put a rule in a group with pxs.
@@ -643,8 +640,7 @@ struct EmptyRulesView: View {
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: PanelLook.innerCornerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
-            Button(Copy.addRule) { store.openAdd() }
-                .buttonStyle(PanelButtonStyle(prominent: true))
+            AddRuleMenu(store: store, prominent: true)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 12)
@@ -875,7 +871,9 @@ private struct RuleDetailLine: View {
                     .font(.system(size: 9))
                     .accessibilityHidden(true)
             }
-            if whole {
+            // A target that is all tail (the real server) is never cut: the
+            // hidden "…" below would only leave a gap after it.
+            if whole || row.target == row.targetTail {
                 Text(row.target)
                     .fixedSize()
             } else {
@@ -1039,6 +1037,42 @@ struct IconButton: View {
 }
 
 /// The top of every screen but the main one.
+/// "Add rule" as a menu of the two screens a new rule starts from. The
+/// choice sets only the starting screen: either saves the same kind of rule.
+struct AddRuleMenu: View {
+    @Bindable var store: PanelStore
+    /// The empty state's filled button; the bottom row's is quiet.
+    let prominent: Bool
+
+    var body: some View {
+        Menu {
+            Button(Copy.addTargetRule) { store.openAdd() }
+            Button(Copy.addRewriteRule) { store.openAddRewrite() }
+        } label: {
+            Label(Copy.addRule, systemImage: "plus")
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .modifier(AddRuleMenuLook(prominent: prominent))
+        .accessibilityLabel(Copy.addRule)
+    }
+}
+
+private struct AddRuleMenuLook: ViewModifier {
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if prominent {
+            content
+                .menuStyle(.button)
+                .buttonStyle(PanelButtonStyle(prominent: true))
+        } else {
+            content
+                .menuStyle(.borderlessButton)
+        }
+    }
+}
+
 struct SubscreenHeader<Trailing: View>: View {
     let title: String
     let back: () -> Void

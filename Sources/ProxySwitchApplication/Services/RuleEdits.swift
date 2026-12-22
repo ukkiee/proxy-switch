@@ -29,6 +29,15 @@ public struct MapRequest: Equatable, Sendable {
     public var group: String?
     /// nil takes every method (`Rule.methods`).
     public var methods: Set<RuleMethod>?
+    public var dropHeaders: [String] = []
+    public var dropResponseHeaders: [String] = []
+    public var cookies: [CookieSetting] = []
+    public var dropCookies: [String] = []
+    /// Set-Cookie values, one line each (`Rule.responseCookies`).
+    public var responseCookies: [String] = []
+    public var dropResponseCookies: [String] = []
+    public var replaceRequestBody: String?
+    public var replaceResponseBody: String?
 
     public init(pattern: String, target: String) {
         self.pattern = pattern
@@ -76,7 +85,12 @@ public enum RuleEdits {
                         cors: request.cors, cacheOff: request.cacheOff, responseHeaders: request.responseHeaders,
                         keepResponseAddresses: request.keepResponseAddresses,
                         delayMilliseconds: request.delayMilliseconds, forcedStatus: request.forcedStatus, forcedBody: request.forcedBody,
-                        group: request.group.map(RuleGroups.normalizedName), methods: request.methods)
+                        group: request.group.map(RuleGroups.normalizedName), methods: request.methods,
+                        dropHeaders: request.dropHeaders, dropResponseHeaders: request.dropResponseHeaders,
+                        cookies: request.cookies, dropCookies: request.dropCookies,
+                        responseCookies: request.responseCookies, dropResponseCookies: request.dropResponseCookies,
+                        replaceRequestBody: request.replaceRequestBody.map { RequestBodySetting(text: $0) },
+                        replaceResponseBody: request.replaceResponseBody)
         let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
         guard problems.isEmpty else {
             throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))
@@ -201,10 +215,27 @@ public enum RuleEdits {
     /// `copy` judges a copy: no rule in its group on its match with a method
     /// in common, and, while it is on, none on in another group.
     public static func checkClash(_ rule: Rule, in rules: [Rule]) throws(ControlError) {
-        if let clash = rules.first(where: { $0.id != rule.id && $0.group == rule.group && RuleBook.sameMatch($0, rule) }) {
-            throw ControlError(.ruleConflict, "another rule has this pattern and one of these methods", detail: .object(["existing": summary(clash)]))
+        let found = clash(rule, in: rules)
+        switch found {
+        case nil: return
+        case .sameGroup(let holder)?:
+            throw ControlError(.ruleConflict, "another rule has this pattern and one of these methods", detail: .object(["existing": summary(holder)]),
+                               matchClash: found)
+        case .otherGroups(let blocking)?:
+            throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: rule.group, in: rules),
+                               detail: .object(["existing": .array(blocking.map(summary))]), matchClash: found)
         }
-        if rule.enabled { try checkOtherGroups(rule, in: rules) }
+    }
+
+    /// Why `checkClash` refuses `rule`, for a caller that words it itself
+    /// (the panel's form); nil when it would not.
+    public static func clash(_ rule: Rule, in rules: [Rule]) -> MatchClash? {
+        if let holder = rules.first(where: { $0.id != rule.id && $0.group == rule.group && RuleBook.sameMatch($0, rule) }) {
+            return .sameGroup(holder)
+        }
+        guard rule.enabled else { return nil }
+        let blocking = RuleGroups.onInOtherGroups(sameMatchAs: rule, in: rules)
+        return blocking.isEmpty ? nil : .otherGroups(blocking)
     }
 
     private static func checkOtherGroups(_ rule: Rule, in rules: [Rule]) throws(ControlError) {
@@ -267,4 +298,11 @@ public enum RuleEdits {
     public static func describe(_ reason: RuleProblem.Reason) -> String {
         String(describing: reason)
     }
+}
+
+/// A rule `RuleEdits.checkClash` refuses: another rule in its group on its
+/// match, or, while it is on, rules on in other groups that would hide it.
+public enum MatchClash: Equatable, Sendable {
+    case sameGroup(Rule)
+    case otherGroups([Rule])
 }

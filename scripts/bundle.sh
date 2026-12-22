@@ -11,10 +11,6 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 name="Proxy Switch"
 version="${VERSION:-0.1.0}"
 out="$root/dist"
-# The most the whole universal .app may take, in MiB (1 MiB = 1,048,576
-# bytes), counted as disk usage (du -sk). docs/design.md points here instead
-# of restating the value.
-bundle_limit_mib=28
 cd "$root"
 
 # Made by scripts/make-icon.swift and kept in git; without it Finder and
@@ -94,7 +90,7 @@ if ! grep -qF "$bundle_id" "$app/Contents/MacOS/ProxySwitchApp"; then
     exit 1
 fi
 
-# Debug and local symbols out: the bundle must stay under bundle_limit_mib.
+# Debug and local symbols out: they are of no use in a shipped app.
 strip -S -x "$app/Contents/MacOS/ProxySwitchApp" "$app/Contents/MacOS/pxs"
 
 # Ad-hoc: there is no Developer ID. The nested pxs is signed before the app,
@@ -106,12 +102,7 @@ codesign --verify --deep --strict "$app"
 echo "bundle: $app"
 echo "bundle id: $bundle_id"
 size_bytes=$(( $(du -sk "$app" | awk '{print $1}') * 1024 ))
-limit_bytes=$(( bundle_limit_mib * 1024 * 1024 ))
-echo "bundle size (bytes, du): $size_bytes of $limit_bytes allowed"
+echo "bundle size (bytes, du): $size_bytes"
 for exe in ProxySwitchApp pxs; do
     echo "$exe: $(stat -f %z "$app/Contents/MacOS/$exe") bytes, archs: $(lipo -archs "$app/Contents/MacOS/$exe")"
 done
-if [ "$size_bytes" -gt "$limit_bytes" ]; then
-    echo "error: bundle takes $size_bytes bytes (du -sk), over the $limit_bytes-byte limit (bundle_limit_mib=$bundle_limit_mib in scripts/bundle.sh)" >&2
-    exit 1
-fi

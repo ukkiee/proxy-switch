@@ -412,6 +412,7 @@ struct LogScreen: View {
     @Bindable var store: PanelStore
     /// Bumped to bring the list back to its top.
     @State private var topRequest = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let rows = store.logRows
@@ -492,7 +493,7 @@ struct LogScreen: View {
                     .padding(.horizontal, -LogLook.inset)
                     // Scrolled down, the person is reading: new rows wait (`PanelStore.logHolds`).
                     .onGeometryChange(for: Bool.self, of: { $0.frame(in: .scrollView).minY < -1 }) { store.logScrolledDown = $0 }
-                    .onChange(of: topRequest) { withAnimation(PanelLook.screenAnimation) { reader.scrollTo(LogLook.topAnchor, anchor: .top) } }
+                    .onChange(of: topRequest) { withAnimation(reduceMotion ? nil : PanelLook.screenAnimation) { reader.scrollTo(LogLook.topAnchor, anchor: .top) } }
                 }
             }
         }
@@ -706,6 +707,13 @@ struct LogRowView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize()
                     destination
+                    if let bodies = row.bodies {
+                        // The words are in the details and the row's spoken label.
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                            .help(bodies)
+                    }
                     Text("·").foregroundStyle(.tertiary)
                     Text(Copy.logRule(row.rule))
                         .foregroundStyle(row.rule == .none ? .tertiary : .secondary)
@@ -805,6 +813,13 @@ struct LogRowView: View {
                 label(Copy.logDetailTarget)
                 Text(row.target ?? Copy.logDestination(row.destination))
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let bodies = row.bodies {
+                GridRow {
+                    label(Copy.logDetailBodies)
+                    Text(bodies)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             GridRow {
                 label(Copy.logDetailRule)

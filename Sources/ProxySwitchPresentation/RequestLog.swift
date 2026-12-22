@@ -130,6 +130,8 @@ public struct RequestRow: Identifiable, Equatable, Sendable {
     public let ruleID: String?
     /// The matched rule's delay, as a phrase, when it has one.
     public let delay: String?
+    /// What the rule did to the request and response bodies (`Copy.logBodies`); nil when nothing.
+    public let bodies: String?
     public let duration: String
     /// The time beyond the rule's own delay: what `slow` and the slowest
     /// order go by. nil when the engine recorded no time.
@@ -217,6 +219,10 @@ public enum RequestLog {
                 rule: RequestRuleLabel(id: ruleID, recordedName: record["rule"]?["name"]?.string, rules: rules),
                 ruleID: ruleID,
                 delay: delay.map(Copy.delayPhrase),
+                bodies: Copy.logBodies(requestReplaced: record["requestBodyReplaced"]?.bool == true,
+                                       responseReplaced: record["responseBodyReplaced"]?.bool == true,
+                                       responseNotReplaced: record["responseBodyReplaced"]?.bool == false
+                                           ? record["responseBodyNotReplacedStatus"]?.int : nil),
                 duration: milliseconds.map(Copy.logDuration) ?? "-",
                 excessMilliseconds: excess,
                 slow: excess.map { $0 >= slowMilliseconds } ?? false))

@@ -78,14 +78,15 @@ import Testing
         #expect(RuleRows.rows(rules, removing: "a", answers: [:]).map(\.id) == ["b"])
     }
 
-    @Test func editingAFieldDropsWhatWasSaidAboutItAndTheWholeForm() {
+    /// What is said about the whole form is judged again instead (`RuleFormCheck.edited`).
+    @Test func editingAFieldDropsWhatWasSaidAboutItAlone() {
         var errors = FormErrors()
         errors.add(.pattern, "p")
         errors.add(.target, "t")
         errors.add(.general, "g")
         errors.edited(.pattern)
-        #expect(errors.of(.pattern).isEmpty && errors.of(.general).isEmpty)
-        #expect(errors.of(.target) == ["t"])
+        #expect(errors.of(.pattern).isEmpty)
+        #expect(errors.of(.target) == ["t"] && errors.of(.general) == ["g"])
     }
 
     @Test func rowsCarryTheSourceTheTargetAndTheDot() {
