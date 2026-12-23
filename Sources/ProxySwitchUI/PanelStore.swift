@@ -99,24 +99,8 @@ public struct SettingsState: Equatable, Sendable {
 @MainActor
 @Observable
 public final class PanelStore {
-    public var situation: AppSituation {
-        didSet {
-            // The shown answer follows the rules it was worked out from.
-            if let tested = addressTested, situation.status.rules != oldValue.status.rules
-                || situation.status.projectRules != oldValue.status.projectRules {
-                addressTestShown = AddressTestShown.run(tested.text, method: tested.method, graphQL: tested.graphQL, status: situation.status)
-            }
-        }
-    }
+    public var situation: AppSituation
     public var navigation = PanelNavigation()
-    /// The address test's field and method, as typed; worked out only by `runAddressTest()`.
-    public var addressTestText = ""
-    public var addressTestMethod: RuleMethod = .GET
-    /// The GraphQL name field, there only while the answer hangs on one (`AddressTestLines.asksGraphQLName`).
-    public var addressTestGraphQL = ""
-    /// The last answer, and the address, method and name it was for.
-    public private(set) var addressTestShown: AddressTestShown?
-    private var addressTested: (text: String, method: RuleMethod, graphQL: String)?
     public var reachAnswers: [String: Bool] = [:]
     /// The last read of the requests per rule; nil while routing is not on.
     public var ruleHits: RuleHitsSeen?
@@ -216,18 +200,6 @@ public final class PanelStore {
     public init(situation: AppSituation, surface: PanelSurface = .glass) {
         self.situation = situation
         self.surface = surface
-    }
-
-    /// Pure and quick, so it runs on Return or the button rather than on every key.
-    public func runAddressTest() {
-        let text = addressTestText.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else {
-            addressTested = nil
-            addressTestShown = nil
-            return
-        }
-        addressTested = (text, addressTestMethod, addressTestGraphQL)
-        addressTestShown = AddressTestShown.run(text, method: addressTestMethod, graphQL: addressTestGraphQL, status: situation.status)
     }
 
     public var header: HeaderModel { HeaderModel(situation) }

@@ -633,40 +633,6 @@ public enum Copy {
         let tenths = (bytes * 10 + 512) / 1024
         return (tenths % 10 == 0 ? "\(tenths / 10)" : "\(tenths / 10).\(tenths % 10)") + "KB"
     }
-    /// One line for everything only pxs sets: Advanced has no room for two.
-    /// One setting gets its sentence; more are listed after one label.
-    public static func setWithPxs(_ settings: [PxsSetting]) -> String? {
-        switch settings.count {
-        case 0: nil
-        case 1: pxsSentence(settings[0])
-        default: t("pxs 로 설정: ", "Set with pxs: ") + settings.map(pxsPhrase).joined(separator: ", ")
-        }
-    }
-    /// A setting alone on the Advanced line.
-    static func pxsSentence(_ setting: PxsSetting) -> String {
-        switch setting {
-        case .keptAddresses: responseAddressesKeptWithPxs
-        // The editor holds these, so the line never does (`RuleForm.setWithPxs`).
-        case .droppedHeaders, .requestCookies, .droppedCookies, .requestBody, .responseHeaders, .droppedResponseHeaders,
-             .responseCookies, .droppedResponseCookies, .responseBody: pxsPhrase(setting)
-        }
-    }
-    /// A setting in the Advanced line's list, and in the address test's "adds".
-    public static func pxsPhrase(_ setting: PxsSetting) -> String {
-        switch setting {
-        case .droppedHeaders(let n): t("요청 헤더 \(n)개 지움", "\(counted(n, "request header")) removed")
-        case .requestCookies(let n): t("요청 쿠키 \(n)개", counted(n, "request cookie"))
-        case .droppedCookies(let n): t("요청 쿠키 \(n)개 뺌", "\(counted(n, "request cookie")) removed")
-        case .requestBody(let bytes?): t("요청 본문 교체(\(bodySize(bytes)))", "request body replaced (\(bodySize(bytes)))")
-        case .requestBody(nil): t("요청 본문 교체(글 빠짐)", "request body replaced (text left out)")
-        case .responseHeaders(let n): t("응답 헤더 \(n)개", counted(n, "response header"))
-        case .droppedResponseHeaders(let n): t("응답 헤더 \(n)개 지움", "\(counted(n, "response header")) removed")
-        case .responseCookies(let n): t("응답 쿠키 \(n)개", counted(n, "response cookie"))
-        case .droppedResponseCookies(let n): t("응답 쿠키 \(n)개 뺌", "\(counted(n, "response cookie")) removed")
-        case .keptAddresses: t("리다이렉트·쿠키 주소 그대로", "addresses as sent")
-        case .responseBody(let bytes): t("응답 본문 교체(\(bodySize(bytes)))", "response body replaced (\(bodySize(bytes)))")
-        }
-    }
     /// "1 request header", "2 request headers": every noun counted here takes an s.
     static func counted(_ count: Int, _ noun: String) -> String { count == 1 ? "1 \(noun)" : "\(count) \(noun)s" }
     /// Under the response cookies of a rule that sets one.
@@ -1244,6 +1210,11 @@ public enum Copy {
         t("규칙을 열어 요청·응답 수정에서 채우거나 pxs rules set 으로 채워요",
           "Fill them in under Modify request and response in the rule, or with pxs rules set")
     }
+    /// "2번 규칙(api.example.com/orders)": the list's number, then the note or else what the rule matches.
+    static func numberedRule(_ rule: Rule, position: Int) -> String {
+        let what = rule.note ?? RuleRows.matchText(rule)
+        return t("\(position)번 규칙(\(what))", "Rule \(position) (\(what))")
+    }
     /// Rules with GraphQL names below one that takes every name, in the list the import leads to.
     public static func importShadowed(_ count: Int) -> String {
         t("앞 규칙에 가려지는 규칙 \(count)개", count == 1 ? "1 rule below one that takes its requests first" : "\(count) rules below one that takes their requests first")
@@ -1642,79 +1613,5 @@ public enum Copy {
                                   "Couldn’t identify the network’s router, so the phone connection closed. Turn it on again in a moment")
         case .reopenFailed: t("규칙을 바꾼 뒤 포트를 다시 열지 못해 휴대폰 연결을 닫았어요", "After the rule change the port couldn’t be opened again, so the phone connection closed")
         }
-    }
-
-    // MARK: Address test
-
-    public static var addressTestTitle: String { t("주소 시험", "Test an Address") }
-    public static var addressTestPlaceholder: String { "https://app.example.com/api" }
-    public static var addressTestFieldLabel: String { t("시험할 주소", "Address to test") }
-    public static var addressTestMethodLabel: String { t("메서드", "Method") }
-    public static var addressTestRun: String { t("시험", "Test") }
-    public static var addressTestNote: String {
-        t("저장된 규칙(켜져 있으면 프로젝트 규칙까지)이 이 요청을 어떻게 다루는지 보여 줘요. 요청은 보내지 않아요",
-          "Shows what the saved rules, and project rules while on, do with this request. Nothing is sent")
-    }
-    public static func addressTestInput(_ error: AddressInputError) -> String {
-        switch error {
-        case .noScheme: t("http:// 나 https:// 로 시작하는 주소를 넣어 주세요", "Enter an address starting with http:// or https://")
-        case .schemeNotAllowed(let scheme): t("http, https 주소만 시험할 수 있어요(\(scheme) 아님)", "Only http and https addresses can be tested, not \(scheme)")
-        case .invalid: t("주소를 읽지 못했어요. 호스트까지 넣어 주세요", "Couldn’t read the address. Include the host")
-        }
-    }
-    public static var addressTestClash: String {
-        t("저장된 규칙과 프로젝트 규칙이 서로 맞지 않아 시험하지 못했어요", "The saved rules and the project rules clash, so the test couldn’t run")
-    }
-    /// "2번 규칙(api.example.com/orders)", "프로젝트 규칙 1번(…)".
-    public static func addressTestRule(_ place: AddressTestReport.Place) -> String {
-        switch place.list {
-        case .saved: return numberedRule(place.rule, position: place.position)
-        case .project:
-            let what = place.rule.note ?? RuleRows.matchText(place.rule)
-            return t("프로젝트 규칙 \(place.position)번(\(what))", "Project rule \(place.position) (\(what))")
-        }
-    }
-    static func numberedRule(_ rule: Rule, position: Int) -> String {
-        let what = rule.note ?? RuleRows.matchText(rule)
-        return t("\(position)번 규칙(\(what))", "Rule \(position) (\(what))")
-    }
-    public static func addressTestForward(_ rule: String, to target: String) -> String {
-        t("\(rule)이 받아서 보내요 → \(target)", "\(rule) takes it and sends it to \(target)")
-    }
-    public static func addressTestForced(_ rule: String, status: Int, body: Bool) -> String {
-        body ? t("\(rule)이 받아서 대상에 묻지 않고 정해 둔 본문을 담은 \(status) 응답을 만들어요", "\(rule) takes it and answers \(status) with its set body, without asking the target")
-             : t("\(rule)이 받아서 대상에 묻지 않고 \(status) 응답을 만들어요", "\(rule) takes it and answers \(status) without asking the target")
-    }
-    public static func addressTestPassthrough(_ rule: String) -> String {
-        t("\(rule)이 받아서 실서버로 그대로 보내요", "\(rule) takes it and sends it to the real server as is")
-    }
-    /// As `addressTestPassthrough`, for a rule that changes the request or the answer on the way.
-    public static func addressTestPassthroughChanged(_ rule: String) -> String {
-        t("\(rule)이 받아서 실서버로 보내고, 오가는 동안 아래 것을 바꿔요", "\(rule) takes it and sends it to the real server, changing what’s below on the way")
-    }
-    public static var addressTestNoRule: String { t("받는 규칙이 없어요. 실서버로 그대로 가요", "No rule takes it. It goes to the real server") }
-    public static var addressTestNotRouted: String {
-        t("이 호스트는 켜진 규칙에 없어서 브라우저가 프록시를 거치지 않고 바로 보내요", "No rule that’s on names this host, so the browser sends it straight to the server")
-    }
-    public static func addressTestNotRoutedMatch(_ rule: String) -> String {
-        t("\(rule)과 맞지만 요청이 프록시까지 오지 않아요", "\(rule) matches, but the request never reaches the proxy")
-    }
-    public static func addressTestUndecidable(_ rule: String) -> String {
-        t("\(rule)의 정규식을 이 주소에 돌리지 못해서 프록시가 요청을 막아요", "\(rule)’s regex couldn’t run on this address, so the proxy refuses the request")
-    }
-    public static var addressTestCORS: String { "CORS" }
-    public static func addressTestHeaders(_ count: Int) -> String { t("요청 헤더 \(count)개", count == 1 ? "1 request header" : "\(count) request headers") }
-    public static func addressTestOff(_ rules: String) -> String { t("꺼져 있음: \(rules)", "Off: \(rules)") }
-    public static func addressTestOtherMethods(_ rules: String) -> String { t("다른 메서드만 받음: \(rules)", "Other methods only: \(rules)") }
-    public static var addressTestGraphQLLabel: String { t("GraphQL 이름", "GraphQL name") }
-    public static let addressTestGraphQLPlaceholder = "GetUser"
-    /// The rule takes only some names and the request's is not known.
-    public static func addressTestDependsOnGraphQL(_ rule: String, names: String) -> String {
-        t("\(rule)은 GraphQL 이름이 \(names)일 때만 받아요. 요청의 이름을 넣고 다시 시험해 주세요",
-          "\(rule) takes only the GraphQL names \(names). Enter the request’s name and test again")
-    }
-    public static func addressTestOtherGraphQL(_ rules: String) -> String { t("다른 GraphQL 이름만 받음: \(rules)", "Other GraphQL names only: \(rules)") }
-    public static func addressTestHidden(_ rules: String, by rule: String) -> String {
-        t("\(rule)에 가려짐: \(rules)", "Below \(rule), which takes it first: \(rules)")
     }
 }

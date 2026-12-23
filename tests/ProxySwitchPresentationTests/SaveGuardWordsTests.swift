@@ -116,29 +116,3 @@ extension PanelGuardTests {
         #expect(hidden?.contains("hidden") == true && hidden?.contains("left out") == false)
     }
 }
-
-extension AddressTestSentTests {
-    /// A forced answer has no target head: the names the rule takes out of
-    /// one do nothing and are not shown. Sent on, the same rule shows them.
-    @Test func aForcedAnswerShowsNoTargetHeadRemovals() throws {
-        func dropping(_ id: String, _ host: String, forced: Bool) -> Rule {
-            var rule = Rule(id: id, name: nil, enabled: true, match: .pattern(host, stripPath: false), target: .local(port: 3000))
-            rule.dropResponseHeaders = ["Content-Type", "Cache-Control"]
-            rule.dropResponseCookies = ["old"]
-            rule.responseCookies = ["beta=1; Path=/"]
-            if forced { rule.forcedStatus = 503 }
-            return rule
-        }
-        let status = ControllerStatus(power: .off, rules: [dropping("f", "forced.example.com", forced: true), dropping("n", "plain.example.com", forced: false)])
-        func adds(_ address: String) -> String? {
-            Language.$bound.withValue(.english) {
-                guard case .lines(let lines) = AddressTestShown.run(address, method: .GET, status: status) else { return nil }
-                return lines.adds
-            }
-        }
-        #expect(adds("https://forced.example.com/x") == "1 response cookie")
-        let sent = try #require(adds("https://plain.example.com/x"))
-        #expect(sent.contains("2 response headers removed"))
-        #expect(sent.contains("1 response cookie removed"))
-    }
-}

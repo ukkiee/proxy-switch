@@ -128,54 +128,7 @@ import Testing
         #expect(plain.newRulePattern == "api.example.com")
     }
 
-    // MARK: Import and address test
-
-    @Test func theAddressTestAsksForANameOnlyWhereTheAnswerHangsOnIt() throws {
-        let status = ControllerStatus(power: .off, rules: [named("user", ["GetUser"]), named("rest", nil),
-                                                           rule("web", "app.example.com", .local(port: 3000))])
-        func lines(_ url: String, _ method: RuleMethod = .POST, _ typed: String = "") throws -> AddressTestLines {
-            let shown = AddressTestShown.run(url, method: method, graphQL: typed, status: status)
-            guard case .lines(let lines) = shown else { throw AddressTestWordsTests.Mismatch(shown: shown) }
-            return lines
-        }
-        let url = "https://api.example.com/graphql"
-        try Language.$bound.withValue(.english) {
-            #expect(try !lines("https://app.example.com/", .POST, "GetUser").asksGraphQLName)
-            #expect(try !lines(url, .GET).asksGraphQLName)
-            let open = try lines(url)
-            #expect(open.asksGraphQLName && open.verdict == .dependsOnGraphQLName && open.passedOver == nil)
-            #expect(open.headline.contains("GetUser"))
-            let taken = try lines(url, .POST, " GetUser ")
-            #expect(taken.verdict == .taken && taken.headline.hasPrefix("Rule 1 (GetUser api.example.com/graphql) takes it"))
-            // The field stays, so another name can be tried.
-            #expect(taken.asksGraphQLName && taken.graphQLNameError == nil)
-            let other = try lines(url, .POST, "GetCart")
-            #expect(other.headline.hasPrefix("Rule 2"))
-            #expect(other.passedOver == "Other GraphQL names only: Rule 1 (GetUser api.example.com/graphql)")
-            let wrong = try lines(url, .POST, "Get-User")
-            #expect(wrong.verdict == .dependsOnGraphQLName && wrong.asksGraphQLName)
-            #expect(wrong.graphQLNameError == Copy.ruleProblem(.graphQLOperations(.notAllowed("Get-User"))))
-        }
-    }
-
-    /// The rule above takes it whatever its name is, so no name is asked for.
-    @Test func theAddressTestSaysARuleBelowTheOneForTheRestIsHidden() throws {
-        func lines(_ rules: [Rule]) throws -> AddressTestLines {
-            let shown = AddressTestShown.run("https://api.example.com/graphql", method: .POST, status: ControllerStatus(power: .off, rules: rules))
-            guard case .lines(let lines) = shown else { throw AddressTestWordsTests.Mismatch(shown: shown) }
-            return lines
-        }
-        let user = named("user", ["GetUser"]), rest = named("rest", nil)
-        for language in [Language.korean, .english] {
-            try Language.$bound.withValue(language) {
-                let hidden = try lines([rest, user])
-                #expect(hidden.verdict == .taken && !hidden.asksGraphQLName)
-                #expect(hidden.passedOver == language.text("1번 규칙(api.example.com/graphql)에 가려짐: 2번 규칙(GetUser api.example.com/graphql)",
-                                                           "Below Rule 1 (api.example.com/graphql), which takes it first: Rule 2 (GetUser api.example.com/graphql)"))
-                #expect(try lines([user, rest]).asksGraphQLName)
-            }
-        }
-    }
+    // MARK: Import
 
     @Test func aValueChangedElsewhereIsNamed() {
         for language in [Language.korean, .english] {

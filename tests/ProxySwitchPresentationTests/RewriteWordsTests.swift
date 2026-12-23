@@ -92,33 +92,6 @@ import Testing
         #expect(!note.contains("header"))
     }
 
-    /// The address test adds what the rule changes for this method: QUERY
-    /// sends the set body, GET keeps the browser's.
-    @Test func theAddressTestAddsTheRewritesForTheMethod() throws {
-        let status = ControllerStatus(power: .off, rules: [rewriting("w", target: .passthrough)])
-        func adds(_ method: RuleMethod) -> String? {
-            Language.$bound.withValue(.english) {
-                guard case .lines(let lines) = AddressTestShown.run("https://app.example.com/api", method: method, status: status) else { return nil }
-                return lines.adds
-            }
-        }
-        let headline = Language.$bound.withValue(.english) { () -> String? in
-            guard case .lines(let lines) = AddressTestShown.run("https://app.example.com/api", method: .QUERY, status: status) else { return nil }
-            return lines.headline
-        }
-        #expect(headline?.hasSuffix("takes it and sends it to the real server, changing what’s below on the way") == true)
-        #expect(adds(.QUERY) == "1 request header removed · 1 request cookie · 1 request cookie removed · request body replaced (7 bytes) · "
-            + "1 response header removed · 1 response cookie · 1 response cookie removed · response body replaced (14 bytes)")
-        var get = rewriting("g", target: .passthrough)
-        get.methods = [.GET, .POST]
-        let getStatus = ControllerStatus(power: .off, rules: [get])
-        let getAdds = Language.$bound.withValue(.english) { () -> String? in
-            guard case .lines(let lines) = AddressTestShown.run("https://app.example.com/api", method: .GET, status: getStatus) else { return nil }
-            return lines.adds
-        }
-        #expect(getAdds?.contains("request body") == false)
-    }
-
     /// The engine's own record, encoded as `/requests` serves it: the log
     /// row says what was done to the bodies, and nothing when the rule did nothing.
     @Test func theLogRowReadsTheEnginesBodyFields() throws {
