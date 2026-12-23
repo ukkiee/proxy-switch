@@ -26,6 +26,8 @@ public enum SyntaxColors {
         case .keyword: Pair(onDark: SRGB(hex: 0xF29BC8), onLight: SRGB(hex: 0x9B1C64))
         case .tag: Pair(onDark: SRGB(hex: 0xC4B5FF), onLight: SRGB(hex: 0x5B36B8))
         case .comment: Pair(onDark: SRGB(hex: 0xA9ACB4), onLight: SRGB(hex: 0x595C64))
+        case .variable: Pair(onDark: SRGB(hex: 0x7FDBCA), onLight: SRGB(hex: 0x00605A))
+        case .directive: Pair(onDark: SRGB(hex: 0xC4B5FF), onLight: SRGB(hex: 0x5B36B8))
         case .punctuation: Pair(onDark: SRGB(hex: 0xBFC3CC), onLight: SRGB(hex: 0x4A4E57))
         }
     }

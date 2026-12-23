@@ -9,7 +9,7 @@ import Testing
 /// other, and a body put back to the original takes the menu's type with it.
 @Suite struct BodyFormatTests {
     static let written: [(BodyFormat, String)] = [
-        (.json, "application/json"), (.text, "text/plain; charset=utf-8"), (.html, "text/html; charset=utf-8"),
+        (.json, "application/json"), (.graphQL, "application/json"), (.text, "text/plain; charset=utf-8"), (.html, "text/html; charset=utf-8"),
         (.xml, "application/xml"), (.javaScript, "text/javascript; charset=utf-8"), (.form, "application/x-www-form-urlencoded"),
     ]
 
@@ -55,7 +55,7 @@ import Testing
         var form = RuleForm.rewriting()
         form.setReplacesBody(true, side)
         #expect(form.bodyType(side) == .automatic)
-        #expect(BodyFormat.choices(side) == Self.written.map(\.0).filter { side == .request || $0 != .form })
+        #expect(BodyFormat.choices(side) == Self.written.map(\.0).filter { side == .request || ($0 != .form && $0 != .graphQL) })
         for (format, type) in Self.written where BodyFormat.choices(side).contains(format) {
             form.chooseBodyFormat(format, side)
             #expect(form.rewrite(side).headers.map(\.name) == ["Content-Type"])

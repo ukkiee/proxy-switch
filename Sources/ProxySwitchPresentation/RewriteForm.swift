@@ -56,12 +56,22 @@ public struct RewriteBody: Equatable, Sendable {
             guard !oldValue.sameBytes(as: text) else { return }
             fieldPieces = nil
             reading += 1
+            graphQL = nil
+            graphQLRefusal = nil
         }
     }
     /// An export left the request body's text out. Saved as left out while nothing is typed.
     public var textMissing = false
     /// Whether a form body is edited as rows (`MessageRewrite.settleBodyEditor`).
     var editsAsFields = false
+    /// The query and variables this very text is edited as; nil while it is
+    /// edited otherwise (`MessageRewrite.settleBodyEditor`). Kept rather than
+    /// read again, so what is typed in one of them never moves into the other.
+    public internal(set) var graphQL: GraphQLBody?
+    /// Why the menu's GraphQL was not chosen; until the text or the format changes.
+    public internal(set) var graphQLRefusal: GraphQLRefusal?
+    /// JSON was chosen in the menu, so the text stays whole though it reads as GraphQL.
+    var keepsJSONWhole = false
     /// See `MessageRewrite.setReplacesBody`.
     var typeAside: SetAsideType?
     /// The rows as edited, for this very text; nil until one is (`fields`).

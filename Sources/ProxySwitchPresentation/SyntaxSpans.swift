@@ -6,6 +6,8 @@ public struct SyntaxSpan: Equatable, Sendable {
         /// An object's key, an attribute's or a form field's name.
         case name
         case string, number, keyword, tag, comment, punctuation
+        /// GraphQL's "$name" and "@name".
+        case variable, directive
     }
 
     public let range: Range<Int>
@@ -30,6 +32,7 @@ public enum SyntaxSpans {
         var scan = Scan(units: units)
         switch syntax {
         case .json: scan.json(comments: jsonComments)
+        case .graphQL: scan.graphQL()
         case .text: break
         case .html: scan.markup(scripts: true)
         case .xml: scan.markup(scripts: false)
@@ -162,6 +165,86 @@ public enum SyntaxSpans {
                 default: at += 1
                 }
             }
+        }
+
+        /// A letter or "_" of a GraphQL name, or a digit past its first.
+        private static func isGraphQLName(_ unit: UInt16) -> Bool { isLetter(unit) || isDigit(unit) || unit == char("_") }
+
+        mutating func graphQL() {
+            let end = units.count
+            /// The open brackets, and whether each holds values: arguments,
+            /// a list or an input object, not a selection of fields.
+            var holdsValues: [Bool] = []
+            /// "..." came last: an "on" after it begins a type condition.
+            var afterSpread = false
+            while at < end {
+                let start = at
+                let unit = units[at]
+                if Self.isSpace(unit) {
+                    at += 1
+                    continue
+                }
+                let wasSpread = afterSpread
+                afterSpread = false
+                switch unit {
+                case Self.char("#"):
+                    skip(to: end) { !Self.isBreak($0) }
+                    add(.comment, from: start, isOpen: true)
+                case Self.char("\""):
+                    let closed = isAt(at, "\"\"\"") ? blockString(to: end) : quoted(to: end, escapes: true, spansLines: false)
+                    add(.string, from: start, isOpen: !closed)
+                case Self.char("$"), Self.char("@"):
+                    at += 1
+                    skip(to: end, while: Self.isGraphQLName)
+                    add(at == start + 1 ? .punctuation : unit == Self.char("$") ? .variable : .directive, from: start)
+                case _ where unit == Self.char("-") || Self.isDigit(unit):
+                    at += 1
+                    skip(to: end) { Self.isWord($0) || [Self.char("."), Self.char("+"), Self.char("-")].contains($0) }
+                    add(.number, from: start)
+                case Self.char("{"), Self.char("("), Self.char("["):
+                    at += 1
+                    holdsValues.append(unit != Self.char("{") || holdsValues.last == true)
+                    add(.punctuation, from: start)
+                case Self.char("}"), Self.char(")"), Self.char("]"):
+                    at += 1
+                    _ = holdsValues.popLast()
+                    add(.punctuation, from: start)
+                case Self.char(".") where isAt(at, "..."):
+                    at += 3
+                    afterSpread = true
+                    add(.punctuation, from: start)
+                case Self.char(":"), Self.char("="), Self.char("!"), Self.char("|"), Self.char("&"), Self.char(","):
+                    at += 1
+                    add(.punctuation, from: start)
+                case _ where Self.isGraphQLName(unit):
+                    skip(to: end, while: Self.isGraphQLName)
+                    // Anywhere else these words are fields and arguments.
+                    let isKeyword = switch word(start) {
+                    case "query", "mutation", "subscription", "fragment": holdsValues.isEmpty
+                    case "on": wasSpread || holdsValues.isEmpty
+                    case "true", "false", "null": holdsValues.last == true
+                    default: false
+                    }
+                    add(isKeyword ? .keyword : .name, from: start)
+                default: at += 1
+                }
+            }
+        }
+
+        /// Past a text in three quotes that starts here; false for one left open.
+        private mutating func blockString(to end: Int) -> Bool {
+            at += 3
+            while at < end {
+                if isAt(at, "\\\"\"\"") {
+                    at += 4
+                } else if isAt(at, "\"\"\"") {
+                    at += 3
+                    return true
+                } else {
+                    at += 1
+                }
+            }
+            return false
         }
 
         private func word(_ start: Int) -> String { String(decoding: units[start..<at], as: UTF16.self) }

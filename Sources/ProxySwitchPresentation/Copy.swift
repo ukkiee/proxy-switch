@@ -463,6 +463,31 @@ public enum Copy {
     static func elided(_ text: String) -> String {
         text.count > 40 ? text.prefix(24) + "…" + text.suffix(12) : text
     }
+    /// `elided` for a text that may hold anything: what breaks a line, turns
+    /// the writing or does not show is written as JSON escapes it. It goes by
+    /// scalars, since one character can be made of thousands.
+    static func elidedOnOneLine(_ text: String) -> String {
+        func cut(_ text: String) -> String {
+            let scalars = text.unicodeScalars
+            return scalars.count > 40 ? String(scalars.prefix(24)) + "…" + String(scalars.suffix(12)) : text
+        }
+        // Cut again after, as an escape is longer than what it stands for.
+        return cut(cut(text).unicodeScalars.map { scalar in
+            switch scalar {
+            case "\n": #"\n"#
+            case "\r": #"\r"#
+            case "\t": #"\t"#
+            // Joins the parts of an emoji.
+            case "\u{200D}": String(scalar)
+            default:
+                switch scalar.properties.generalCategory {
+                case .control, .format, .lineSeparator, .paragraphSeparator:
+                    String(scalar).utf16.map { #"\u"# + String(repeating: "0", count: 4 - String($0, radix: 16).count) + String($0, radix: 16) }.joined()
+                default: String(scalar)
+                }
+            }
+        }.joined())
+    }
     public static var keptFormReopen: String { t("다시 열기", "Reopen") }
     public static var keptFormDismiss: String { t("알림 지우기", "Dismiss") }
     public static var keptFormDismissHelp: String { t("알림과 함께 입력한 내용도 지워요", "Also discards what you typed") }
@@ -735,6 +760,7 @@ public enum Copy {
     public static func bodyFormat(_ format: BodyFormat) -> String {
         switch format {
         case .json: "JSON"
+        case .graphQL: "GraphQL"
         case .text: "Text"
         case .html: "HTML"
         case .xml: "XML"
@@ -792,6 +818,45 @@ public enum Copy {
     public static var formBodyAsText: String {
         t("항목이 \(RewriteBody.fieldLimit)개를 넘거나 본문이 너무 길면 글로 고쳐요",
           "Over \(RewriteBody.fieldLimit) fields, or too long a body, is edited as text")
+    }
+    public static var graphQLQuery: String { t("쿼리", "Query") }
+    public static var graphQLVariables: String { t("변수 (JSON)", "Variables (JSON)") }
+    /// The two areas as VoiceOver names them.
+    public static var graphQLQueryLabel: String { t("바꿀 요청 본문의 쿼리", "Replacement request body, query") }
+    public static var graphQLVariablesLabel: String { t("바꿀 요청 본문의 변수", "Replacement request body, variables") }
+    /// `jsonProblem`, for a body whose variables are the only part that can break it.
+    public static func variablesProblem(_ problem: JSONProblem, sentType: String) -> String {
+        guard problem != .sentAsText else { return jsonProblem(problem, sentType: sentType) }
+        return t("변수: ", "Variables: ") + jsonProblem(problem, sentType: sentType)
+    }
+    public static var variablesNoObject: String {
+        t("변수가 JSON 객체가 아니에요. { }로 감싼 값이어야 서버가 받아요", "The variables aren’t a JSON object. Servers take only a value in { }")
+    }
+    /// Variables that end before their text does: `{}, "operationName": "A"`.
+    public static var variablesBecomeKeys: String {
+        t("변수 칸에 쓴 글의 뒷부분이 변수가 아니라 본문의 다른 키로 들어가요. 변수만 { } 하나로 써 주세요",
+          "The end of this text goes into the body as other keys, not as variables. Keep to the variables, in one { }")
+    }
+    public static func strayOperationName(_ name: String) -> String {
+        let shown = elidedOnOneLine(name)
+        return t("본문의 operationName이 \(shown)인데, 쿼리에 그 이름의 operation이 없어요",
+                 "The body’s operationName is \(shown), but the query has no operation with that name")
+    }
+    /// Under a GraphQL body of a rule without GraphQL names.
+    public static var graphQLBodyTakesEveryRequest: String {
+        t("이 규칙이 본문을 바꾸는 요청은 모두 이 쿼리로 나가요. 패턴 옆 메뉴의 “\(graphQLMenuItem)”으로 좁힐 수 있어요",
+          "Every request whose body this rule replaces goes out with this query. Narrow it with “\(graphQLMenuItem)” in the menu by the pattern")
+    }
+    /// Why the menu's GraphQL left the body as it was.
+    public static func graphQLRefused(_ refusal: GraphQLRefusal) -> String {
+        let why = switch refusal {
+        case .unreadable: t("본문을 GraphQL이나 JSON으로 읽을 수 없어요.", "The body doesn’t read as GraphQL or JSON.")
+        case .noQuery: t("본문이 query 글을 담은 JSON 객체가 아니에요.", "The body isn’t a JSON object with a query text.")
+        case .repeatedKey: t("본문에 같은 키가 두 번 있거나, 읽을 수 없는 키가 있어요.", "The body has the same key twice, or a key that can’t be read.")
+        case .halfCharacter: t("query에 반쪽짜리 문자(\\ud800 같은 것)가 있어요.", "The query holds half a character, such as \\ud800.")
+        case .tooLong: t("본문이 너무 길어요.", "The body is too long.")
+        }
+        return t("GraphQL로 바꾸지 않고 그대로 뒀어요. ", "Left as it is, not as GraphQL. ") + why
     }
     public static var addFieldAtLimit: String {
         t("칸으로는 항목을 \(RewriteBody.fieldLimit)개까지 고쳐요. 더 넣으려면 크게 보기에서 글로 적어 주세요",

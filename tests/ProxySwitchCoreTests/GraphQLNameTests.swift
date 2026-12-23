@@ -34,6 +34,17 @@ import Testing
         #expect(GraphQLOperation.problem(Set(names)) == .tooMany)
     }
 
+    /// Every operation in order; nothing for a text that is no request document.
+    @Test func aDocumentsOperations() {
+        for (query, names) in [
+            ("query A { a } mutation { b } fragment F on U { c } subscription C { d }", ["A", nil, "C"]), ("fragment F on U { query }", []), ("{ ...F }", [nil]),
+            ("# query X { a }\n{ a(s: \"query Y { b }\") }", [nil]),
+        ] as [(String, [String?])] { #expect(GraphQLOperation.operations(inQuery: query) == names, "\(query)") }
+        for text in ["", "shoes", "신발", "query shoes", "query A {", "{}", "{ \"match\": {} }", "{ 1 }", "type A { a: Int }", "{ a } }", "# { a }"] {
+            #expect(GraphQLOperation.operations(inQuery: text) == nil, "\(text)")
+        }
+    }
+
     // MARK: Body
 
     @Test func operationNameWinsOverTheQuery() throws {

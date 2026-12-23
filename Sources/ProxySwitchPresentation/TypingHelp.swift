@@ -114,6 +114,10 @@ extension CodeText {
         case .json:
             if character == Self.unit("(") { return nil }
             return character == Self.doubleQuote ? character : Self.closer(of: character)
+        case .graphQL:
+            // The third quote in a row opens a text in three quotes.
+            if character == Self.doubleQuote { return holds("\"", at: offset - 1) ? nil : character }
+            return Self.closer(of: character)
         case .javaScript:
             return Self.isQuoteMark(character) ? character : Self.closer(of: character)
         case .html, .xml:
@@ -135,7 +139,7 @@ extension CodeText {
         case .json:
             guard character == Self.doubleQuote || Self.isCloser(character) || Self.closer(of: character) != nil else { return nil }
             if let code = readingComments() { return code.typing(character, over: selection, added) }
-        case .html, .xml, .javaScript: break
+        case .html, .xml, .javaScript, .graphQL: break
         }
         guard selection.isEmpty else { return wrapping(selection, in: character) }
         let caret = selection.lowerBound
@@ -162,7 +166,7 @@ extension CodeText {
     }
 
     private func isEscaped(_ offset: Int) -> Bool {
-        guard syntax == .json || syntax == .javaScript else { return false }
+        guard syntax == .json || syntax == .javaScript || syntax == .graphQL else { return false }
         return !units[..<offset].reversed().prefix { $0 == Self.unit("\\") }.count.isMultiple(of: 2)
     }
 

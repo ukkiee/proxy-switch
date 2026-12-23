@@ -91,8 +91,14 @@ public struct CodeText: Sendable {
         case .string, .comment: true
         // A JSON key.
         case .name: holds("\"", at: span.range.lowerBound)
-        case .number, .keyword, .tag, .punctuation: false
+        case .number, .keyword, .tag, .punctuation, .variable, .directive: false
         }
+    }
+
+    /// A comment that ends with its line.
+    private func isLineComment(_ span: SyntaxSpan) -> Bool {
+        let start = span.range.lowerBound
+        return syntax == .graphQL ? holds("#", at: start) : holds("/", at: start) && holds("/", at: start + 1)
     }
 
     /// The quoted text or comment that a character typed at `offset` would be part of.
@@ -122,10 +128,10 @@ public struct CodeText: Sendable {
     static func isCloser(_ unit: UInt16) -> Bool { [Self.unit("}"), Self.unit("]"), Self.unit(")")].contains(unit) }
 
     /// The part of the text around `offset` where brackets are code: all of
-    /// JSON and JavaScript, and a script's inside in HTML.
+    /// JSON, GraphQL and JavaScript, and a script's inside in HTML.
     func code(around offset: Int) -> Range<Int>? {
         switch syntax {
-        case .json, .javaScript: return 0..<units.count
+        case .json, .graphQL, .javaScript: return 0..<units.count
         case .html:
             let tags = tags()
             guard let index = tags.lastIndex(where: { $0.start < offset }), tags[index].opens, isNamed(tags[index], "script"),
@@ -166,7 +172,7 @@ public struct CodeText: Sendable {
     /// that cannot be told: a quote left open may hold the closing bracket.
     func lacksCloser(_ opener: Int, in code: Range<Int>) -> Bool {
         let leftOpen = spans.contains {
-            $0.isOpen && isQuote($0) && code.contains($0.range.lowerBound) && !(holds("/", at: $0.range.lowerBound) && holds("/", at: $0.range.lowerBound + 1))
+            $0.isOpen && isQuote($0) && code.contains($0.range.lowerBound) && !isLineComment($0)
         }
         guard !leftOpen else { return false }
         let (closer, open) = pairBrackets(in: code, closing: opener)
