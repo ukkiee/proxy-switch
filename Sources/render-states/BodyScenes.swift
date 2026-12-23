@@ -101,7 +101,7 @@ func bodyCases() -> [RenderCase] {
         RenderCase(name: "20e-body-xml", height: .underCap) { adding(.response, xml, .xml) },
         RenderCase(name: "20f-body-javascript", height: .underCap) { adding(.response, script, .javaScript) },
         // A form's fields: Korean, "&" and "=" as they are meant, a name twice, a name the column cuts.
-        RenderCase(name: "20g-body-form-fields", height: .underCap) { adding(.request, form, .form) },
+        RenderCase(name: "20g-body-form-fields", height: .atCap) { adding(.request, form, .form) },
         // A type the menu does not know shows as written.
         RenderCase(name: "20h-body-other-type", height: .underCap) {
             adding(.response, "a: 1\nb: 2", nil) { store in
@@ -112,9 +112,10 @@ func bodyCases() -> [RenderCase] {
         RenderCase(name: "20i-body-json-error", height: .underCap) { adding(.response, broken, nil) },
         RenderCase(name: "20j-body-json-error-chosen", height: .underCap) { adding(.response, #"{"name": "Test User", "tags": ["beta""#, .json) },
         // Past its tallest the area scrolls inside, and long lines wrap under one number.
-        RenderCase(name: "20k-body-long", height: .underCap) { adding(.response, long, nil) },
-        // Rows without a value field: the name takes the room.
-        RenderCase(name: "20l-rows-without-values", height: .underCap) {
+        RenderCase(name: "20k-body-long", height: .atCap) { adding(.response, long, nil) },
+        // Rows without a value field: the name takes the room. This many rows
+        // under the answer's own fill the panel, and the form scrolls.
+        RenderCase(name: "20l-rows-without-values", height: .atCap) {
             adding(.response, json, .json) { store in
                 store.form.response.headers += [RewriteRow(name: "Content-Security-Policy-Report-Only", action: .drop),
                                                 RewriteRow(name: "Strict-Transport-Security", value: "max-age=0")]

@@ -238,6 +238,7 @@ final class FakeServer: @unchecked Sendable {
     let channels: [Channel]
     let port: Int
     private let received = Mutex<[ReceivedRequest]>([])
+    private let accepted = Mutex(0)
     private let written = Mutex(0)
     fileprivate let streams = Mutex<[Channel]>([])
 
@@ -251,6 +252,7 @@ final class FakeServer: @unchecked Sendable {
         let channels = try await bindListeners(listen) {
             ServerBootstrap(group: group)
                 .childChannelInitializer { channel in
+                    box.withLock { $0?.accepted.withLock { $0 += 1 } }
                     do {
                         if let tls { try channel.pipeline.syncOperations.addHandler(NIOSSLServerHandler(context: tls)) }
                         try channel.pipeline.syncOperations.addHandler(FakeHandler(reply: reply, onRequest: { request in
@@ -276,6 +278,8 @@ final class FakeServer: @unchecked Sendable {
     }
 
     var requests: [ReceivedRequest] { received.withLock { $0 } }
+    /// Connections taken, whether or not a request came over them.
+    var connections: Int { accepted.withLock { $0 } }
 
     /// One event on every open `.pushedEvents` stream.
     func push(_ event: String) {

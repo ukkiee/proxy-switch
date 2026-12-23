@@ -108,10 +108,11 @@ import Testing
 
     @Test func aPassthroughLeavesXForwardedHeadersAsSent() throws {
         let rules = try book([patternRule("keep", "shop.example.com", .passthrough)])
-        guard case .passthrough(_, let headers, _) = rules.decide(try request("https://shop.example.com/app"), method: "GET", headers: []) else {
+        guard case .passthrough(let taken) = rules.decide(try request("https://shop.example.com/app"), method: "GET", headers: []) else {
             Issue.record("expected a passthrough")
             return
         }
+        let headers = taken.headers
         let carried = [HTTPHeaderField(name: "Host", value: "shop.example.com"), HTTPHeaderField(name: "X-Forwarded-For", value: "10.0.0.1")]
         #expect(headers.apply(to: carried) == carried)
     }

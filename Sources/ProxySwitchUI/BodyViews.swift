@@ -11,7 +11,7 @@ struct BodySection: View {
     let reveal: FormReveal
 
     /// Tall enough for a few lines, and short of taking the form over.
-    private static let heights: ClosedRange<CGFloat> = 80...220
+    private static let heights: ClosedRange<CGFloat> = 80...208
 
     var body: some View {
         let field = FormField.rewrite(.body, side)
@@ -25,7 +25,9 @@ struct BodySection: View {
                     BodySize(bytes: store.form.rewrite(side).body.bytes)
                 }
                 Spacer()
-                SegmentedSwitch(label: Copy.bodyChoiceLabel(side), options: [(false, Copy.bodyKeep), (true, Copy.bodyReplace)],
+                let direct = side == .response && store.form.answersDirectly
+                SegmentedSwitch(label: Copy.bodyChoiceLabel(side),
+                                options: [(false, direct ? Copy.bodyNone : Copy.bodyKeep), (true, direct ? Copy.bodyWrite : Copy.bodyReplace)],
                                 selection: Binding { store.form.rewrite(side).body.replaces } set: { store.setReplacesBody($0, side) })
             }
             if store.form.rewrite(side).body.replaces {
@@ -209,8 +211,10 @@ private struct BodyEditor: View {
                 editor(syntax, shown.problem, .filling)
             }
             if let problem = shown.problem {
-                WarningLine(graphQL == nil ? Copy.jsonProblem(problem, sentType: shown.sentType) : Copy.variablesProblem(problem, sentType: shown.sentType))
-                    .help(Copy.jsonProblemHelp(sentType: shown.sentType))
+                // A direct answer sends no request, so there is no type its body goes out in.
+                let sentType = side == .request && store.form.answersDirectly ? nil : shown.sentType
+                WarningLine(graphQL == nil ? Copy.jsonProblem(problem, sentType: sentType) : Copy.variablesProblem(problem, sentType: sentType))
+                    .help(sentType.map(Copy.jsonProblemHelp) ?? "")
             }
             if shown.faults.contains(.variablesNoObject) { WarningLine(Copy.variablesNoObject) }
             if shown.faults.contains(.variablesBecomeKeys) { WarningLine(Copy.variablesBecomeKeys) }
@@ -280,7 +284,7 @@ private struct BodyEditor: View {
     }
 
     private func editor(_ syntax: BodyFormat, _ problem: JSONProblem?, _ height: CodeEditor.Height) -> some View {
-        codeArea(.text, area(\.text), syntax, isAutomatic: store.form.bodyType(side) == .automatic, problem, height, Copy.bodyTextLabel(side), handle)
+        codeArea(.text, area(\.text), syntax, isAutomatic: store.form.bodyType(side) == .automatic, problem, height, Copy.bodyTextLabel(side, direct: store.form.answersDirectly), handle)
     }
 
     /// The two areas of a GraphQL body, each with its name over it. On the

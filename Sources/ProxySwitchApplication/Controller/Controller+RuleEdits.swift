@@ -31,22 +31,20 @@ extension Controller {
     }
 
     /// The panel's edit screen: the rule with this id becomes `edited`, in place.
-    /// `opened`: the rule as the screen read it. Its name, group, switch and
-    /// source, which the screen has no field for, stay as they are saved now.
+    /// `opened`: the rule as the screen read it. Its name, switch and source,
+    /// which the screen has no field for, stay as they are saved now.
     /// Everything else is one: when any of it changed since, nothing is saved
     /// (`ControlError.staleEdit`), as a rule made of both sides is one nobody
     /// has seen. `told` is the saved rule that refusal told of; while it is
     /// still that, the screen's rule goes over it whole. Any other is told
     /// too, the one `opened` included: the person decided over `told`.
     ///
-    /// A change of methods or GraphQL names is held to the same match judgment
-    /// as `update` (`RuleEdits.checkClash`); an edit that keeps both is not, as
-    /// the panel's "추가" is not. They count as changed against `opened` as
-    /// well as against the rule saved now, since `pxs` may have set the saved
-    /// one's to the form's meanwhile. A new pattern is
-    /// judged too when the group or the switch changed since: neither side saw
-    /// it beside the rules it now meets. A rule gone meanwhile is notFound,
-    /// never a new one.
+    /// A change of methods, GraphQL names or group is held to the same match
+    /// judgment as `update` (`RuleEdits.holdsToClash`); an edit that keeps all
+    /// three is not, as the panel's "추가" is not. They count as changed against
+    /// `opened` as well as against the rule saved now, since `pxs` may have set
+    /// the saved one's to the form's meanwhile. A rule gone meanwhile is
+    /// notFound, never a new one.
     public func replace(id: String, with edited: Rule, opened: Rule? = nil, told: Rule? = nil) async -> Result<Rule, ControlError> {
         await change {
             var rules = config.rules
@@ -55,18 +53,18 @@ extension Controller {
             }
             let now = rules[index]
             var rule = edited
-            var isMoved = false
+            var isSwitched = false
             if let opened {
                 let known = told ?? opened
                 guard now.isSameToEdit(as: known) else {
                     return .failure(ControlError(.ruleConflict, "the rule changed after the edit was opened", staleEdit: StaleEdit(opened: known, now: now)))
                 }
                 rule = edited.savedOver(now)
-                isMoved = now.group != opened.group || now.enabled != opened.enabled
+                isSwitched = now.enabled != opened.enabled
             }
             let before = [now] + (opened.map { [$0] } ?? [])
             rules[index] = rule
-            if before.contains(where: { $0.methods != rule.methods || $0.graphQLOperations != rule.graphQLOperations || (isMoved && $0.match != rule.match) }) {
+            if RuleEdits.holdsToClash(rule, from: before, isSwitched: isSwitched) {
                 do throws(ControlError) { try RuleEdits.checkClash(rule, in: rules) } catch { return .failure(error) }
             }
             if case .failure(let error) = await commit(config.replacing(rules: rules), save: true) { return .failure(error) }
@@ -113,6 +111,7 @@ extension Controller {
         var check: ((Rule, [Rule]) throws(ControlError) -> Void)?
         if change.methods != nil || change.graphQLOperations != nil { check = { rule, rules throws(ControlError) in try RuleEdits.checkClash(rule, in: rules) } }
         return await editRule(reference, check: check) { rule throws(ControlError) in
+            let before = rule
             if let target = change.target { rule.target = try RuleEdits.target(target) }
             if let name = change.name { rule.name = name }
             if let note = change.note { rule.note = RuleBook.normalizedNote(note) }
@@ -145,6 +144,13 @@ extension Controller {
             if let names = change.dropResponseCookies { rule.dropResponseCookies = names }
             if let body = change.replaceRequestBody { rule.replaceRequestBody = body.map { RequestBodySetting(text: $0) } }
             if let body = change.replaceResponseBody { rule.replaceResponseBody = body }
+            // Core's refusal names only its reason; this says what else to give.
+            let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
+            if problems.contains(where: { $0.reason == .responseOptionsOnPassthrough }) {
+                let given = (change.cors == true, change.cacheOff == true, change.keepResponseAddresses == true)
+                throw ControlError(.invalidRule, RuleEdits.passthroughOptionsRefused(rule, before: before, given: given, clearsStatus: change.forcedStatus == .some(nil)),
+                                   detail: Self.reasons(problems))
+            }
         }
     }
 
@@ -155,7 +161,13 @@ extension Controller {
         await switchGroup(name) { rules throws(RuleGroups.SwitchError) in try RuleGroups.use(name, in: rules) }
     }
 
-    /// `pxs group off`: the group's rules off; every other rule as it is.
+    /// The panel's group menu: the group's rules on; every other rule as it is.
+    public func groupOn(_ name: String) async -> Result<RuleGroups.Group, ControlError> {
+        await switchGroup(name) { rules throws(RuleGroups.SwitchError) in try RuleGroups.turnOn(name, in: rules) }
+    }
+
+    /// `pxs group off` and the panel's group menu: the group's rules off; every
+    /// other rule as it is.
     public func groupOff(_ name: String) async -> Result<RuleGroups.Group, ControlError> {
         await switchGroup(name) { rules throws(RuleGroups.SwitchError) in try RuleGroups.off(name, in: rules) }
     }

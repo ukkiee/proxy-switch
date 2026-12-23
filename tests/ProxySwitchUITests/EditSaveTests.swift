@@ -87,7 +87,7 @@ extension FormSave {
     func theRefusalTakesTheWordsOfTheClashLeft(_ otherGroup: Bool) {
         let original = onAPI("r", [.GET], group: otherGroup ? "a" : nil)
         let writes = onAPI("w", [.POST], group: otherGroup ? "b" : nil)
-        for (language, groupWord) in [(Language.korean, "묶음"), (.english, "group")] {
+        for (language, groupWord) in [(Language.korean, "그룹"), (.english, "group")] {
             let store = PanelStore(situation: AppSituation(status: ControllerStatus(power: .off, rules: [original, writes]), certificate: nil))
             store.form = RuleForm(duplicating: original)
             store.form.methods = [.POST]

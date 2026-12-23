@@ -363,8 +363,8 @@ final class AppModel: PanelActions {
         }
     }
 
-    func useGroup(_ name: String) {
-        switchGroup { await $0.useGroup(name) }
+    func turnGroupOn(_ name: String) {
+        switchGroup { await $0.groupOn(name) }
     }
 
     func turnGroupOff(_ name: String) {

@@ -23,7 +23,7 @@ extension Rule {
     /// no field for and no other value depends on stays as it is there.
     func savedOver(_ saved: Rule) -> Rule {
         var rule = self
-        (rule.id, rule.name, rule.enabled, rule.source, rule.group) = (saved.id, saved.name, saved.enabled, saved.source, saved.group)
+        (rule.id, rule.name, rule.enabled, rule.source) = (saved.id, saved.name, saved.enabled, saved.source)
         return rule
     }
 

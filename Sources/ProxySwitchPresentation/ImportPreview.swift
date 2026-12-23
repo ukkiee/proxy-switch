@@ -80,8 +80,8 @@ public struct ImportPreview: Equatable, Sendable {
         if scope.cors { options.append(Copy.importAllowsCors) }
         if scope.cacheOff { options.append(Copy.importDisablesCache) }
         if scope.keepResponseAddresses { options.append(Copy.importKeepsResponseAddresses) }
-        if let delay = scope.delayMilliseconds { options.append(Copy.importDelays(delay)) }
         if let status = scope.forcedStatus { options.append(Copy.importForcesStatus(status)) }
+        if let delay = scope.delayMilliseconds { options.append(Copy.importDelays(delay)) }
         if let bytes = scope.forcedBodyBytes { options.append(Copy.importSetsBody(bytes)) }
         if !scope.dropHeaderNames.isEmpty { options.append(Copy.importDropsHeaders(scope.dropHeaderNames)) }
         if !rule.cookies.isEmpty {

@@ -22,9 +22,9 @@ public struct AddressTest: Equatable, Sendable {
     /// Every rule whose pattern or regex matches the URL but that did not take
     /// the request, top to bottom.
     public let passedOver: [PassedOver]
-    /// Who answers when a forward rule takes it (`Forwarding.answer`), by the
-    /// page that asks; nil for any other decision. The two differ only for a
-    /// preflight to a rule with CORS.
+    /// Who answers when a forward rule, or a passthrough rule with a forced
+    /// status, takes it (`Forwarding.answer`), by the page that asks; nil for
+    /// any other decision. The two differ only for a preflight to a rule with CORS.
     public let answers: Answers?
 
     public struct Answers: Equatable, Sendable {
@@ -62,8 +62,8 @@ public struct AddressTest: Equatable, Sendable {
     public var rule: RuleRef? {
         switch decision {
         case .noMatch: nil
-        case .passthrough(let ref, _, _), .undecidable(let ref, _), .needsGraphQLName(let ref): ref
-        case .forward(let forwarding): forwarding.rule
+        case .undecidable(let ref, _), .needsGraphQLName(let ref): ref
+        case .forward(let forwarding), .passthrough(let forwarding): forwarding.rule
         }
     }
 
@@ -77,8 +77,11 @@ public struct AddressTest: Equatable, Sendable {
         case .notRouted, .noRule: return url.matchText
         case .taken: break
         }
-        guard case .forward(let forwarding) = decision else { return url.matchText }
-        return forwarding.forcedStatus == nil ? forwarding.destination.url : nil
+        switch decision {
+        case .forward(let forwarding): return forwarding.forcedStatus == nil ? forwarding.destination.url : nil
+        case .passthrough(let forwarding): return forwarding.forcedStatus == nil ? url.matchText : nil
+        case .noMatch, .undecidable, .needsGraphQLName: return url.matchText
+        }
     }
 
     /// The method of the request that leaves: OPTIONS for a preflight.
@@ -95,8 +98,7 @@ public struct AddressTest: Equatable, Sendable {
     public var sentRequest: HeaderPlan? {
         guard verdict == .taken, sentTo != nil else { return nil }
         switch decision {
-        case .forward(let forwarding): return forwarding.headers
-        case .passthrough(_, let plan, _): return plan
+        case .forward(let forwarding), .passthrough(let forwarding): return forwarding.headers
         case .noMatch, .undecidable, .needsGraphQLName: return nil
         }
     }
@@ -110,8 +112,7 @@ public struct AddressTest: Equatable, Sendable {
     public var responsePlan: ResponsePlan? {
         guard verdict == .taken else { return nil }
         switch decision {
-        case .forward(let forwarding): return forwarding.response
-        case .passthrough(_, _, let response): return response
+        case .forward(let forwarding), .passthrough(let forwarding): return forwarding.response
         case .noMatch, .undecidable, .needsGraphQLName: return nil
         }
     }
@@ -193,8 +194,8 @@ extension RuleBook {
         let name = Self.matchingName(asked, url: url, method: sent, headers: headers)
         let chosen: RuleRef? = switch decision {
         case .noMatch: nil
-        case .passthrough(let ref, _, _), .undecidable(let ref, _), .needsGraphQLName(let ref): ref
-        case .forward(let forwarding): forwarding.rule
+        case .undecidable(let ref, _), .needsGraphQLName(let ref): ref
+        case .forward(let forwarding), .passthrough(let forwarding): forwarding.rule
         }
         var isOpen = false
         if case .needsGraphQLName = decision { isOpen = true }
@@ -222,7 +223,12 @@ extension RuleBook {
             passedOver.append(AddressTest.PassedOver(rule: ref, reason: reason))
         }
         var answers: AddressTest.Answers?
-        if case .forward(let forwarding) = decision {
+        let answering: Forwarding? = switch decision {
+        case .forward(let forwarding): forwarding
+        case .passthrough(let forwarding): forwarding.forcedStatus == nil ? nil : forwarding
+        case .noMatch, .undecidable, .needsGraphQLName: nil
+        }
+        if let forwarding = answering {
             // localhost is always an allowed origin; no Origin at all is judged
             // as one that is not allowed.
             let allowed = headers + [HTTPHeaderField(name: "Origin", value: "http://localhost")]

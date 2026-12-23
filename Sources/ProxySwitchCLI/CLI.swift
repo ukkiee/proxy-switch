@@ -162,10 +162,11 @@ public enum CLIParser {
            pxs ports [--all]
            pxs test <url> [--method M] [--graphql NAME] [--preflight] [--config <project rules file>]
     import only previews without --yes. every command takes --json. target: <port> | localhost:<port> | http(s)://origin | passthrough
-    --cors answers CORS for pages on the rule hosts and localhost; --cors, --cache-off, --keep-addresses, --delay and --status need a non-passthrough target
+    --cors answers CORS for pages on the rule hosts and localhost; --cache-off and --keep-addresses need a non-passthrough target,
+    and on a passthrough rule --cors needs --status (with --no-status, add --no-cors)
     a non-passthrough rule points a Location naming its target back at the rule host and fixes cookies the browser would drop;
     --keep-addresses leaves both as the target sent them. a cookie set this way stays on the site after the rule is off
-    --delay waits MS milliseconds (1-\(RuleBook.delayLimitMilliseconds)) before the target is asked; --status answers CODE with no body and never asks the target
+    --delay waits MS milliseconds (1-\(RuleBook.delayLimitMilliseconds)) before the target (a passthrough rule's real server) is asked; --status answers CODE with no body and never asks the target
     --status takes \(CLIParser.forcedStatusGrammar); with --cors a preflight from a rule-host or localhost page is still answered 204 at once,
     without it the preflight gets the --status too and the browser sends nothing after it
     --response-body answers the --status with this UTF-8 text (up to \(RuleBook.forcedBodyLimit) bytes, not with \(CLIParser.bodilessStatuses));
@@ -926,16 +927,17 @@ public enum PXSCLI {
                     return "goes to " + (sentTo ?? "")
                 }
             }
-            let adds = testAdds(answer, rule: rule, sentMethod: answer["sentMethod"]?.string)
-            if answer["kind"]?.string == "passthrough" {
-                lines.append((adds.isEmpty ? "  goes to its own host unchanged: " : "  goes to its own host: ") + (sentTo ?? url))
-            } else if let preflight = answer["preflight"], preflight != .null {
+            // The proxy's own 204 does not wait, so the delay is said of the page that does.
+            let answersAtOnce = answer["preflight"]?["ruleHostPage"]?["by"]?.string == "proxy"
+            let adds = testAdds(answer, rule: rule, sentMethod: answer["sentMethod"]?.string, waits: !answersAtOnce)
+            if let preflight = answer["preflight"], preflight != .null {
                 let ruleHost = preflight["ruleHostPage"], other = preflight["otherPage"]
                 if ruleHost == other {
                     lines.append("  " + reply(other))
                 } else {
                     lines.append("  from a page on a rule host or localhost: " + reply(ruleHost))
-                    lines.append("  from a page anywhere else: " + reply(other))
+                    let waits = answer["delayMilliseconds"]?.int.map { "; waits \($0)ms first" } ?? ""
+                    lines.append("  from a page anywhere else: " + reply(other) + waits)
                 }
                 // Forced even for a rule-host page: the rule has no CORS, so the answer lacks
                 // Access-Control-Allow-Origin and the preflight fails. A same-origin page sends
@@ -945,6 +947,8 @@ public enum PXSCLI {
                 }
             } else if let status = answer["forcedStatus"]?.int {
                 lines.append("  " + reply(.object(["by": .string("forced"), "status": .int(status)])))
+            } else if answer["kind"]?.string == "passthrough" {
+                lines.append((adds.isEmpty ? "  goes to its own host unchanged: " : "  goes to its own host: ") + (sentTo ?? url))
             } else {
                 lines.append("  goes to " + (sentTo ?? ""))
             }
@@ -986,7 +990,8 @@ public enum PXSCLI {
     /// test's `answer`; names and sizes only, never a request value.
     /// `sentMethod`: the method of the request that reaches a server, nil
     /// when none does, so a body the rule would replace is not called kept.
-    static func testAdds(_ answer: JSONValue, rule: JSONValue?, sentMethod: String?) -> [String] {
+    /// `waits`: the rule's delay is before every answer.
+    static func testAdds(_ answer: JSONValue, rule: JSONValue?, sentMethod: String?, waits: Bool) -> [String] {
         let names = { (key: String) in (answer[key]?.array ?? []).compactMap(\.string) }
         var adds: [String] = []
         if !names("requestHeaderNames").isEmpty { adds.append("request headers " + names("requestHeaderNames").joined(separator: ", ") + " (values hidden)") }
@@ -1012,7 +1017,7 @@ public enum PXSCLI {
         if !names("dropResponseCookieNames").isEmpty { adds.append("drops response cookies " + names("dropResponseCookieNames").joined(separator: ", ")) }
         if let bytes = answer["responseBodyBytes"]?.int { adds.append("response body replaced with \(bytes) bytes") }
         if answer["keepsResponseAddresses"]?.bool == true { adds.append("keeps response addresses") }
-        if let delay = answer["delayMilliseconds"]?.int { adds.append("waits \(delay)ms") }
+        if waits, let delay = answer["delayMilliseconds"]?.int { adds.append("waits \(delay)ms") }
         return adds
     }
 

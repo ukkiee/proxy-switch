@@ -53,7 +53,7 @@ Pick GraphQL as the request body's format to edit its query and variables separa
 
 ![GraphQL request body](docs/images/graphql.png)
 
-Under Advanced, "Allow CORS" adds CORS headers to responses so the browser doesn't block requests from pages on another origin. It allows only requests from the sites in your rules and from localhost. Turn on "Disable caching" when your changes don't show up. It can't clear files the browser saved before you turned it on, so hard-reload once. Neither option applies to rules set to "Original".
+Under Advanced, "Allow CORS" adds CORS headers to responses so the browser doesn't block requests from pages on another origin. It allows only requests from localhost and from sites whose rules go through the proxy. Turn on "Disable caching" when your changes don't show up. It can't clear files the browser saved before you turned it on, so hard-reload once. On a rule set to "Original", disabling caching isn't available, and "Allow CORS" is offered only with a rule response, so the live server's signed-in data is never opened to other origins.
 
 Rules that send to another server point redirects aimed at the target back to your site, and fix cookies the browser would otherwise drop. A cookie set this way stays on the site after you turn the rule off, and can replace the live site's cookie of the same name. To leave addresses as the target sent them, add `--keep-addresses` with `pxs`.
 
@@ -80,9 +80,13 @@ pxs off                       # turn off
 
 `pxs map` and `pxs rules set` take `--cors` and `--cache-off` for the same two options, and `--response-header K=V` (repeat it for more) to add or replace a response header. In the panel, response headers are set on the Response tab of "Modify request and response", and they work on "Original" rules too.
 
-They also take `--delay MS` (up to 60000) to wait before asking the target, and `--status CODE` to answer with that status and an empty body without asking the target. Use them to try out a slow or failing server. Neither applies to "Original" rules.
+They also take `--delay MS` (up to 60000) to wait before asking the target, and `--status CODE` to answer with that status and an empty body without asking the target. Use them to try out a slow or failing server. Both work on "Original" rules too: with `--status` the live server is never contacted, and `--cors` is accepted there only together with `--status`.
 
-To answer with a body too, add `--response-body TEXT` or `--response-body-file PATH` (UTF-8, up to 64 KB). A JSON object or array goes out as `application/json` and anything else as plain text, unless you set `--response-header Content-Type=…`. `pxs rules set --no-response-body` removes the body, and `--no-status` removes both. The bodies of all your rules can add up to 256 KB.
+In the panel, open the Response tab of "Modify request and response". Set "Source" to "This rule" to answer without asking the server, then enter the status code and, under Body, choose "Write" to send one. "Delay" (milliseconds, blank for none) works with either choice. A page on another origin can read a rule response only with "Allow CORS" on, under Advanced.
+
+**Before going back to 3.11.0 or older:** delete any "Original" rule that has a delay or a rule response. Those versions may treat a settings file holding one as broken, move it aside and start with no rules.
+
+To answer with a body too, add `--response-body TEXT` or `--response-body-file PATH` (UTF-8, up to 64 KB). A JSON object or array goes out as `application/json` and anything else as plain text, unless you set `--response-header Content-Type=…`. `pxs rules set --no-response-body` removes the body, and `--no-status` removes both. On an "Original" rule with CORS on, use `--no-status --no-cors`. The bodies of all your rules can add up to 256 KB.
 
 To apply a rule to some methods only, add `--method` (repeat it or join with commas). Requests with other methods go on to the next rule, so one path can have a rule for reads and another for writes. A browser's CORS preflight follows the rule of the method it asks about. Two rules on the same pattern must not share a method, unless GraphQL names tell them apart (below). `pxs rules set --no-method` applies the rule to every method again.
 
@@ -124,7 +128,7 @@ pxs map account.example.com/api/me passthrough --replace-response-body '{"plan":
 pxs map app.example.com passthrough --response-cookie 'beta=1; Path=/'                         # turn a feature flag on
 ```
 
-The panel edits all of these under "Modify request and response": a header is set or removed, a cookie set or removed (a response cookie's value takes its attributes, such as `on; Path=/; Max-Age=3600`), and a body is kept or replaced whole, saved exactly as typed. Pick the body's format (JSON, Text, HTML, XML, JavaScript, and GraphQL and x-www-form-urlencoded for requests) and the Content-Type header follows; "Auto" sends it as JSON or plain text by what is in it. A GraphQL body is edited as a query and its variables. Every request whose body the rule replaces (POST, PUT, PATCH or QUERY) goes out with that query, whatever operation it had, so narrow the rule with GraphQL names if it should take only some. JSON can be formatted, and a broken line is marked without stopping the save. Brackets, quotes and tags close themselves as you type, and new lines are indented. The Content-Type you pick for a request goes on every method the rule matches, so narrow the methods if the rule also catches a DELETE with a body. `pxs rules set` removes each with its `--no-` option, such as `--no-cookies` or `--no-replace-request-body`. A forced status, a forced body, a delay, kept addresses, a name and a group are set only with `pxs`.
+The panel edits all of these under "Modify request and response": a header is set or removed, a cookie set or removed (a response cookie's value takes its attributes, such as `on; Path=/; Max-Age=3600`), and a body is kept or replaced whole, saved exactly as typed. Pick the body's format (JSON, Text, HTML, XML, JavaScript, and GraphQL and x-www-form-urlencoded for requests) and the Content-Type header follows; "Auto" sends it as JSON or plain text by what is in it. A GraphQL body is edited as a query and its variables. Every request whose body the rule replaces (POST, PUT, PATCH or QUERY) goes out with that query, whatever operation it had, so narrow the rule with GraphQL names if it should take only some. JSON can be formatted, and a broken line is marked without stopping the save. Brackets, quotes and tags close themselves as you type, and new lines are indented. The Content-Type you pick for a request goes on every method the rule matches, so narrow the methods if the rule also catches a DELETE with a body. `pxs rules set` removes each with its `--no-` option, such as `--no-cookies` or `--no-replace-request-body`. A group is set under "Advanced" on the add and edit screens. Kept addresses and a name are set only with `pxs`.
 
 ```sh
 pxs ports                                   # ports your dev servers are listening on
@@ -135,7 +139,7 @@ pxs log clear                               # clear the recent requests
 pxs test https://app.example.com/api/users  # which rule takes this request, and where it goes
 ```
 
-`pxs group use` leaves rules in no group alone, and once you have groups the panel shows a menu to switch between them. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
+`pxs group use` leaves rules in no group alone. Once you have groups the panel shows a group menu at the bottom; unlike `use`, picking a group there turns only that group on or off. When rules for one address are on in two groups, the one higher in the list takes the request. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
 
 `pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or GraphQL names, or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. When the answer depends on the GraphQL name it says so and exits 54; give the name with `--graphql NAME`. Settings in the panel has the same test.
 

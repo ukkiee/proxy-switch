@@ -86,7 +86,6 @@ extension CLIRunTests {
         ["rules", "set", "p1", "--no-status", "--response-body", "x"],
         ["rules", "set", "p1", "--status", "204"],
         ["rules", "set", "p1", "--response-body", ""],
-        ["rules", "set", "p1", "--target", "passthrough"],
     ])
     func aBodyCoreRefusesLeavesTheRuleAsItWas(_ arguments: [String]) async throws {
         let rig = Rig(rules: [bodied(), localRule("plain", "web.example.com")])

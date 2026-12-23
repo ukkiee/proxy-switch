@@ -482,12 +482,16 @@ public struct ControlService: Sendable {
                 "forcedStatus": taken ? forwarding.forcedStatus.map(JSONValue.int) ?? .null : .null,
                 "forcedBodyBytes": taken ? forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null : .null,
             ].merging(rewriteJSON(test, forwarding.response)) { first, _ in first })
-        case .passthrough(_, _, let response):
+        case .passthrough(let forwarding):
             answer = .object([
                 "kind": .string("passthrough"),
                 "requestHeaderNames": .array((test.sentRequest?.set ?? []).map { .string($0.name) }),
-                "responseHeaderNames": .array(taken ? response.set.map { .string($0.name) } : []),
-            ].merging(rewriteJSON(test, response)) { first, _ in first })
+                "cors": .bool(taken && forwarding.response.cors != nil),
+                "responseHeaderNames": .array(taken ? forwarding.response.set.map { .string($0.name) } : []),
+                "delayMilliseconds": taken ? forwarding.delayMilliseconds.map(JSONValue.int) ?? .null : .null,
+                "forcedStatus": taken ? forwarding.forcedStatus.map(JSONValue.int) ?? .null : .null,
+                "forcedBodyBytes": taken ? forwarding.forcedBody.map { .int($0.utf8.count) } ?? .null : .null,
+            ].merging(rewriteJSON(test, forwarding.response)) { first, _ in first })
         case .noMatch, .undecidable, .needsGraphQLName:
             break
         }

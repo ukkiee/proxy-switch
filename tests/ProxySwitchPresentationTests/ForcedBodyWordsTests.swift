@@ -4,7 +4,7 @@ import ProxySwitchCore
 import ProxySwitchPresentation
 import Testing
 
-/// The panel has no field for a forced body: it says one is there and keeps it.
+/// A forced body in the panel: the response editor's body while the answer is set here.
 @Suite struct ForcedBodyWordsTests {
     let rule = Rule(id: "api", match: .pattern("api.example.com", stripPath: false), target: .local(port: 3000),
                     forcedStatus: 503, forcedBody: #"{"error":"maintenance"}"#)
@@ -17,24 +17,18 @@ import Testing
         #expect(saved.forcedStatus == 503)
     }
 
-    // The saved rule starts from the opened one, so a body left behind on a
-    // passthrough would be refused by Core and the switch could not be saved.
-    @Test func aPassthroughSavesWithoutTheBody() throws {
+    @Test func aPassthroughSavesTheBodyToo() throws {
         var form = RuleForm(rule: rule)
         form.targetMode = .passthrough
         let saved = try RuleFormCheck.check(form, id: rule.id, source: .app, others: []).get()
-        #expect(saved.forcedBody == nil)
-        #expect(saved.forcedStatus == nil)
+        #expect(saved.forcedBody == rule.forcedBody)
+        #expect(saved.forcedStatus == 503)
     }
 
-    @Test func theSetWithPxsLineNamesTheBodyAndItsSize() {
+    @Test func aBodySizeReadsInItsUnit() {
         Language.$bound.withValue(.english) {
-            #expect(RuleForm(rule: rule).setWithPxsNote == "Set with pxs: forced 503, body (23 bytes)")
             #expect(Copy.bodySize(RuleBook.forcedBodyLimit) == "64KB")
             #expect(Copy.bodySize(1536) == "1.5KB")
-        }
-        Language.$bound.withValue(.korean) {
-            #expect(RuleForm(rule: rule).setWithPxsNote == "pxs 로 설정: 503 응답 강제, 응답 본문 23바이트")
         }
     }
 

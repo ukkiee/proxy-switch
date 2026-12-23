@@ -6,13 +6,16 @@ import ProxySwitchPresentation
 
 /// The panel's measures.
 public enum PanelLook {
-    public static let width: CGFloat = 380
+    public static let width: CGFloat = 420
     /// The tallest the surface grows; a screen whose content is taller
     /// scrolls in its middle. The rule form with every advanced field open
     /// fits under it (render-states checks). Below a short menu bar's screen
     /// the cap is the room there is (`PanelController`).
     public static let maxHeight: CGFloat = 720
+    /// Above the header and, with the engine's pages, the pages' own measure.
     public static let padding = CGFloat(SurfaceLook.padding)
+    /// Left and right of every part of a screen.
+    public static let horizontalPadding: CGFloat = 20
     public static let cornerRadius = CGFloat(SurfaceLook.cornerRadius)
     public static let innerCornerRadius = CGFloat(SurfaceLook.innerCornerRadius)
     public static let openDuration: TimeInterval = 0.2
@@ -33,8 +36,9 @@ public enum PanelLook {
     public static let ruleListMaxRows = 7
     /// Notices above the rule list scroll past this, so the list keeps room.
     public static let noticesMaxHeight: CGFloat = 150
-    /// A longer group name is cut in the row, so the pattern keeps its room.
-    public static let groupBadgeMaxWidth: CGFloat = 90
+    /// The row's whole group label, past which the name is cut, so the pattern
+    /// keeps its room.
+    public static let groupBadgeMaxWidth: CGFloat = 110
     /// The bottom bar's group menu, its summary cut past this.
     public static let groupMenuMaxWidth: CGFloat = 150
     /// The leading column of the main screen: each notice line's icon is
@@ -236,8 +240,6 @@ public struct PanelSurfaceModifier: ViewModifier {
 struct ScreenFrame<Top: View, Middle: View, Bottom: View>: View {
     var scrolls = true
     @Environment(\.screenOverflows) private var overflows
-    @State private var edges = ScrollEdges()
-    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
     @ViewBuilder var top: Top
     @ViewBuilder var middle: Middle
     @ViewBuilder var bottom: Bottom
@@ -245,7 +247,7 @@ struct ScreenFrame<Top: View, Middle: View, Bottom: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             top
-                .padding(.horizontal, PanelLook.padding)
+                .padding(.horizontal, PanelLook.horizontalPadding)
                 .padding(.top, PanelLook.padding)
                 .padding(.bottom, 10)
             Group {
@@ -253,35 +255,24 @@ struct ScreenFrame<Top: View, Middle: View, Bottom: View>: View {
                     ScrollView {
                         middle
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, PanelLook.padding)
+                            .padding(.horizontal, PanelLook.horizontalPadding)
                             .padding(.bottom, 12)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     // While the surface eases to a taller fit the content is
                     // briefly taller than it; that is not a reason to scroll.
                     .scrollDisabled(!overflows)
-                    // A legacy scroller takes its width from the content, so
-                    // the fields would narrow and rewrap the moment the screen
-                    // overflows. There the faded edges alone show there is more.
-                    .scrollIndicators(overflows && scrollerStyle == .overlay ? .automatic : .never)
-                    .onScrollGeometryChange(for: ScrollEdges.self, of: ScrollEdges.init) { _, now in edges = now }
-                    .mask {
-                        EdgeFade(top: overflows && edges.scrolledDown, bottom: overflows && !edges.atBottom)
-                            .animation(.easeOut(duration: 0.15), value: edges)
-                    }
-                    .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
-                        scrollerStyle = NSScroller.preferredScrollerStyle
-                    }
+                    .panelScroll(overflows: overflows)
                 } else {
                     middle
-                        .padding(.horizontal, PanelLook.padding)
+                        .padding(.horizontal, PanelLook.horizontalPadding)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if Bottom.self != EmptyView.self {
                 Divider().opacity(0.6)
                 bottom
-                    .padding(.horizontal, PanelLook.padding)
+                    .padding(.horizontal, PanelLook.horizontalPadding)
                     .padding(.vertical, 7)
             }
         }
@@ -289,17 +280,47 @@ struct ScreenFrame<Top: View, Middle: View, Bottom: View>: View {
     }
 }
 
-/// Where a screen's scrolled middle is. The defaults are the unscrolled
+/// Every scrolling area of the panel: the scroller shows only where it floats
+/// over the content, and content cut off above or below fades at that edge. A
+/// legacy scroller takes its width from the content, so what is in the area
+/// would narrow and rewrap the moment it overflows.
+private struct PanelScroll: ViewModifier {
+    let overflows: Bool
+    @State private var edges = ScrollEdges()
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
+
+    func body(content: Content) -> some View {
+        content
+            .scrollIndicators(overflows && scrollerStyle == .overlay ? .automatic : .never)
+            .onScrollGeometryChange(for: ScrollEdges.self, of: ScrollEdges.init) { _, now in edges = now }
+            .mask {
+                EdgeFade(top: overflows && edges.scrolledDown, bottom: overflows && !edges.atBottom)
+                    .animation(.easeOut(duration: 0.15), value: edges)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+                scrollerStyle = NSScroller.preferredScrollerStyle
+            }
+    }
+}
+
+private extension View {
+    func panelScroll(overflows: Bool) -> some View { modifier(PanelScroll(overflows: overflows)) }
+}
+
+/// Where a panel's scrolling area is. The defaults are the unscrolled
 /// start, which is where a screen opens before any scroll is reported.
 private struct ScrollEdges: Equatable {
     var scrolledDown = false
     var atBottom = false
+    /// The content is taller than the area.
+    var overflows = false
 
     init() {}
 
     init(_ geometry: ScrollGeometry) {
         scrolledDown = geometry.visibleRect.minY > 1
         atBottom = geometry.visibleRect.maxY >= geometry.contentSize.height - 1
+        overflows = geometry.contentSize.height > geometry.containerSize.height + 1
     }
 }
 
@@ -351,7 +372,7 @@ struct MainScreen: View {
                     AddRuleMenu(store: store, prominent: false)
                 }
                 Spacer()
-                // Only for someone who has put a rule in a group with pxs.
+                // Only once a rule is in a group.
                 if !store.groupItems.isEmpty {
                     GroupMenuButton(store: store)
                 }
@@ -370,6 +391,7 @@ struct MainScreen: View {
 /// `PanelLook.noticesMaxHeight`.
 struct NoticesView: View {
     @Bindable var store: PanelStore
+    @State private var overflows = false
 
     var body: some View {
         let header = store.header
@@ -426,6 +448,8 @@ struct NoticesView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: Bool.self, of: { ScrollEdges($0).overflows }) { _, now in overflows = now }
+            .panelScroll(overflows: overflows)
             .frame(maxHeight: PanelLook.noticesMaxHeight)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -710,6 +734,7 @@ struct RuleListView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDisabled(rows.count <= PanelLook.ruleListMaxRows || drag != nil)
+        .panelScroll(overflows: rows.count > PanelLook.ruleListMaxRows)
         .frame(maxWidth: .infinity, maxHeight: shownHeight(rows.count))
         // The dragged row's highlight reaches past the rows' own edges.
         .padding(.horizontal, -Self.rowInset)
@@ -779,79 +804,17 @@ struct RuleRowView<Handle: View>: View {
                 if !row.saving { store.openEdit(row.id) }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        if let note = row.note {
-                            Text(note)
-                                .font(.system(size: 13, weight: .medium))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteShownWidth = $0 }
-                                .background {
-                                    Text(note)
-                                        .font(.system(size: 13, weight: .medium))
-                                        .fixedSize()
-                                        .hidden()
-                                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteFullWidth = $0 }
-                                }
-                        } else {
-                            Text(row.pattern)
-                                .font(.system(size: 13, weight: .medium, design: row.isRegex ? .monospaced : .default))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        if row.isCLI {
-                            Text(Copy.cliBadge)
-                                .font(.system(size: 9, weight: .bold))
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(Color.primary.opacity(0.1), in: Capsule())
-                                .help(Copy.cliBadgeHelp)
-                        }
-                        if let group = row.group {
-                            WidthCap(cap: PanelLook.groupBadgeMaxWidth) {
-                                Text(group)
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                            }
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(BrandColor.color.opacity(0.16), in: Capsule())
-                                .layoutPriority(1)
-                                .help(Copy.groupBadgeHelp(group))
-                        }
-                    }
-                    // Whole first; then the count goes; only then the target is
-                    // cut, never past its tail.
-                    ViewThatFits(in: .horizontal) {
-                        RuleDetailLine(row: row, activity: row.activityShort, cut: .nothing)
-                        RuleDetailLine(row: row, activity: row.activityTime, cut: .nothing)
-                        if row.graphQLShown == nil {
-                            RuleDetailLine(row: row, activity: row.activityTime, cut: .target)
-                        } else {
-                            // Without its names a rule would read as one for every
-                            // request, so they outlast the pattern and the counts.
-                            // They leave the rest little room: each part is cut
-                            // only while enough of it reads, then gives way whole.
-                            if row.note != nil {
-                                RuleDetailLine(row: row, activity: row.activityTime, cut: .pattern)
-                                RuleDetailLine(row: row, activity: row.activityTime, cut: .wholePattern)
-                            }
-                            RuleDetailLine(row: row, activity: nil, cut: .wholePattern)
-                            RuleDetailLine(row: row, activity: nil, cut: .target)
-                            RuleDetailLine(row: row, activity: nil, cut: .names)
-                            RuleDetailLine(row: row, activity: nil, cut: .methods)
-                            RuleDetailLine(row: row, activity: nil, cut: .response)
-                        }
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    RuleTitleLine(row: row, noteTooltip: noteTooltip, noteShownWidth: $noteShownWidth, noteFullWidth: $noteFullWidth)
+                    RuleDetailLines(row: row)
+                        .help(noteTooltip)
                 }
                 .opacity(store.pendingEnabled[row.id] ?? row.enabled ? 1 : 0.55)
             }
             .buttonStyle(BareButtonStyle())
             .accessibilityLabel(Text(Copy.ruleEditLabel(row.spokenPattern, note: row.note)))
             .accessibilityValue(Text(Copy.ruleRowDetails(row)))
+            // Else the button takes every tooltip inside it as its hint, most of which its value has said.
+            .accessibilityHint(Text(noteTooltip))
             Spacer(minLength: 4)
             if row.saving {
                 ProgressView()
@@ -865,24 +828,159 @@ struct RuleRowView<Handle: View>: View {
                 .tint(BrandColor.color)
                 .controlSize(.mini)
                 .labelsHidden()
+                .help(noteTooltip)
                 .accessibilityLabel(Text(Copy.ruleSwitchLabel(row.spokenPattern, note: row.note)))
         }
         .frame(height: PanelLook.ruleRowHeight)
-        // An empty help string shows no tooltip.
-        .help(noteIsCut ? row.note ?? "" : "")
+        // Behind the row, for the gaps between its parts. Around the row, a
+        // help string would hide those of the parts, even when it is empty.
+        .background { Color.clear.contentShape(Rectangle()).help(noteTooltip).accessibilityHidden(true) }
         .contentShape(Rectangle())
         .onTapGesture { store.openEdit(row.id) }
         .opacity(row.saving ? 0.5 : 1)
         .allowsHitTesting(!row.saving)
     }
 
-    private var noteIsCut: Bool {
-        row.note != nil && noteFullWidth > noteShownWidth + 0.5
+    /// The whole note while the row cuts it; empty, which shows no tooltip, otherwise.
+    private var noteTooltip: String {
+        noteFullWidth > noteShownWidth + 0.5 ? row.note ?? "" : ""
+    }
+}
+
+/// The group label with the name while the whole of it and of the note or
+/// pattern fit; else the word alone, so the rule's address gives way last.
+struct RuleTitleLine: View {
+    let row: RuleRow
+    var noteTooltip = ""
+    @Binding var noteShownWidth: CGFloat
+    @Binding var noteFullWidth: CGFloat
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            RuleTitle(row: row, groupWordOnly: false, noteTooltip: noteTooltip, noteShownWidth: $noteShownWidth, noteFullWidth: $noteFullWidth)
+            RuleTitle(row: row, groupWordOnly: true, noteTooltip: noteTooltip, noteShownWidth: $noteShownWidth, noteFullWidth: $noteFullWidth)
+        }
+    }
+}
+
+/// A rule row's first line: the note, else the pattern, and the rule's badges.
+struct RuleTitle: View {
+    let row: RuleRow
+    let groupWordOnly: Bool
+    var noteTooltip = ""
+    /// The note's width on one line, and the width it was given.
+    @Binding var noteShownWidth: CGFloat
+    @Binding var noteFullWidth: CGFloat
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let note = row.note {
+                Text(note)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(noteTooltip)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteShownWidth = $0 }
+                    .background {
+                        Text(note)
+                            .font(.system(size: 13, weight: .medium))
+                            .fixedSize()
+                            .hidden()
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { noteFullWidth = $0 }
+                    }
+            } else {
+                Text(row.pattern)
+                    .font(.system(size: 13, weight: .medium, design: row.isRegex ? .monospaced : .default))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if row.isCLI {
+                Text(Copy.cliBadge)
+                    .font(.system(size: 9, weight: .bold))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.1), in: Capsule())
+                    .help(Copy.cliBadgeHelp)
+            }
+            if let group = row.group {
+                // Dimmer than the name, so the two read apart.
+                let word = Text(Copy.groupWord).foregroundStyle(.secondary).fixedSize()
+                WidthCap(cap: PanelLook.groupBadgeMaxWidth) {
+                    HStack(spacing: 3) {
+                        word
+                        if !groupWordOnly {
+                            Text(group)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .font(.system(size: 9, weight: .semibold))
+                .padding(.vertical, 1)
+                .background(BrandColor.color.opacity(0.16), in: Capsule())
+                .layoutPriority(1)
+                .help(Copy.groupBadgeTooltip(group))
+            }
+        }
+    }
+}
+
+/// A rule row's second line in the first form that fits. The last is taken
+/// whether it fits or not, so in it what may still be too wide is cut to any width.
+struct RuleDetailLines: View {
+    let row: RuleRow
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            RuleDetailLine(row: row, activity: row.activityShort, cut: .nothing)
+            if row.forcedStatus != nil {
+                // Each part is cut only while enough of it reads, then gives
+                // way whole: the pattern, the count, the time, the methods, the
+                // GraphQL name, the delay, and the words beside the status.
+                if row.note != nil {
+                    RuleDetailLine(row: row, activity: row.activityShort, cut: .pattern)
+                    RuleDetailLine(row: row, activity: row.activityShort, cut: .wholePattern)
+                }
+                RuleDetailLine(row: row, activity: row.activityTime, cut: .wholePattern)
+                RuleDetailLine(row: row, activity: nil, cut: .wholePattern)
+                RuleDetailLine(row: row, activity: nil, cut: .target)
+                RuleDetailLine(row: row, activity: nil, cut: .names)
+                RuleDetailLine(row: row, activity: nil, cut: .methods)
+                RuleDetailLine(row: row, activity: nil, cut: .response)
+                RuleDetailLine(row: row, activity: nil, cut: .words)
+            } else {
+                // Whole first; then the count goes; then the target is cut
+                // to its tail, and what is left gives way part by part.
+                RuleDetailLine(row: row, activity: row.activityTime, cut: .nothing)
+                if row.graphQLShown == nil {
+                    RuleDetailLine(row: row, activity: row.activityTime, cut: .target)
+                    RuleDetailLine(row: row, activity: nil, cut: .target)
+                } else {
+                    // Without its names a rule would read as one for every
+                    // request, so they outlast the pattern and the counts.
+                    // They leave the rest little room: each part is cut
+                    // only while enough of it reads, then gives way whole.
+                    if row.note != nil {
+                        RuleDetailLine(row: row, activity: row.activityTime, cut: .pattern)
+                        RuleDetailLine(row: row, activity: row.activityTime, cut: .wholePattern)
+                    }
+                    RuleDetailLine(row: row, activity: nil, cut: .wholePattern)
+                    RuleDetailLine(row: row, activity: nil, cut: .target)
+                    RuleDetailLine(row: row, activity: nil, cut: .names)
+                }
+                RuleDetailLine(row: row, activity: nil, cut: .methods)
+                RuleDetailLine(row: row, activity: nil, cut: .response)
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
     }
 }
 
 /// A rule row's second line: methods, GraphQL names, the pattern when a note took the first
-/// line, the target, what the rule makes of the answer, and the counts.
+/// line, the target, what the rule makes of the answer, and the counts. A rule that answers
+/// here has no arrow and no target.
 private struct RuleDetailLine: View {
     let row: RuleRow
     let activity: String?
@@ -890,7 +988,8 @@ private struct RuleDetailLine: View {
 
     /// What gives up width, each with those before it. Everything else keeps
     /// its full width, so `ViewThatFits` takes a line only when that fits.
-    /// Only `target` is for a rule without GraphQL names.
+    /// `pattern`, `wholePattern` and `names` are for a rule with GraphQL names or
+    /// one that answers here.
     enum Cut: Int {
         case nothing
         /// The pattern, down to its start.
@@ -898,19 +997,25 @@ private struct RuleDetailLine: View {
         /// The pattern, gone.
         case wholePattern
         /// The target down to its tail. Without GraphQL names, the pattern
-        /// first, all of it if need be.
+        /// first, all of it if need be. A rule that answers here, with no
+        /// target, cuts its methods to the first and a count.
         case target
         /// The first GraphQL name, in its middle.
         case names
-        /// The methods to the first and a count, and that name to its start.
+        /// The methods to the first and a count, and the first GraphQL name to its start.
         case methods
-        /// What the rule makes of the answer.
+        /// What the rule makes of the answer; the target's tail too, for a
+        /// host whose labels alone are wider than the row. A rule that answers
+        /// here drops its delay.
         case response
+        /// The words beside a made status; only for a rule that answers here.
+        case words
 
         func reaches(_ other: Cut) -> Bool { rawValue >= other.rawValue }
     }
 
     private var whole: Bool { cut == .nothing }
+    private var answersHere: Bool { row.forcedStatus != nil }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -920,10 +1025,10 @@ private struct RuleDetailLine: View {
                         .fixedSize()
                 }
                 if let names = row.graphQLShown { graphQL(names) }
-                if row.graphQLShown == nil || whole {
+                if whole || (!answersHere && row.graphQLShown == nil && !cut.reaches(.methods)) {
                     // Gives up width first, all of it if need be: the note above
-                    // already names the rule, and nothing else on the line can shrink
-                    // to nothing, so the row never grows past the panel.
+                    // already names the rule. From `methods` on it is gone, as no
+                    // more than a part of a letter would be left.
                     FitsAtLeast {
                         pattern
                             .fixedSize(horizontal: whole, vertical: false)
@@ -935,45 +1040,58 @@ private struct RuleDetailLine: View {
                     }
                     .layoutPriority(-1)
                 }
-                Text("→")
-                    .fixedSize()
+                if !answersHere {
+                    Text("→")
+                        .fixedSize()
+                }
             } else {
                 if let methods {
                     Text(row.graphQLShown == nil ? methods + " ·" : methods)
                         .fixedSize()
                 }
                 if let names = row.graphQLShown { graphQL(names, end: " ·") }
-                Image(systemName: "arrow.turn.down.right")
-                    .font(.system(size: 9))
-                    .accessibilityHidden(true)
-            }
-            // A target that is all tail (the real server) is never cut: the
-            // hidden "…" below would only leave a gap after it.
-            if !cut.reaches(.target) || row.target == row.targetTail {
-                Text(row.target)
-                    .fixedSize()
-            } else if row.graphQLShown != nil {
-                Text("…" + row.targetTail)
-                    .fixedSize()
-            } else {
-                // Cut from the front, never past its tail: the hidden tail
-                // holds the least width the target may take.
-                FitsAtLeast {
-                    ZStack(alignment: .leading) {
-                        Text("…" + row.targetTail)
-                            .fixedSize()
-                            .hidden()
-                        Text(row.target)
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                    }
+                if !answersHere {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 9))
+                        .accessibilityHidden(true)
                 }
             }
-            if let response = row.response {
-                Text("· " + response)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: cut != .response, vertical: false)
+            if let status = row.forcedStatus {
+                madeResponse(status)
+            } else {
+                // A target that is all tail (the real server) is never cut: the
+                // hidden "…" below would only leave a gap after it.
+                if cut == .response {
+                    Text(row.target == row.targetTail ? row.target : "…" + row.targetTail)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .layoutPriority(1)
+                } else if !cut.reaches(.target) || row.target == row.targetTail {
+                    Text(row.target)
+                        .fixedSize()
+                } else if row.graphQLShown != nil {
+                    Text("…" + row.targetTail)
+                        .fixedSize()
+                } else {
+                    // Cut from the front, never past its tail: the hidden tail
+                    // holds the least width the target may take.
+                    FitsAtLeast {
+                        ZStack(alignment: .leading) {
+                            Text("…" + row.targetTail)
+                                .fixedSize()
+                                .hidden()
+                            Text(row.target)
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                        }
+                    }
+                }
+                if let response = row.responseShown {
+                    Text("· " + response)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .fixedSize(horizontal: cut != .response, vertical: false)
+                }
             }
             if let activity {
                 Text("· " + activity)
@@ -985,7 +1103,20 @@ private struct RuleDetailLine: View {
         .foregroundStyle(.secondary)
     }
 
-    private var methods: String? { cut.reaches(.methods) ? row.methodsShortest : row.methodsShown }
+    private var methods: String? { cut.reaches(answersHere ? .target : .methods) ? row.methodsShortest : row.methodsShown }
+
+    /// A dot leads only where something stands before it: after a note, the
+    /// methods, names or pattern. Without one, those carry their own dot.
+    private func madeResponse(_ status: Int) -> some View {
+        let words = switch cut {
+        case .words: String(status)
+        case .response: Copy.forcedStatusShort(status)
+        default: row.responseShown ?? ""
+        }
+        let follows = row.note != nil && (methods != nil || row.graphQLShown != nil || whole || cut == .pattern)
+        return Text(follows ? "· " + words : words)
+            .fixedSize()
+    }
 
     private var pattern: some View {
         Text(row.pattern)
@@ -1072,7 +1203,7 @@ struct ReachDotView: View {
         case .none:
             Color.clear.frame(width: 7, height: 7).accessibilityHidden(true)
         case .unknown:
-            Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 7, height: 7).help(Copy.reachUnknown).readAsImage(Copy.reachUnknown)
+            Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 7, height: 7).contentShape(Circle()).help(Copy.reachUnknown).readAsImage(Copy.reachUnknown)
         case .up:
             Circle().fill(Color.green).frame(width: 7, height: 7).help(Copy.reachUp).readAsImage(Copy.reachUp)
         case .down:
@@ -1133,7 +1264,7 @@ struct WidthCap: Layout {
     }
 }
 
-/// The group menu at the foot of the main screen: an icon, and the names of
+/// The group menu at the foot of the main screen: the word, and the names of
 /// the groups with any rule on, so which one is active reads without opening it.
 struct GroupMenuButton: View {
     @Bindable var store: PanelStore
@@ -1146,13 +1277,12 @@ struct GroupMenuButton: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "square.stack.3d.up")
-                    .font(.system(size: 13))
-                if let summary = Copy.groupsMenuSummary(items.map(\.group)) {
-                    Text(summary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                Text(Copy.groupsMenuTitle(items.map(\.group)))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .accessibilityHidden(true)
             }
             .frame(height: 22)
         }

@@ -4,7 +4,7 @@ import ProxySwitchCore
 import Testing
 @testable import ProxySwitchPresentation
 
-/// How the panel shows a rule's delay and forced status, set with pxs only.
+/// How the panel shows a rule's delay and forced status.
 @Suite struct DelayStatusWordsTests {
     func stood(delay: Int? = 1500, status: Int? = 503) -> Rule {
         var one = rule("s", "api.example.com", .local(port: 3000))
@@ -22,25 +22,19 @@ import Testing
         #expect(rows[1].target == "localhost:3000")
     }
 
-    @Test func editingKeepsBothAndAPassthroughSavesWithout() throws {
+    @Test func editingKeepsBothOnEitherKindOfTarget() throws {
         let original = stood()
         let saved = try RuleFormCheck.check(RuleForm(rule: original), id: "s", source: .app, others: []).get()
         #expect(saved.delayMilliseconds == 1500 && saved.forcedStatus == 503)
         var form = RuleForm(rule: original)
         form.targetMode = .passthrough
         let passed = try RuleFormCheck.check(form, id: "s", source: .app, others: []).get()
-        #expect(passed.delayMilliseconds == nil && passed.forcedStatus == nil)
+        #expect(passed.delayMilliseconds == 1500 && passed.forcedStatus == 503)
     }
 
-    @Test func advancedSaysItInOneLine() {
-        var form = RuleForm(rule: stood(status: nil))
-        #expect(form.setWithPxsNote == Copy.delaySetWithPxs(1500))
-        form = RuleForm(rule: stood(delay: nil))
-        #expect(form.setWithPxsNote == Copy.forcedStatusSetWithPxs(503))
-        form = RuleForm(rule: stood())
-        let both = form.setWithPxsNote
-        #expect(both != nil && both != Copy.delaySetWithPxs(1500) && both != Copy.forcedStatusSetWithPxs(503))
-        #expect(both?.contains(Copy.delayPhrase(1500)) == true && both?.contains(Copy.forcedStatusPhrase(503)) == true)
+    // Both have fields in the editor, so Advanced has no line for them.
+    @Test func advancedSaysNothingOfThem() {
+        #expect(RuleForm(rule: stood()).setWithPxsNote == nil)
     }
 
     @Test(arguments: [(1, "1ms"), (999, "999ms"), (1000, "1s"), (1500, "1.5s"), (1250, "1.25s"), (1005, "1.005s"), (60_000, "60s")])

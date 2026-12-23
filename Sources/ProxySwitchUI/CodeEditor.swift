@@ -261,12 +261,11 @@ final class CodeTextView: NSTextView {
     private var gutter: CGFloat = 0
 
     private static let numberFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-    private static let problemFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold)
-    private static let digitWidth = ("0" as NSString).size(withAttributes: [.font: problemFont]).width
-    /// The warning sign's room, left of the numbers.
-    private static let signWidth: CGFloat = 12
-    private static let gutterGap: CGFloat = 5
-    private static let rightInset: CGFloat = 3
+    private static let digitWidth = ("0" as NSString).size(withAttributes: [.font: numberFont]).width
+    private static let leftInset: CGFloat = 5
+    /// Between the numbers and the text.
+    private static let gutterGap: CGFloat = 6
+    private static let rightInset: CGFloat = 8
     private static let topInset: CGFloat = 5
 
     var problemLine: Int? {
@@ -280,6 +279,8 @@ final class CodeTextView: NSTextView {
         storage.addLayoutManager(manager)
         let container = NSTextContainer(size: NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
+        // The gutter and the right inset are all the room beside the text.
+        container.lineFragmentPadding = 0
         manager.addTextContainer(container)
         let view = CodeTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 80), textContainer: container)
         view.minSize = .zero
@@ -345,8 +346,8 @@ final class CodeTextView: NSTextView {
     // MARK: Layout
 
     private func setGutter() {
-        let digits = max(2, String(code.lines.count).count)
-        let width = (Self.signWidth + CGFloat(digits) * Self.digitWidth + Self.gutterGap).rounded(.up)
+        let digits = String(code.lines.count).count
+        let width = (Self.leftInset + CGFloat(digits) * Self.digitWidth + Self.gutterGap).rounded(.up)
         guard width != gutter else { return }
         gutter = width
         // The inset counts on both sides; `textContainerOrigin` moves all of it left of the text.
@@ -392,21 +393,20 @@ final class CodeTextView: NSTextView {
     }
 
     private func drawNumber(_ number: Int, beside fragment: NSRect) {
-        let isProblem = number == problemLine
-        let color = isProblem ? SyntaxColors.problemLineColor : SyntaxColors.lineNumberColor
-        let text = NSAttributedString(string: String(number), attributes: [.font: isProblem ? Self.problemFont : Self.numberFont, .foregroundColor: color])
-        let size = text.size()
+        let text = NSAttributedString(string: String(number), attributes: [.font: Self.numberFont, .foregroundColor: SyntaxColors.lineNumberColor])
+        let sign = number == problemLine ? Self.sign : nil
+        let numberWidth = text.size().width
+        let size = sign?.size ?? text.size()
         // An empty text has no line fragment yet; a line's height stands in.
         let height = fragment.height > 0 ? fragment.height : font.map { layoutManager?.defaultLineHeight(for: $0) ?? size.height } ?? size.height
         let top = fragment.height > 0 ? fragment.minY : Self.topInset
-        text.draw(at: NSPoint(x: gutter - Self.gutterGap - size.width, y: top + (height - size.height) / 2))
-        guard isProblem, let sign = Self.sign else { return }
-        let side = sign.size
-        let box = NSRect(x: 2, y: top + (height - side.height) / 2, width: side.width, height: side.height)
-        sign.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        let origin = NSPoint(x: gutter - Self.gutterGap - (numberWidth + size.width) / 2, y: top + (height - size.height) / 2)
+        guard let sign else { return text.draw(at: origin) }
+        sign.draw(in: NSRect(origin: origin, size: size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
-    /// A shape beside the number, so the line does not stand out by colour alone.
+    /// Over the middle of the number's place: the warning under the area names the line, and
+    /// a room of its own would stand empty in every text without a problem.
     private static let sign = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 8, weight: .bold).applying(.init(paletteColors: [.textBackgroundColor, SyntaxColors.problemLineColor])))
 

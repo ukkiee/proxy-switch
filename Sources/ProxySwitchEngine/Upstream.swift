@@ -291,18 +291,12 @@ struct UpstreamPlan {
         var delay: TimeAmount?
         var preflight: [HTTPHeaderField]?
         var forced: ForcedAnswer?
-        switch rules.decide(url, method: clientHead.method.rawValue, headers: asSent, graphQL: name) {
-        case .forward(let forwarding):
-            let destination = forwarding.destination
+        /// What a rule that took the request does with it, forward or passthrough.
+        func take(_ forwarding: Forwarding) {
             fields = forwarding.headers.apply(to: fields)
             requestBody = forwarding.headers.body
             if !forwarding.response.changesNothing { response = forwarding.response }
-            (scheme, host, port, path, query) = (destination.scheme, destination.host, destination.port, destination.path, destination.query)
-            kind = .forward
             rule = RequestRecord.RuleName(id: forwarding.rule.id, name: forwarding.rule.name)
-            // Core names every local target "localhost"; a remote "localhost"
-            // target is the same machine and gets the same two tries.
-            local = destination.host == "localhost"
             delay = forwarding.delayMilliseconds.map { .milliseconds(Int64($0)) }
             switch forwarding.answer(method: clientHead.method.rawValue, requestHeaders: asSent) {
             case .preflight(let headers):
@@ -314,12 +308,20 @@ struct UpstreamPlan {
             case .target:
                 break
             }
-        case .passthrough(let ref, let plan, let responsePlan):
-            fields = plan.apply(to: fields)
-            requestBody = plan.body
-            if !responsePlan.changesNothing { response = responsePlan }
+        }
+        switch rules.decide(url, method: clientHead.method.rawValue, headers: asSent, graphQL: name) {
+        case .forward(let forwarding):
+            let destination = forwarding.destination
+            take(forwarding)
+            (scheme, host, port, path, query) = (destination.scheme, destination.host, destination.port, destination.path, destination.query)
+            kind = .forward
+            // Core names every local target "localhost"; a remote "localhost"
+            // target is the same machine and gets the same two tries.
+            local = destination.host == "localhost"
+        case .passthrough(let forwarding):
+            // Scheme, host, port, path and query stay the request's own.
+            take(forwarding)
             kind = .passthrough
-            rule = RequestRecord.RuleName(id: ref.id, name: ref.name)
         case .noMatch:
             break
         case .undecidable(let ref, let why):

@@ -88,13 +88,14 @@ struct RuleFormScreen: View {
             .map(FormSpot.error)
         switch store.form.rewriteLayout {
         case .inline:
-            spots += RewriteSection.allCases.map { FormField.rewrite($0, store.form.rewriteTab) }
+            spots += FormField.editorFields(store.form.rewriteTab)
                 .filter { !store.formErrors.of($0).isEmpty }
                 .map(FormSpot.error)
         case .separate:
             if store.formErrors.any(on: .request) || store.formErrors.any(on: .response) { spots.append(.rewriteTabs) }
         }
         if !store.formErrors.of(.note).isEmpty { spots.append(.error(.note)) }
+        if !store.formErrors.of(.group).isEmpty { spots.append(.error(.group)) }
         if !store.formErrors.of(.general).isEmpty || store.formFailure != nil { spots.append(.formErrors) }
         return spots
     }
@@ -155,7 +156,7 @@ struct RuleFormScreen: View {
                         }
                     }
                 case .passthrough:
-                    Text(store.form.rewriteLayout == .inline ? Copy.passthroughExplained : Copy.passthroughExplainedWithRow)
+                    Text(store.form.passthroughNote)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -177,9 +178,7 @@ struct RuleFormScreen: View {
                 TextField(Copy.notePlaceholder, text: $store.form.note)
                     .panelField(label: Copy.noteLabel)
             }
-            if store.form.hasAdvanced {
-                advancedFold(reveal)
-            }
+            advancedFold(reveal)
             // A stack only while there is something in it: an empty one
             // would still take the stack's spacing.
             if !store.formErrors.of(.general).isEmpty || store.formFailure != nil {
@@ -341,18 +340,19 @@ struct AdvancedFields: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if store.form.targetMode.uses(.keepHost) {
+            if store.form.uses(.keepHost) {
                 Toggle(Copy.keepHost, isOn: $store.form.keepHost)
             }
-            if store.form.targetMode.uses(.rewriteOrigin) {
+            if store.form.uses(.rewriteOrigin) {
                 HintedToggle(title: Copy.rewriteOrigin, hint: Copy.rewriteOriginHint, isOn: $store.form.rewriteOrigin)
             }
-            if store.form.targetMode.uses(.cors) {
+            if store.form.uses(.cors) {
                 HintedToggle(title: Copy.cors, hint: Copy.corsHint, isOn: $store.form.cors)
             }
-            if store.form.targetMode.uses(.cacheOff) {
+            if store.form.uses(.cacheOff) {
                 HintedToggle(title: Copy.cacheOff, hint: Copy.cacheOffHint, isOn: $store.form.cacheOff)
             }
+            GroupField(store: store)
             if let note = store.form.setWithPxsNote {
                 Text(note)
                     .foregroundStyle(.secondary)
@@ -365,6 +365,51 @@ struct AdvancedFields: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// The rule's group: typed, or picked from the groups there are.
+struct GroupField: View {
+    @Bindable var store: PanelStore
+
+    var body: some View {
+        let names = store.savedGroups
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(Copy.groupWord)
+                TextField(Copy.groupNone, text: $store.form.group)
+                    .autocorrectionDisabled()
+                    // Room for the button over the field's end.
+                    .padding(.trailing, names.isEmpty ? 0 : 18)
+                    .panelField(label: Copy.groupWord, hint: Copy.groupHint, vertical: 3)
+                    .overlay(alignment: .trailing) {
+                        if !names.isEmpty { menu(names).padding(.trailing, 4) }
+                    }
+            }
+            FieldNotes(field: .group, errors: store.formErrors.of(.group), hint: Copy.groupHint)
+        }
+    }
+
+    private func menu(_ names: [String]) -> some View {
+        let sections = GroupMenu.formChoices(saved: names, typed: store.form.group)
+        return Menu {
+            ForEach(sections.indices, id: \.self) { index in
+                if index > 0 { Divider() }
+                ForEach(sections[index]) { choice in
+                    Toggle(choice.title, isOn: Binding { choice.checked } set: { _ in store.chooseFormGroup(choice.name) })
+                }
+            }
+        } label: {
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 9, weight: .semibold))
+                .frame(width: 14, height: 14)
+        }
+        .menuStyle(.button)
+        .buttonStyle(HoverButtonStyle(inset: 2))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(Copy.groupChoose)
+        .accessibilityLabel(Copy.groupChoose)
     }
 }
 
@@ -517,8 +562,8 @@ private struct PanelField: ViewModifier {
 
 extension View {
     /// `hint` is the help line under the field, which `FieldNotes` keeps from VoiceOver.
-    func panelField(label: String, hint: String? = nil, focusedOnAppear: Bool = false, focusAsks: Int = 0) -> some View {
-        modifier(PanelField(label: label, hint: hint, focusedOnAppear: focusedOnAppear, focusAsks: focusAsks))
+    func panelField(label: String, hint: String? = nil, vertical: CGFloat = 6, focusedOnAppear: Bool = false, focusAsks: Int = 0) -> some View {
+        modifier(PanelField(label: label, hint: hint, vertical: vertical, focusedOnAppear: focusedOnAppear, focusAsks: focusAsks))
     }
     /// As tall as a segmented switch, to sit in one row with it.
     func compactPanelField(label: String) -> some View { modifier(PanelField(label: label, vertical: 3)) }

@@ -4,9 +4,9 @@ import Testing
 
 /// `Rule.group` as stored and checked, the group switches, and how an import
 /// treats two rules on one pattern. The expected values follow the rules in
-/// docs/design.md "규칙 묶음": a group is a label, `use` turns its rules on
-/// and other groups' off and leaves rules in no group, `off` turns only its
-/// own off, and rules in different groups may share a pattern.
+/// docs/design.md "규칙 그룹": a group is a label, `use` turns its rules on
+/// and other groups' off and leaves rules in no group, `turnOn` and `off`
+/// turn only its own on or off, and rules in different groups may share a pattern.
 @Suite struct RuleGroupsTests {
     func grouped(_ id: String, _ pattern: String, _ target: RuleTarget, group: String?, enabled: Bool = true) -> Rule {
         var rule = patternRule(id, pattern, target, enabled: enabled)
@@ -74,6 +74,26 @@ import Testing
         #expect(switched.map(\.id) == sample.map(\.id))
         let back = try RuleGroups.use("local", in: switched)
         #expect(back.map(\.enabled) == [true, true, false, false, true])
+    }
+
+    @Test func turnOnTurnsOnlyThatGroupOnAndLeavesEveryOtherRule() throws {
+        var rules = sample
+        rules.append(grouped("s-2", "api.example.com", .remote("https://staging.example.com"), group: "staging", enabled: false))
+        // l-1 and n-2 stay on, l-2 and n-1 stay off.
+        #expect(try RuleGroups.turnOn("staging", in: rules).map(\.enabled) == [true, false, true, false, true, true])
+        // Partly on: the rest of the group comes on too.
+        #expect(try RuleGroups.turnOn("local", in: rules).map(\.enabled) == [true, true, false, false, true, false])
+        #expect(try RuleGroups.turnOn("local", in: rules).map(\.id) == rules.map(\.id))
+    }
+
+    @Test func turnOnIsAllOrNothing() {
+        var rules = sample
+        rules.append(grouped("s-2", "api.example.com", .remote("https://staging.example.com"), group: "staging", enabled: false))
+        rules[5].headers = [HeaderSetting(name: "Authorization", value: nil)]
+        #expect(throws: RuleGroups.SwitchError.needsRequestValues([RuleMissingValues(id: "s-2", values: [.headerValue])])) {
+            try RuleGroups.turnOn("staging", in: rules)
+        }
+        #expect(throws: RuleGroups.SwitchError.noSuchGroup("qa")) { try RuleGroups.turnOn("qa", in: rules) }
     }
 
     @Test func offTurnsOnlyThatGroupOff() throws {

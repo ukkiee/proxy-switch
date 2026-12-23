@@ -119,6 +119,22 @@ import Testing
         #expect(try row(record(rule: "x", ms: RequestLog.slowMilliseconds)).slow)
     }
 
+    /// The engine waits only before a target and before a rule's own answer. A
+    /// preflight it answers, and a request it refuses, took no part of the delay.
+    @Test func onlyARequestThatWaitedSaysSoAndIsJudgedWithoutTheDelay() throws {
+        let rules = [Rule(id: "d", match: .pattern("app.example.com", stripPath: false), target: .passthrough, cors: true,
+                          delayMilliseconds: 2000, forcedStatus: 503)]
+        for kind in [RequestRecord.Kind.forward, .passthrough, .forced, .forcedBody] {
+            let waited = try row(record(kind: kind, rule: "d", ms: 2010), rules: rules)
+            #expect(waited.delay == Copy.delayPhrase(2000) && waited.excessMilliseconds == 10, "\(kind)")
+        }
+        for kind in [RequestRecord.Kind.preflight, .undecidable] {
+            let quick = try row(record(kind: kind, rule: "d", target: nil, status: 204, ms: 3), rules: rules)
+            #expect(quick.delay == nil && quick.excessMilliseconds == 3, "\(kind)")
+            #expect(!quick.accessibilityLabel.contains(Copy.delayPhrase(2000)), "\(kind)")
+        }
+    }
+
     @Test func hostAndPathReadApartWithTheWholeURLKept() throws {
         let shown = try row(record(url: "https://app.example.com:8443/dashboard/settings/team"))
         #expect(shown.host == "app.example.com:8443")

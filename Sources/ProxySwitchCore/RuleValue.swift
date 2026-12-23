@@ -2,9 +2,9 @@ import Foundation
 
 /// A value of a rule by the name the settings file has for it: what is said
 /// to have changed when a rule was saved elsewhere under an edit screen. What
-/// no edit screen decides (id, name, on or off, source, group) is not here.
+/// no edit screen decides (id, name, on or off, source) is not here.
 public enum RuleValue: String, CaseIterable, Sendable {
-    case match, target, methods, graphqlOperations, note
+    case match, target, methods, graphqlOperations, note, group
     case keepHost, rewriteOrigin, cors, cacheOff
     case headers, dropHeaders, cookies, dropCookies, replaceRequestBody
     case responseHeaders, dropResponseHeaders, responseCookies, dropResponseCookies, replaceResponseBody

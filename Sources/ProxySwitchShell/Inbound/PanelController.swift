@@ -8,6 +8,12 @@ import SwiftUI
 final class ProxyPanel: NSPanel {
     var onEscape: () -> Void = {}
 
+    override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backing, defer: flag)
+        // Another app stays active while the panel is used, and AppKit shows no tooltips then by default.
+        allowsToolTipsWhenApplicationIsInactive = true
+    }
+
     override var canBecomeKey: Bool { true }
 
     override func cancelOperation(_ sender: Any?) { onEscape() }

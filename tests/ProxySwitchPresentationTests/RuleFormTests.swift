@@ -130,9 +130,10 @@ import Testing
         #expect(form.setWithPxsNote == nil)
         form.keepResponseAddresses = true
         #expect(form.setWithPxsNote == Copy.responseAddressesKeptWithPxs)
-        form.delayMilliseconds = 1500
-        let both = form.setWithPxsNote
-        #expect(both != nil && both != Copy.delaySetWithPxs(1500) && both != Copy.responseAddressesKeptWithPxs)
+        // The delay and the direct answer have their own fields.
+        form.delayText = "1500"
+        form.answersDirectly = true
+        #expect(form.setWithPxsNote == Copy.responseAddressesKeptWithPxs)
         form.targetMode = .passthrough
         #expect(form.setWithPxsNote == nil)
     }

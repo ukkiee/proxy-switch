@@ -57,7 +57,8 @@ import Testing
     }
 
     /// pxs moved the rule to another group, gave its name away and turned it
-    /// off: the form is judged with that, not with what it was opened with.
+    /// off: the form is judged with the name and switch of now, and with its
+    /// own group.
     @Test func theFormIsJudgedWithWhatItHasNoFieldFor() throws {
         var named = opened
         (named.name, named.group) = ("mine", "a")
@@ -67,10 +68,10 @@ import Testing
         var moved = named
         (moved.name, moved.group, moved.enabled) = (nil, "b", false)
         var other = Rule(id: "o", match: .pattern("app.example.com/a", stripPath: false), target: .local(port: 4000))
-        (other.name, other.group, other.enabled) = ("mine", "a", false)
+        (other.name, other.group, other.enabled) = ("mine", "b", false)
         store.situation = AppSituation(status: ControllerStatus(power: .off, rules: [moved, other]), certificate: nil)
         let rule = try store.checkForm(newID: { "new" }).get().rule
-        #expect(rule.name == nil && rule.group == "b" && !rule.enabled)
+        #expect(rule.name == nil && rule.group == "a" && !rule.enabled)
     }
 
     /// The errors under a form are in the language the settings over it were changed to.

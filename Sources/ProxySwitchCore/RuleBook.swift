@@ -46,10 +46,10 @@ public struct RuleProblem: Equatable, Sendable {
         case responseHeader(String, ResponseHeaderProblem)
         /// More than `RuleBook.responseHeaderLimit` response headers.
         case responseHeadersTooMany
-        /// CORS, cache off, kept response addresses, a delay, a forced status
-        /// or a forced body on a passthrough rule. A real server's answer may
-        /// be changed only in ways that open it to no other origin and make
-        /// no answer up: headers, cookies and the body.
+        /// Cache off or kept response addresses on a passthrough rule, or CORS
+        /// with no forced status: a real server's answer, which may carry the
+        /// person's signed-in data, is never opened to another origin. A forced
+        /// answer is the rule's own, so CORS may go with one.
         case responseOptionsOnPassthrough
         /// A delay outside 1...`RuleBook.delayLimitMilliseconds`.
         case delayOutOfRange
@@ -613,8 +613,7 @@ public struct RuleBook: Sendable {
 
     static func responseProblems(_ rule: Rule) -> [RuleProblem.Reason] {
         var reasons: [RuleProblem.Reason] = []
-        if rule.target == .passthrough, rule.cors || rule.cacheOff || rule.keepResponseAddresses
-            || rule.delayMilliseconds != nil || rule.forcedStatus != nil || rule.forcedBody != nil {
+        if rule.target == .passthrough, rule.cacheOff || rule.keepResponseAddresses || (rule.cors && rule.forcedStatus == nil) {
             reasons.append(.responseOptionsOnPassthrough)
         }
         if let delay = rule.delayMilliseconds, !(1...delayLimitMilliseconds).contains(delay) { reasons.append(.delayOutOfRange) }

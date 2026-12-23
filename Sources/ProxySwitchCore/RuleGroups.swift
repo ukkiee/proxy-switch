@@ -71,16 +71,25 @@ public enum RuleGroups {
     }
 
     /// The group's rules on, every other group's rules off, rules in no group
-    /// as they are. All or nothing: when one of the group's rules cannot be
-    /// on, no rule changes.
+    /// as they are. All or nothing, as `turnOn`.
     public static func use(_ name: String, in rules: [Rule]) throws(SwitchError) -> [Rule] {
+        try turnOn(name, in: rules).map { rule in
+            var rule = rule
+            if let group = rule.group, group != name { rule.enabled = false }
+            return rule
+        }
+    }
+
+    /// The group's rules on; every other rule as it is. All or nothing: when
+    /// one of the group's rules cannot be on, no rule changes.
+    public static func turnOn(_ name: String, in rules: [Rule]) throws(SwitchError) -> [Rule] {
         guard rules.contains(where: { $0.group == name }) else { throw .noSuchGroup(name) }
         let blocked = rules.filter { $0.group == name && $0.lacksRequestValues }
             .map { RuleMissingValues(id: $0.id, values: $0.missingRequestValues) }
         guard blocked.isEmpty else { throw .needsRequestValues(blocked) }
         return rules.map { rule in
             var rule = rule
-            if let group = rule.group { rule.enabled = group == name }
+            if rule.group == name { rule.enabled = true }
             return rule
         }
     }

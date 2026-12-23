@@ -23,7 +23,8 @@ public struct Rule: Equatable, Sendable {
     public var headers: [HeaderSetting]
     /// Answer CORS for pages on the rule hosts and loopback: the engine
     /// answers their preflights and marks responses readable with cookies.
-    /// Forward targets only; see `ResponsePlan`.
+    /// On a passthrough rule only beside `forcedStatus`, so the real server's
+    /// answers are opened to no other origin; see `ResponsePlan`.
     public var cors: Bool
     /// Leave out conditional request headers and mark the response no-store,
     /// so the browser keeps nothing from the target once the rule is off.
@@ -35,12 +36,12 @@ public struct Rule: Equatable, Sendable {
     /// site and fixes cookies the browser would drop (`AddressFix`).
     public var keepResponseAddresses: Bool
     /// Wait this long, in milliseconds, before asking the target or giving
-    /// the forced answer. nil waits not at all. Forward targets only; at most
-    /// `RuleBook.delayLimitMilliseconds`.
+    /// the forced answer; a CORS preflight the engine answers does not wait.
+    /// nil waits not at all. At most `RuleBook.delayLimitMilliseconds`.
     public var delayMilliseconds: Int?
     /// The engine answers with this status and no body; the target is never
-    /// asked. nil lets the target answer. Forward targets only, and only a
-    /// status `RuleBook.forcedStatusProblem` lets through.
+    /// asked. nil lets the target answer. Only a status
+    /// `RuleBook.forcedStatusProblem` lets through.
     public var forcedStatus: Int?
     /// The body of the forced answer, as UTF-8 text; nil answers with none.
     /// Only beside `forcedStatus`, and only what `RuleBook.forcedBodyProblem`
@@ -195,12 +196,13 @@ extension Rule {
     }
 
     /// Whether the rule changes a request or a response it takes, apart from
-    /// where it sends it. A passthrough rule is routed through the engine only
-    /// for these (`RuleBook.routedHostPatterns`).
+    /// where it sends it: rewrites them, holds them back (`delayMilliseconds`)
+    /// or answers in the server's place (`forcedStatus`). A passthrough rule is
+    /// routed through the engine only for these (`RuleBook.routedHostPatterns`).
     public var rewrites: Bool {
         !headers.isEmpty || !dropHeaders.isEmpty || !cookies.isEmpty || !dropCookies.isEmpty || replaceRequestBody != nil
             || !responseHeaders.isEmpty || !dropResponseHeaders.isEmpty || !responseCookies.isEmpty || !dropResponseCookies.isEmpty
-            || replaceResponseBody != nil
+            || replaceResponseBody != nil || delayMilliseconds != nil || forcedStatus != nil
     }
 }
 

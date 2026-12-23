@@ -10,8 +10,8 @@ import ProxySwitchPresentation
 public protocol PanelActions: AnyObject {
     func setPower(_ on: Bool)
     func setRuleEnabled(_ id: String, _ enabled: Bool)
-    /// The group's rules on and every other group's off, in one save.
-    func useGroup(_ name: String)
+    /// The group's rules on, every other rule as it is, in one save.
+    func turnGroupOn(_ name: String)
     func turnGroupOff(_ name: String)
     func moveRule(_ id: String, toPosition position: Int)
     func saveForm()
@@ -239,9 +239,21 @@ public final class PanelStore {
 
     public func chooseGroup(_ item: GroupMenuItem) {
         switch item.choice {
-        case .use: actions?.useGroup(item.group.name)
+        case .on: actions?.turnGroupOn(item.group.name)
         case .off: actions?.turnGroupOff(item.group.name)
         }
+    }
+
+    /// The groups the saved rules are in, in the list's order: the choices of
+    /// the form's group menu.
+    public var savedGroups: [String] { RuleGroups.groups(situation.status.rules).map(\.name) }
+
+    /// The form's group menu; an empty name is no group. The field gives the
+    /// keys up first: one that holds them goes on showing its own text, with
+    /// what an input method was still composing.
+    public func chooseFormGroup(_ name: String) {
+        leaveFields()
+        form.group = name
     }
 
     public var editingRule: Rule? {
@@ -272,12 +284,13 @@ public final class PanelStore {
     }
 
     /// The form with what it has no field for as the list has it now: judged
-    /// with the group or switch it was opened with, it could be refused for a
-    /// clash there no longer is.
+    /// with the switch it was opened with, it could be refused for a clash
+    /// there no longer is. Judged over the change elsewhere the person was told
+    /// of too, as the next save is (`RuleForm.known`).
     private func listed(_ form: RuleForm) -> RuleForm {
         guard let now = editingRule else { return form }
         var form = form
-        (form.name, form.group, form.enabled) = (now.name, now.group, now.enabled)
+        (form.name, form.enabled, form.known) = (now.name, now.enabled, toldRule ?? form.base)
         return form
     }
 
@@ -288,6 +301,7 @@ public final class PanelStore {
     /// clash with another group's rule is there only while the rule is on.
     private func judged(_ form: RuleForm) -> RuleForm {
         var judged = listed(form)
+        judged.known = nil
         if !form.enabled, toldRule == nil { judged.enabled = false }
         return judged
     }
@@ -315,7 +329,7 @@ public final class PanelStore {
     private func formChanged(from old: RuleForm) {
         // The field is still on screen here: SwiftUI takes it down after this.
         if form.hidesFields(shownFor: old) { finishComposing() }
-        if RuleFormCheck.changesMatch(from: old, to: form) { judgeRefusal() }
+        judgeRefusal()
         guard !formErrors.isEmpty else { return }
         let (source, others, project) = judgedWith
         let errors = RuleFormCheck.edited(formErrors, from: old, to: listed(form), id: judgedID, source: source, others: others, project: project)
@@ -343,9 +357,10 @@ public final class PanelStore {
         graphQLFieldAsks += 1
     }
 
-    /// What the form's rule matches changed: the Controller's refusal for a clash
-    /// stays while the same clash does, takes the words of the clash there is
-    /// now when that is another, and goes when none is left.
+    /// The form changed: the Controller's refusal for a clash stays while the
+    /// same clash does, takes the words of the clash there is now when that is
+    /// another, and goes when none is left. Judged at any change: the rule a save
+    /// compares is made of more than the match's own fields, the target too.
     private func judgeRefusal() {
         guard let refusal = formRefusal, let shown = refusal.error.matchClash else { return }
         let (source, others, _) = judgedWith
@@ -548,6 +563,13 @@ public final class PanelStore {
         form.chooseBodyFormat(format, side)
     }
 
+    /// The server's answer or one set here. The status field goes with the
+    /// former, and may be composing.
+    public func setAnswersDirectly(_ direct: Bool) {
+        finishComposing()
+        form.answersDirectly = direct
+    }
+
     /// Keep the body or replace it (`RuleForm.setReplacesBody`).
     public func setReplacesBody(_ replaces: Bool, _ side: MessageSide) {
         finishComposing()
@@ -621,6 +643,8 @@ public final class PanelStore {
     public func showFormErrors(_ errors: FormErrors) {
         let side = MessageSide.allCases.first(where: errors.any(on:))
         if let side { form.rewriteTab = side }
+        // The group's field is under Advanced.
+        if !errors.of(.group).isEmpty { form.showsAdvanced = true }
         formErrors = errors
         // The clash there is now is said under the pattern.
         if !errors.of(.match).isEmpty, formRefusal?.error.matchClash != nil { formRefusal = nil }

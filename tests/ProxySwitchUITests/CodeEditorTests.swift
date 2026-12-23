@@ -84,7 +84,7 @@ import Testing
             await window.settle()
             heights.append(try #require(body.enclosingScrollView).frame.height)
         }
-        #expect(heights[0] == 80 && heights[1] > 80 && heights[1] < heights[2] && heights[2] == 220)
+        #expect(heights[0] == 80 && heights[1] > 80 && heights[1] < heights[2] && heights[2] == 208)
         window.store.openBodyEditor()
         await window.settle()
         #expect(try #require(window.body?.enclosingScrollView).frame.height > 500)

@@ -282,4 +282,45 @@ import Testing
         // What the leaving area still said went to neither rule's text.
         #expect(window.store.form.request.body.text == "b")
     }
+
+    private func grouped(_ id: String, _ group: String?) -> Rule {
+        Rule(id: id, match: .pattern("\(id).example.com", stripPath: false), target: .local(port: 3000), group: group)
+    }
+
+    // MARK: The group field
+
+    /// An edit screen with Advanced open and a syllable still composing in the group field.
+    private func composing(rules: [Rule]) async throws -> (window: EditorWindow, editor: NSTextView) {
+        let window = EditorWindow(rules: rules)
+        window.store.openEdit("a")
+        window.store.form.showsAdvanced = true
+        window.store.form.group = "seed"
+        await window.settle()
+        #expect(window.focus(try #require(window.field(holding: "seed"))))
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.selectAll(nil)
+        editor.compose("한")
+        #expect(editor.hasMarkedText())
+        return (window, editor)
+    }
+
+    @Test func aSaveTakesTheSyllableStillComposing() async throws {
+        let (window, _) = try await composing(rules: [grouped("a", nil)])
+        #expect(try window.store.checkForm(newID: { "new" }).get().rule.group == "한")
+    }
+
+    @Test func foldingAdvancedKeepsTheSyllableStillComposing() async throws {
+        let (window, _) = try await composing(rules: [grouped("a", nil)])
+        window.store.form.showsAdvanced = false
+        await window.settle()
+        #expect(window.store.form.group == "한")
+    }
+
+    @Test func aChoiceFromTheMenuIsNotOverwrittenByTheSyllableStillComposing() async throws {
+        let (window, _) = try await composing(rules: [grouped("a", nil), grouped("b", "demo")])
+        window.store.chooseFormGroup("demo")
+        await window.settle()
+        #expect(window.store.form.group == "demo")
+        #expect(window.field(holding: "demo") != nil)
+    }
 }

@@ -22,22 +22,26 @@ public struct AddressTestLines: Equatable, Sendable {
         let chosen = test.rule.map { Copy.addressTestRule(report.place($0)) }
         var adds: [String] = []
         switch (test.verdict, test.decision) {
-        case (.taken, .forward(let forwarding)):
+        case (.taken, .forward(let forwarding)), (.taken, .passthrough(let forwarding)):
+            var changes: [String] = []
+            if forwarding.response.cors != nil { changes.append(Copy.addressTestCORS) }
+            if let sent = test.sentRequest, !sent.set.isEmpty { changes.append(Copy.addressTestHeaders(sent.set.count)) }
+            changes += Self.rewrites(test, forwarding.response)
             if test.preflight, let answers = test.answers {
-                headline = Self.preflightHeadline(chosen ?? "", answers, to: forwarding.destination.url, method: test.method)
+                headline = Self.preflightHeadline(chosen ?? "", answers, to: forwarding.destination.url, method: test.method, delay: forwarding.delayMilliseconds)
             } else if let status = forwarding.forcedStatus {
                 headline = Copy.addressTestForced(chosen ?? "", status: status, body: forwarding.forcedBody != nil)
+            } else if case .passthrough = test.decision {
+                // A delay alone changes neither the request nor the answer.
+                headline = changes.isEmpty ? Copy.addressTestPassthrough(chosen ?? "") : Copy.addressTestPassthroughChanged(chosen ?? "")
             } else {
                 headline = Copy.addressTestForward(chosen ?? "", to: forwarding.destination.url)
             }
-            if let delay = forwarding.delayMilliseconds { adds.append(Copy.delayPhrase(delay)) }
-            if forwarding.response.cors != nil { adds.append(Copy.addressTestCORS) }
-            if let sent = test.sentRequest, !sent.set.isEmpty { adds.append(Copy.addressTestHeaders(sent.set.count)) }
-            adds += Self.rewrites(test, forwarding.response)
-        case (.taken, .passthrough(_, _, let response)):
-            if let sent = test.sentRequest, !sent.set.isEmpty { adds.append(Copy.addressTestHeaders(sent.set.count)) }
-            adds += Self.rewrites(test, response)
-            headline = adds.isEmpty ? Copy.addressTestPassthrough(chosen ?? "") : Copy.addressTestPassthroughChanged(chosen ?? "")
+            // A preflight the app answers does not wait, so the headline puts the delay on the page that does.
+            var answersAtOnce = false
+            if test.preflight, case .preflight? = test.answers?.ruleHostPage { answersAtOnce = true }
+            if let delay = forwarding.delayMilliseconds, !answersAtOnce { adds.append(Copy.delayPhrase(delay)) }
+            adds += changes
         case (.noRule, _):
             headline = Copy.addressTestNoRule
         case (.notRouted, _):
@@ -97,7 +101,8 @@ public struct AddressTestLines: Equatable, Sendable {
 
     /// The panel never asks for a preflight (`pxs test --preflight` does); a
     /// report that is one is worded from the same answers.
-    private static func preflightHeadline(_ rule: String, _ answers: AddressTest.Answers, to target: String, method: RuleMethod) -> String {
+    private static func preflightHeadline(_ rule: String, _ answers: AddressTest.Answers, to target: String, method: RuleMethod,
+                                          delay: Int?) -> String {
         var parts: [String] = []
         switch answers.ruleHostPage {
         case .preflight: parts.append(Copy.addressTestPreflightAnswered(rule))
@@ -105,9 +110,10 @@ public struct AddressTestLines: Equatable, Sendable {
         case .target: parts.append(Copy.addressTestForward(rule, to: target))
         }
         if answers.otherPage != answers.ruleHostPage {
+            let waits = delay.map { " (" + Copy.delayPhrase($0) + ")" } ?? ""
             switch answers.otherPage {
-            case .forced(let status, _): parts.append(Copy.addressTestPreflightElsewhereForced(status))
-            case .target: parts.append(Copy.addressTestPreflightElsewhereSent(target))
+            case .forced(let status, _): parts.append(Copy.addressTestPreflightElsewhereForced(status) + waits)
+            case .target: parts.append(Copy.addressTestPreflightElsewhereSent(target) + waits)
             case .preflight: break
             }
         }

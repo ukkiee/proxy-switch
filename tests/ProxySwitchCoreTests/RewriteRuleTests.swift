@@ -172,8 +172,7 @@ import Testing
     @Test func aPassthroughRuleTakesEveryRewriteAndStillRefusesTheRest() throws {
         let all = passthrough { rule in Self.everyRewrite.forEach { $0(&rule) } }
         #expect(reasons([all]) == [])
-        for refused in [{ (rule: inout Rule) in rule.cors = true }, { $0.cacheOff = true }, { $0.keepResponseAddresses = true },
-                        { $0.delayMilliseconds = 10 }, { $0.forcedStatus = 503 }] {
+        for refused in [{ (rule: inout Rule) in rule.cors = true }, { $0.cacheOff = true }, { $0.keepResponseAddresses = true }] {
             var rule = all
             refused(&rule)
             #expect(reasons([rule]).contains(.responseOptionsOnPassthrough))

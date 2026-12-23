@@ -95,9 +95,37 @@ public enum RuleEdits {
                         replaceResponseBody: request.replaceResponseBody)
         let problems = RuleBook.problems(in: ConfigFile(rules: [rule]))
         guard problems.isEmpty else {
-            throw ControlError(.invalidRule, "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))
+            let refused = problems.contains { $0.reason == .responseOptionsOnPassthrough }
+                ? passthroughOptionsRefused(rule, given: (request.cors, request.cacheOff, request.keepResponseAddresses)) : nil
+            throw ControlError(.invalidRule, refused ?? "the rule does not pass the checks", detail: .array(problems.map { .string(describe($0.reason)) }))
         }
         return rule
+    }
+
+    /// What to give instead, for the options Core refuses on a passthrough
+    /// rule as one reason (`responseOptionsOnPassthrough`). `given`: the
+    /// options this command turns on. One it does not came with the rule, so
+    /// leaving it out is no help: it takes the flag that turns it off, as one
+    /// `before`, the rule as saved, already had. `clearsStatus`: the command
+    /// takes the status off, so the way out is not to give one.
+    static func passthroughOptionsRefused(_ rule: Rule, before: Rule? = nil, given: (cors: Bool, cacheOff: Bool, keepAddresses: Bool),
+                                          clearsStatus: Bool = false) -> String {
+        func off(_ flag: String, _ given: Bool, _ had: Bool?) -> String {
+            guard given else { return "add --no-\(flag)" }
+            return had == true ? "give --no-\(flag) instead of --\(flag)" : "leave out --\(flag)"
+        }
+        var parts: [String] = []
+        if rule.cors, rule.forcedStatus == nil {
+            let without = off("cors", given.cors, before?.cors)
+            // A replaced response body cannot stand beside a status.
+            let withStatus = clearsStatus || rule.replaceResponseBody != nil ? "" : "add --status CODE or "
+            parts.append("takes CORS only with a forced status (\(withStatus)\(without))")
+        }
+        if rule.cacheOff { parts.append("cannot turn caching off (\(off("cache-off", given.cacheOff, before?.cacheOff)))") }
+        if rule.keepResponseAddresses {
+            parts.append("has no target whose addresses to keep (\(off("keep-addresses", given.keepAddresses, before?.keepResponseAddresses)))")
+        }
+        return "a passthrough rule " + parts.joined(separator: ", ")
     }
 
     /// Adds the rule and switches it on. The same --name replaces that rule;
@@ -236,6 +264,17 @@ public enum RuleEdits {
         case .otherGroups(let blocking)?:
             throw ControlError(.ruleConflict, onInOtherGroupMessage(blocking, wanted: rule.group, in: rules),
                                detail: .object(["existing": .array(blocking.map(summary))]), matchClash: found)
+        }
+    }
+
+    /// Whether an edit is held to `checkClash`: its methods, GraphQL names or
+    /// group are not those of a rule in `before`, the ones the person knew it
+    /// as. A new pattern counts only with `isSwitched`, the switch set
+    /// elsewhere since the edit was opened: neither side saw it beside the
+    /// rules it now meets.
+    package static func holdsToClash(_ rule: Rule, from before: [Rule], isSwitched: Bool) -> Bool {
+        before.contains {
+            $0.methods != rule.methods || $0.graphQLOperations != rule.graphQLOperations || $0.group != rule.group || (isSwitched && $0.match != rule.match)
         }
     }
 

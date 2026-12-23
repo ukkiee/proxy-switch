@@ -139,9 +139,9 @@ import Testing
     /// The total holds every kind of body, so the message names all three.
     @Test func theTotalMessageNamesEveryKindOfBody() {
         let korean = Language.$bound.withValue(.korean) { Copy.ruleProblem(.forcedBodiesTooLarge) }
-        #expect(["강제", "요청 본문", "응답 본문", "256"].allSatisfy { korean.contains($0) })
+        #expect(["규칙 응답", "요청 본문", "응답 본문", "256"].allSatisfy { korean.contains($0) })
         let english = Language.$bound.withValue(.english) { Copy.ruleProblem(.forcedBodiesTooLarge) }
-        #expect(["Forced", "request", "response", "256"].allSatisfy { english.contains($0) })
+        #expect(["ule response", "request", "response", "256"].allSatisfy { english.contains($0) })
     }
 
     /// A group that could not be turned on says which values are missing and

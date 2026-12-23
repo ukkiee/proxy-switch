@@ -72,6 +72,16 @@ public enum RequestDestination: Equatable, Sendable {
         case .local, .remote, .realServer, .forced, .forcedBody, .preflight: true
         }
     }
+
+    /// Whether the request waited its rule's delay: the engine waits before a
+    /// target and before a rule's own answer, not before a preflight it
+    /// answers or a request it refuses.
+    var waitedForDelay: Bool {
+        switch self {
+        case .local, .remote, .realServer, .forced, .forcedBody: true
+        case .unrouted, .preflight, .refused: false
+        }
+    }
 }
 
 /// The rule a request matched, as the person knows it.
@@ -209,7 +219,8 @@ public enum RequestLog {
             let failure = record["failure"]?.string
             let ruleID = record["rule"]?["id"]?.string
             let matched = ruleID.flatMap { id in rules.first { $0.id == id } }
-            let delay = matched?.delayMilliseconds
+            let destination = RequestDestination(kind: record["kind"]?.string, target: record["target"]?.string)
+            let delay = destination.waitedForDelay ? matched?.delayMilliseconds : nil
             let milliseconds = record["durationMilliseconds"]?.int
             let excess = milliseconds.map { $0 - (delay ?? 0) }
             let (host, path) = split(url)
@@ -219,7 +230,7 @@ public enum RequestLog {
                 outcome: RequestOutcome(status: status, failure: failure),
                 status: failure == nil ? status.map(String.init) ?? "-" : Copy.logFailed,
                 reason: failure.map(Copy.logFailure),
-                destination: RequestDestination(kind: record["kind"]?.string, target: record["target"]?.string),
+                destination: destination,
                 target: record["target"]?.string,
                 rule: RequestRuleLabel(id: ruleID, recordedName: record["rule"]?["name"]?.string, rules: rules),
                 ruleID: ruleID,
