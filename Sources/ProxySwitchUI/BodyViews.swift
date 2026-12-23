@@ -4,7 +4,7 @@ import ProxySwitchPresentation
 import SwiftUI
 
 /// Keep the body or replace it with the text typed, whole: its format, the
-/// code editor or a form's fields, and what is wrong with it.
+/// code editor, a query and its variables or a form's fields, and what is wrong with it.
 struct BodySection: View {
     @Bindable var store: PanelStore
     let side: MessageSide
@@ -48,8 +48,8 @@ private struct BodySize: View {
     }
 }
 
-/// The body on a screen of its own, as tall as the panel may be. Always the
-/// text itself, a form's fields included.
+/// The body on a screen of its own, as tall as the panel may be: a query and
+/// its variables, or the text itself, a form's fields included.
 struct BodyScreen: View {
     @Bindable var store: PanelStore
 
@@ -88,30 +88,60 @@ private struct BodyEditor: View {
     let place: Place
 
     @State private var handle = CodeEditorHandle()
+    @State private var variablesHandle = CodeEditorHandle()
+    /// The area that last got the keys; only that one is outlined (`PanelStore.editingBody`).
+    @State private var areaWithKeys = Area.text
     @State private var reader = BodyReader()
     /// What is said of the body now; nil until the first look, which is said
     /// at once. While typing, the next waits for a pause, since a text half
     /// typed is nearly always broken. The one before it stays until then.
     @State private var said: Said?
-    /// The text the format button left alone, and why.
+    /// The text the format button left alone, in which body, and why.
     @State private var unformatted: Unformatted?
 
     private static let pause = Duration.milliseconds(700)
+    /// A few lines, as most variables are, so both areas show together.
+    private static let variablesHeights: ClosedRange<CGFloat> = 60...140
+    private static let variablesMostOnScreen: CGFloat = 220
+    /// Whatever lines of warning there are, a few lines of each area show on the screen of its own.
+    private static let leastOnScreen: CGFloat = 80
 
-    /// The type sent, in the menu, and the JSON problem, under the text: one
+    private enum Area { case text, query, variables }
+
+    /// What is wrong with the body as it stands.
+    private enum Fault: Equatable {
+        case json(JSONProblem)
+        case variablesNoObject
+        case variablesBecomeKeys
+        case strayName(String)
+    }
+
+    /// The type sent, in the menu, and the faults, under the text: one
     /// reading of the body, so the two never speak of different texts.
     private struct Said: Equatable {
+        /// The body is in two areas, a query and its variables.
+        let isGraphQL: Bool
         /// The type the header rows set, nil for automatic.
         let declared: String?
         let sentType: String
         /// The format the menu's automatic choice names, nil with no text yet.
         let automatic: BodyFormat?
-        let problem: JSONProblem?
+        let faults: [Fault]
 
-        /// Whether typing made this out of `said`. Another declared type was
-        /// chosen, and a problem that is gone is no longer to be said.
+        var problem: JSONProblem? {
+            for case .json(let problem) in faults { return problem }
+            return nil
+        }
+        var strayName: String? {
+            for case .strayName(let name) in faults { return name }
+            return nil
+        }
+
+        /// Whether typing made this out of `said`. Another declared type or
+        /// format was chosen, and a fault that is gone is no longer to be said.
         func waits(after said: Said) -> Bool {
-            self != said && declared == said.declared && (problem != nil || said.problem == nil)
+            let onlyMended = faults.count < said.faults.count && faults.allSatisfy(said.faults.contains)
+            return self != said && declared == said.declared && isGraphQL == said.isGraphQL && !onlyMended
         }
     }
 
@@ -122,11 +152,13 @@ private struct BodyEditor: View {
 
     private struct Unformatted {
         let text: String
+        /// The whole body's size, which the limit is about.
+        let bytes: Int
         let why: JSONLayout
     }
 
-    private var text: Binding<String> {
-        side == .request ? $store.form.request.body.text : $store.form.response.body.text
+    private func area(_ area: WritableKeyPath<RewriteBody, String>) -> Binding<String> {
+        side == .request ? $store.form.request.body[dynamicMember: area] : $store.form.response.body[dynamicMember: area]
     }
 
     private var isScreen: Bool {
@@ -139,21 +171,17 @@ private struct BodyEditor: View {
         let type = store.form.bodyType(side)
         let syntax = store.form.bodySyntax(side)
         let declared = store.form.declaredBodyType(side)
-        let reading = reader.read(current.text, declared, syntax)
-        let automatic = current.text.isEmpty ? nil : BodyFormat(contentType: declared == nil ? reading.sentType : reader.automaticType(current.text))
-        let now = Said(declared: declared, sentType: reading.sentType, automatic: automatic, problem: reading.problem)
+        let graphQL = store.form.editsBodyAsGraphQL(side) ? current.graphQL : nil
+        let (sentType, faults, canIndent) = read(current.text, graphQL, declared, syntax)
+        let automatic = current.text.isEmpty ? nil : BodyFormat(contentType: declared == nil ? sentType : reader.automaticType(current.text))
+        let now = Said(isGraphQL: graphQL != nil, declared: declared, sentType: sentType,
+                       automatic: graphQL != nil && automatic == .json ? .graphQL : automatic, faults: faults)
         let shown = said.flatMap { now.waits(after: $0) ? $0 : nil } ?? now
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 BodyFormatMenu(store: store, side: side, type: type, automatic: shown.automatic)
                 Spacer(minLength: 0)
-                if syntax == .json {
-                    Button(Copy.bodyIndent, action: indent)
-                    .buttonStyle(HoverButtonStyle())
-                    .disabled(!reading.canIndent)
-                    .help(Copy.bodyIndentHelp)
-                    .accessibilityHint(Copy.bodyIndentHelp)
-                }
+                if syntax == .json, graphQL == nil { indentButton(canIndent) }
                 if !isScreen {
                     Button { store.openBodyEditor() } label: {
                         Label(Copy.bodyEnlarge, systemImage: "arrow.up.left.and.arrow.down.right")
@@ -165,6 +193,8 @@ private struct BodyEditor: View {
             }
             .font(.system(size: 11, weight: .medium))
             switch place {
+            case _ where graphQL != nil:
+                queryAndVariables(shown, canIndent)
             case .form(_, let reveal) where store.form.editsBodyAsFields(side):
                 BodyFieldRows(store: store, side: side, reveal: reveal)
             case .form(let heights, _):
@@ -179,10 +209,13 @@ private struct BodyEditor: View {
                 editor(syntax, shown.problem, .filling)
             }
             if let problem = shown.problem {
-                WarningLine(Copy.jsonProblem(problem, sentType: shown.sentType))
+                WarningLine(graphQL == nil ? Copy.jsonProblem(problem, sentType: shown.sentType) : Copy.variablesProblem(problem, sentType: shown.sentType))
                     .help(Copy.jsonProblemHelp(sentType: shown.sentType))
             }
-            if let unformatted, unformatted.text.sameBytes(as: current.text) {
+            if shown.faults.contains(.variablesNoObject) { WarningLine(Copy.variablesNoObject) }
+            if shown.faults.contains(.variablesBecomeKeys) { WarningLine(Copy.variablesBecomeKeys) }
+            if let refusal = current.graphQLRefusal { WarningLine(Copy.graphQLRefused(refusal)) }
+            if let unformatted, unformatted.bytes == current.bytes, unformatted.text.sameBytes(as: graphQL?.variables ?? current.text) {
                 switch unformatted.why {
                 case .overLimit(let bytes): WarningLine(Copy.bodyIndentOverLimit(bytes: bytes))
                 case .broken, .text: EmptyView()
@@ -192,6 +225,12 @@ private struct BodyEditor: View {
                 Text(Copy.rewriteBodyMissing)
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !isScreen, side == .request, let hint = store.form.graphQLBodyHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if isScreen {
@@ -207,31 +246,86 @@ private struct BodyEditor: View {
         }
     }
 
-    /// Lays out the text as it is on screen when the button is pressed.
+    private func read(_ text: String, _ graphQL: GraphQLBody?, _ declared: String?, _ syntax: BodyFormat) -> (sentType: String, faults: [Fault], canIndent: Bool) {
+        guard let graphQL else {
+            let reading = reader.read(text, declared, syntax)
+            return (reading.sentType, reading.problem.map { [.json($0)] } ?? [], reading.canIndent)
+        }
+        let reading = reader.read(graphQL, text, declared)
+        return (reading.sentType, (reading.strayName.map { [.strayName($0)] } ?? []) + (reading.problem.map { [.json($0)] } ?? [])
+            + (reading.variablesAreNoObject ? [.variablesNoObject] : []) + (reading.variablesBecomeKeys ? [.variablesBecomeKeys] : []), reading.canIndent)
+    }
+
+    private func indentButton(_ canIndent: Bool) -> some View {
+        Button(Copy.bodyIndent, action: indent)
+            .buttonStyle(HoverButtonStyle())
+            .disabled(!canIndent)
+            .help(Copy.bodyIndentHelp)
+            .accessibilityHint(Copy.bodyIndentHelp)
+    }
+
+    /// Lays out the JSON as it is on screen when the button is pressed.
     private func indent() {
+        let isGraphQL = store.form.editsBodyAsGraphQL(side)
+        let handle = isGraphQL ? variablesHandle : handle
         guard let text = handle.finishedText() else { return }
-        let layout = JSONLayout(text)
+        let bytes = store.form.rewrite(side).body.bytes
+        let layout = JSONLayout(text, besides: isGraphQL ? bytes - text.utf8.count : 0)
         if case .text(let laidOut) = layout {
             unformatted = nil
             handle.replaceText(with: laidOut)
         } else {
-            unformatted = Unformatted(text: text, why: layout)
+            unformatted = Unformatted(text: text, bytes: bytes, why: layout)
         }
     }
 
     private func editor(_ syntax: BodyFormat, _ problem: JSONProblem?, _ height: CodeEditor.Height) -> some View {
+        codeArea(.text, area(\.text), syntax, isAutomatic: store.form.bodyType(side) == .automatic, problem, height, Copy.bodyTextLabel(side), handle)
+    }
+
+    /// The two areas of a GraphQL body, each with its name over it. On the
+    /// screen of its own the query takes what room the variables leave.
+    @ViewBuilder private func queryAndVariables(_ shown: Said, _ canIndent: Bool) -> some View {
+        let heights: (query: CodeEditor.Height, variables: CodeEditor.Height) = switch place {
+        case .form(let heights, _): (.fitting(heights), .fitting(Self.variablesHeights))
+        case .screen: (.filling, .filling)
+        }
+        Text(Copy.graphQLQuery)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+        codeArea(.query, area(\.typedQuery), alongside: $store.form.request.body.followingOperationName, .graphQL, nil, heights.query, Copy.graphQLQueryLabel, handle)
+            .frame(minHeight: isScreen ? Self.leastOnScreen : nil)
+        if let name = shown.strayName { WarningLine(Copy.strayOperationName(name)) }
+        HStack {
+            Text(Copy.graphQLVariables)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            indentButton(canIndent)
+                .font(.system(size: 11, weight: .medium))
+        }
+        codeArea(.variables, area(\.typedVariables), .json, shown.problem, heights.variables, Copy.graphQLVariablesLabel, variablesHandle)
+            .frame(minHeight: isScreen ? Self.leastOnScreen : nil, maxHeight: isScreen ? Self.variablesMostOnScreen : nil)
+    }
+
+    private func codeArea(_ area: Area, _ text: Binding<String>, alongside: Binding<String?>? = nil, _ syntax: BodyFormat, isAutomatic: Bool = false, _ problem: JSONProblem?,
+                          _ height: CodeEditor.Height, _ label: String, _ handle: CodeEditorHandle) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let line: Int? = switch problem {
         case .line(let line), .trailingComma(let line): line
         case .endsEarly, .sentAsText, nil: nil
         }
-        return CodeEditor(text: text, contents: ByteText(wrappedValue: text.wrappedValue), syntax: syntax,
-                          isAutomatic: store.form.bodyType(side) == .automatic, problemLine: line, height: height, label: Copy.bodyTextLabel(side), handle: handle,
-                          keysChanged: store.bodyArea)
+        return CodeEditor(text: text, alongside: alongside, contents: ByteText(wrappedValue: text.wrappedValue), syntax: syntax, isAutomatic: isAutomatic, problemLine: line,
+                          height: height, label: label, handle: handle) { id, hasKeys in
+            if hasKeys { areaWithKeys = area }
+            store.bodyArea(id, hasKeys: hasKeys)
+        }
             .background(Color.primary.opacity(0.06), in: shape)
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(store.editingBody ? BrandColor.color : Color.primary.opacity(0.14), lineWidth: 1)
+                shape.strokeBorder(store.editingBody && areaWithKeys == area ? BrandColor.color : Color.primary.opacity(0.14), lineWidth: 1)
                     .allowsHitTesting(false)
             }
     }
@@ -255,12 +349,21 @@ private struct WarningLine: View {
 @MainActor
 private final class BodyReader {
     private var last: (text: String, declared: String?, syntax: BodyFormat, reading: BodyReading)?
+    private var lastGraphQL: (body: GraphQLBody, declared: String?, reading: GraphQLReading)?
     private var lastAutomatic: (text: String, type: String)?
 
     func read(_ text: String, _ declared: String?, _ syntax: BodyFormat) -> BodyReading {
         if let last, last.declared == declared, last.syntax == syntax, last.text.sameBytes(as: text) { return last.reading }
         let reading = BodyReading(text: text, declared: declared, syntax: syntax)
         last = (text, declared, syntax, reading)
+        return reading
+    }
+
+    /// `text` is the whole body, which `body` writes.
+    func read(_ body: GraphQLBody, _ text: String, _ declared: String?) -> GraphQLReading {
+        if let lastGraphQL, lastGraphQL.declared == declared, lastGraphQL.body == body { return lastGraphQL.reading }
+        let reading = GraphQLReading(body, text: text, declared: declared)
+        lastGraphQL = (body, declared, reading)
         return reading
     }
 

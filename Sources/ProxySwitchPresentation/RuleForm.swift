@@ -90,7 +90,7 @@ public struct RuleForm: Equatable, Sendable {
     /// The request and response editor's two sides: headers, cookies and bodies.
     public var request = MessageRewrite() {
         // However the type came to be a form's, by the menu or in a header row.
-        didSet { if request.hasFormBody, !oldValue.hasFormBody { request.settleBodyEditor() } }
+        didSet { if request.hasFormBody, !oldValue.hasFormBody { request.settleBodyEditor(.request) } }
     }
     public var response = MessageRewrite()
     /// Where the editor sits, fixed when the form opens so it does not move while typing.
@@ -289,7 +289,7 @@ public struct RuleForm: Equatable, Sendable {
         }
         return rewriteTab != old.rewriteTab || targetMode != old.targetMode || useRegex != old.useRegex
             || request.body.replaces != old.request.body.replaces || response.body.replaces != old.response.body.replaces
-            || MessageSide.allCases.contains { editsBodyAsFields($0) != old.editsBodyAsFields($0) }
+            || MessageSide.allCases.contains { editsBodyAsFields($0) != old.editsBodyAsFields($0) || editsBodyAsGraphQL($0) != old.editsBodyAsGraphQL($0) }
             || actions(self) != actions(old)
     }
 

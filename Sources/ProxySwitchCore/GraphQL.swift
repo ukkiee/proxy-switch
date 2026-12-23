@@ -98,8 +98,16 @@ public enum GraphQLOperation {
     /// The name of a query document's one operation; nil when it is unnamed
     /// or there are more, since the server is then told which by operationName alone.
     public static func name(inQuery query: String) -> String? {
+        guard let names = operations(inQuery: query), names.count == 1, let name = names[0] else { return nil }
+        return isName(name) ? name : nil
+    }
+
+    /// The names of a query document's operations in order, nil for an unnamed
+    /// one; empty when it holds fragments alone. Nil when `query` does not
+    /// read as a document a request may carry.
+    public static func operations(inQuery query: String) -> [String?]? {
         var reader = GraphQLDocumentReader(Array(query.utf8))
-        return reader.onlyOperationName().flatMap { isName($0) ? $0 : nil }
+        return reader.operations()
     }
 
     /// What the start of a body says about the rest.
@@ -417,26 +425,39 @@ private struct GraphQLDocumentReader {
 
     init(_ bytes: [UInt8]) { self.bytes = bytes }
 
-    /// nil when there is no operation, more than one, an unnamed one, or
-    /// anything a request document may not hold.
-    mutating func onlyOperationName() -> String? {
+    /// Each operation's name, nil for an unnamed one. Nil when there is
+    /// neither an operation nor a fragment, or anything a request document may not hold.
+    mutating func operations() -> [String?]? {
         var names: [String?] = []
+        var hasFragment = false
         while let token = next() {
             switch token {
             case .open(UInt8(ascii: "{")):
+                // JSON written into the query, "{\"match\": …}", is no selection.
+                guard beginsSelection(), skipToClose() else { return nil }
                 names.append(nil)
-                guard skipToClose() else { return nil }
             case .name("query"), .name("mutation"), .name("subscription"):
                 guard let after = next() else { return nil }
                 if case .name(let name) = after { names.append(name) } else { names.append(nil) }
                 guard skipBody(after: after) else { return nil }
             case .name("fragment"):
                 guard skipBody(after: nil) else { return nil }
+                hasFragment = true
             case .text: continue // A description in front of a definition.
             default: return nil
             }
         }
-        return names.count == 1 ? names[0] : nil
+        return names.isEmpty && !hasFragment ? nil : names
+    }
+
+    /// Whether a field or a "..." comes next.
+    private func beginsSelection() -> Bool {
+        var ahead = self
+        switch ahead.next() {
+        case .name: return true
+        case .other: return bytes[ahead.at - 1] == UInt8(ascii: ".")
+        default: return false
+        }
     }
 
     /// Past variables and directives, whose brackets may hold braces, and

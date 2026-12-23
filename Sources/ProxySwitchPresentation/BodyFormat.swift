@@ -3,20 +3,23 @@ import ProxySwitchCore
 
 /// What a replaced body is written in, as the format menu offers it.
 public enum BodyFormat: CaseIterable, Hashable, Sendable {
-    case json, text, html, xml, javaScript
+    case json
+    /// A JSON object with a query and its variables, edited as those two; requests only.
+    case graphQL
+    case text, html, xml, javaScript
     /// application/x-www-form-urlencoded; requests only.
     case form
 
     /// The menu's choices on `side`, top to bottom.
     public static func choices(_ side: MessageSide) -> [BodyFormat] {
-        side == .request ? allCases : allCases.filter { $0 != .form }
+        side == .request ? allCases : allCases.filter { $0 != .form && $0 != .graphQL }
     }
 
     /// The Content-Type the menu writes for it.
     public var contentType: String {
         switch self {
         // No charset parameter: RFC 8259 11 and the urlencoded type define none.
-        case .json: "application/json"
+        case .json, .graphQL: "application/json"
         case .text: "text/plain; charset=utf-8"
         case .html: "text/html; charset=utf-8"
         case .xml: "application/xml"
@@ -30,7 +33,7 @@ public enum BodyFormat: CaseIterable, Hashable, Sendable {
     static func automatic(_ text: String) -> BodyFormat { JSONText.looksLikeOne(text) ? .json : .text }
 
     /// The format a Content-Type value reads as, parameters aside; nil for a
-    /// type the menu does not know.
+    /// type the menu does not know. Never `.graphQL`, whose type is JSON's.
     public init?(contentType: String) {
         let essence = contentType.prefix { $0 != ";" }.trimmingCharacters(in: .whitespaces).lowercased()
         switch essence {
@@ -87,15 +90,34 @@ extension MessageRewrite {
     /// The body replaced with a form's (application/x-www-form-urlencoded).
     var hasFormBody: Bool { body.replaces && bodyType(.request) == .format(.form) }
 
-    /// Rows for a form body short enough for them, else text. Settled as the
-    /// editor comes on screen and when a format is chosen, never by a key: the
-    /// other editor would take the place of the one being typed in.
-    mutating func settleBodyEditor() { body.editsAsFields = body.fitsFields }
+    /// Rows for a form body short enough for them, a query and its variables
+    /// for a GraphQL one, else text. Settled as the editor comes on screen and
+    /// when a format is chosen, never by a key: the other editor would take
+    /// the place of the one being typed in.
+    mutating func settleBodyEditor(_ side: MessageSide) {
+        body.editsAsFields = body.fitsFields
+        body.settleGraphQL(isJSON: side == .request && bodySyntax(side) == .json, mayStay: side == .request && mayHoldGraphQL)
+    }
+
+    /// The type goes out as JSON, or is left to the engine: what a query and its variables can go under.
+    private var mayHoldGraphQL: Bool {
+        let type = bodyType(.request)
+        return type == .automatic || type == .format(.json)
+    }
+
+    /// The body is edited as a query and its variables.
+    var editsAsGraphQL: Bool { body.graphQL != nil && mayHoldGraphQL }
 
     /// The menu's choice, written into the header rows; nil is automatic. A
-    /// value that already reads as `format` stays, its charset or +json type included.
+    /// value that already reads as `format` stays, its charset or +json type
+    /// included. GraphQL is not chosen over a text it cannot be read from.
     mutating func chooseFormat(_ format: BodyFormat?, _ side: MessageSide) {
-        guard let format else {
+        if format == .graphQL {
+            guard body.openGraphQL() else { return }
+        } else {
+            body.leaveGraphQL(for: format)
+        }
+        guard let format = format == .graphQL ? .json : format else {
             headers.removeAll { $0.isContentType && $0.action == .set }
             return
         }
@@ -139,13 +161,17 @@ extension MessageRewrite {
 }
 
 extension RuleForm {
-    public func bodyType(_ side: MessageSide) -> BodyType { rewrite(side).bodyType(side) }
+    /// What the format menu shows as chosen.
+    public func bodyType(_ side: MessageSide) -> BodyType {
+        let type = rewrite(side).bodyType(side)
+        return type == .format(.json) && editsBodyAsGraphQL(side) ? .format(.graphQL) : type
+    }
     public func declaredBodyType(_ side: MessageSide) -> String? { rewrite(side).declaredType }
     public func bodySyntax(_ side: MessageSide) -> BodyFormat { rewrite(side).bodySyntax(side) }
     public mutating func chooseBodyFormat(_ format: BodyFormat?, _ side: MessageSide) {
         change(side) {
             $0.chooseFormat(format, side)
-            $0.settleBodyEditor()
+            $0.settleBodyEditor(side)
         }
     }
     public mutating func setReplacesBody(_ replaces: Bool, _ side: MessageSide) { change(side) { $0.setReplacesBody(replaces, side) } }
@@ -154,10 +180,21 @@ extension RuleForm {
     public func editsBodyAsFields(_ side: MessageSide) -> Bool { isFormBody(side) && rewrite(side).body.editsAsFields }
     /// A form body edited as text all the same.
     public func editsFormBodyAsText(_ side: MessageSide) -> Bool { isFormBody(side) && !rewrite(side).body.editsAsFields }
+    /// The body is edited as a query and its variables (`GraphQLBody`).
+    public func editsBodyAsGraphQL(_ side: MessageSide) -> Bool { side == .request && request.editsAsGraphQL }
+    /// Shown under a GraphQL body while no name narrows the rule: whatever
+    /// operation was sent, each body the rule replaces becomes this one.
+    public var graphQLBodyHint: String? {
+        guard request.body.replaces, editsBodyAsGraphQL(.request), case .success(nil) = readGraphQLNames else { return nil }
+        return Copy.graphQLBodyTakesEveryRequest
+    }
     private func isFormBody(_ side: MessageSide) -> Bool { side == .request && request.hasFormBody }
 
     /// `MessageRewrite.settleBodyEditor` for the tab whose editor comes on screen.
-    public mutating func settleBodyEditor() { change(rewriteTab) { $0.settleBodyEditor() } }
+    public mutating func settleBodyEditor() {
+        let side = rewriteTab
+        change(side) { $0.settleBodyEditor(side) }
+    }
 
     mutating func change(_ side: MessageSide, _ change: (inout MessageRewrite) -> Void) {
         switch side {
@@ -210,11 +247,12 @@ public enum JSONLayout: Equatable, Sendable {
     case overLimit(bytes: Int)
     case broken(JSONProblem)
 
-    public init(_ text: String) {
+    /// `besides`: how many bytes the body has around `text`.
+    public init(_ text: String, besides: Int = 0) {
         switch JSONText.read(text) {
         case .failure(let problem): self = .broken(problem)
         case .success(let json):
-            let bytes = json.indentedBytes
+            let bytes = json.indentedBytes + besides
             self = bytes > RuleBook.forcedBodyLimit ? .overLimit(bytes: bytes) : .text(json.indented)
         }
     }

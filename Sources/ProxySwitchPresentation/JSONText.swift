@@ -92,6 +92,79 @@ public struct JSONText: Sendable {
         }
     }
 
+    /// One member of an object, by its bytes.
+    struct Member: Equatable, Sendable {
+        /// Where the "{" or "," in front of it is.
+        let separator: Int
+        /// Its quotes included.
+        let key: Range<Int>
+        let value: Range<Int>
+    }
+
+    /// The members of a text that is one object, in order; nil for any other JSON.
+    var members: [Member]? {
+        guard tokens.first == .open(UInt8(ascii: "{")) else { return nil }
+        var members: [Member] = []
+        var at = bytes.starts(with: Self.mark) ? Self.mark.count : 0
+        var (depth, separator, valueStart) = (0, 0, 0)
+        var key: Range<Int>?
+        for token in tokens {
+            while Self.isSpace(bytes[at]) { at += 1 }
+            let start = at
+            if case .value(let range) = token { at = range.upperBound } else { at += 1 }
+            func end(from start: Int) {
+                guard let name = key else { return }
+                members.append(Member(separator: separator, key: name, value: start..<at))
+                key = nil
+            }
+            switch token {
+            case .open:
+                if depth == 0 { separator = start }
+                if depth == 1 { valueStart = start }
+                depth += 1
+            case .close:
+                depth -= 1
+                if depth == 1 { end(from: valueStart) }
+            case .comma: if depth == 1 { separator = start }
+            case .colon: break
+            case .value:
+                guard depth == 1 else { continue }
+                if key == nil { key = start..<at } else { end(from: start) }
+            }
+        }
+        return members
+    }
+
+    /// The one value null.
+    var isNull: Bool {
+        guard tokens.count == 1, case .value(let range) = tokens[0] else { return false }
+        return bytes[range].elementsEqual("null".utf8)
+    }
+
+    /// The text a string token stands for; nil when it holds half a surrogate
+    /// pair, which no Swift text can.
+    func string(_ range: Range<Int>) -> String? { try? JSONDecoder().decode(String.self, from: Data(bytes[range])) }
+
+    /// `text` as a JSON string, quotes included. Escapes only what has to be.
+    static func quoted(_ text: String) -> [UInt8] {
+        var out: [UInt8] = [UInt8(ascii: "\"")]
+        out.reserveCapacity(text.utf8.count + 2)
+        for byte in text.utf8 {
+            switch byte {
+            case UInt8(ascii: "\""), UInt8(ascii: "\\"): out += [UInt8(ascii: "\\"), byte]
+            case 0x08: out += Array(#"\b"#.utf8)
+            case 0x09: out += Array(#"\t"#.utf8)
+            case 0x0A: out += Array(#"\n"#.utf8)
+            case 0x0C: out += Array(#"\f"#.utf8)
+            case 0x0D: out += Array(#"\r"#.utf8)
+            case 0..<0x20: out += Array((byte < 0x10 ? #"\u000"# : #"\u00"#).utf8) + Array(String(byte, radix: 16).utf8)
+            default: out.append(byte)
+            }
+        }
+        out.append(UInt8(ascii: "\""))
+        return out
+    }
+
     private enum Piece {
         case byte(UInt8)
         case copy(Range<Int>)

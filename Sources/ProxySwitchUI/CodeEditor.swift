@@ -41,6 +41,9 @@ struct CodeEditor: NSViewRepresentable {
     }
 
     @Binding var text: String
+    /// What a step of undo or redo sets back with the text, to the value it had
+    /// then; nil, or nil inside, when there is nothing.
+    var alongside: Binding<String?>?
     /// `text` again, told apart by its bytes: SwiftUI leaves the update out
     /// while every property equals its last, and a String does by "==".
     let contents: ByteText
@@ -113,11 +116,41 @@ struct CodeEditor: NSViewRepresentable {
         /// Set while the text comes from outside, and once the area is gone:
         /// what the view says then is not something typed.
         private var silent = false
+        /// `parent.alongside` before the step being undone or redone, and after it.
+        private var steppingFrom: String?
+        private var steppingTo: String?
 
         init(_ parent: CodeEditor) {
             self.parent = parent
             super.init()
             storage.delegate = self
+            for (name, action) in [
+                (Notification.Name.NSUndoManagerDidOpenUndoGroup, #selector(stepBegins)),
+                (.NSUndoManagerWillUndoChange, #selector(willStep)), (.NSUndoManagerWillRedoChange, #selector(willStep)),
+                (.NSUndoManagerDidUndoChange, #selector(didStep)), (.NSUndoManagerDidRedoChange, #selector(didStep)),
+            ] { NotificationCenter.default.addObserver(self, selector: action, name: name, object: undo) }
+        }
+
+        /// AppKit opens a group with the first change of a step, before the text
+        /// has it, and adds the keys that go with that one to the same group.
+        @objc private func stepBegins() {
+            guard undo.groupingLevel == 1, !undo.isUndoing, !undo.isRedoing, let now = parent.alongside?.wrappedValue else { return }
+            setBack(now)
+        }
+
+        private func setBack(_ value: String) {
+            undo.registerUndo(withTarget: self) { coordinator in
+                coordinator.steppingTo = value
+                if let from = coordinator.steppingFrom { coordinator.setBack(from) }
+            }
+        }
+
+        @objc private func willStep() { steppingFrom = parent.alongside?.wrappedValue }
+
+        /// Only now: the text put back is reported as typed text is, which can change it.
+        @objc private func didStep() {
+            if let steppingTo, !silent { parent.alongside?.wrappedValue = steppingTo }
+            (steppingFrom, steppingTo) = (nil, nil)
         }
 
         func undoManager(for view: NSTextView) -> UndoManager? { undo }

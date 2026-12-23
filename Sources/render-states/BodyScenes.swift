@@ -64,6 +64,31 @@ func bodyCases() -> [RenderCase] {
         window.flags = flags;
         """
     let form = "name=%ED%99%8D+%EA%B8%B8%EB%8F%99&plan=pro&tag=a%26b&tag=c%3Dd&redirect_uri_after_sign_in=https%3A%2F%2Fapp.example.com%2F"
+    let query = """
+        # The account page
+        query GetUser($id: ID!, $first: Int = 10) {
+          user(id: $id) @live {
+            name
+            ...OnPro
+            orders(first: $first, note: "beta") { id }
+          }
+        }
+        """
+    let variables = """
+        {
+          "id": "u-1024",
+          "first": 20
+        }
+        """
+    let short = "query GetUser($id: ID!) {\n  user(id: $id) { name }\n}"
+    /// A GraphQL body with these typed into its two areas.
+    func graphQL(_ query: String, _ variables: String, from text: String = "", _ more: @escaping (PanelStore) -> Void = { _ in }) -> AnyView {
+        adding(.request, text, .graphQL) { store in
+            store.form.request.body.typedQuery = query
+            store.form.request.body.typedVariables = variables
+            more(store)
+        }
+    }
     return [
         // JSON with no Content-Type row: the menu says automatic, and as what it goes out.
         RenderCase(name: "20a-body-automatic", height: .underCap) { adding(.response, json, nil) },
@@ -124,6 +149,32 @@ func bodyCases() -> [RenderCase] {
             adding(.response, broken, nil) { store in
                 store.form.response.headers = [RewriteRow(name: "Content-Type", value: "application/" + String(repeating: "vnd.example.account.", count: 40) + "v2+json; charset=utf-8")]
             }
+        },
+        // A query and its variables, an area each, and what a rule without names does.
+        RenderCase(name: "20u-body-graphql-empty", height: .atCap) { adding(.request, "", .graphQL) },
+        RenderCase(name: "20v-body-graphql", height: .atCap) { graphQL(query, variables) },
+        // The line is the variables' own, and operationName is one the query lacks.
+        RenderCase(name: "20w-body-graphql-errors", height: .atCap) {
+            graphQL(short, "{\n  \"id\": \"u-1024\"\n  \"first\": 20\n}", from: #"{"operationName":"GetAccount","query":""}"#)
+        },
+        // JSON, and no object.
+        RenderCase(name: "20x-body-graphql-variables-no-object", height: .atCap) { graphQL(short, #"["u-1024", 20]"#) { $0.openBodyEditor() } },
+        RenderCase(name: "20y-body-graphql-enlarged", height: .atCap) { graphQL(query, variables) { $0.openBodyEditor() } },
+        RenderCase(name: "20z-body-graphql-tallest-form", height: .atCap) {
+            graphQL((1...40).map { "query Q\($0) { user(id: \($0)) { name } }" }.joined(separator: "\n"), long, from: #"{"operationName":"GetAccount","query":""}"#) { store in
+                store.form.methods = [.POST]
+                store.form.request.headers += [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Request-Id", action: .drop)]
+                store.form.request.cookies = [RewriteRow(name: "beta", value: "1"), RewriteRow(name: "tracking", action: .drop)]
+            }
+        },
+        // GraphQL chosen for a text it cannot be read from: the text and its format stay.
+        RenderCase(name: "21a-body-graphql-refused", height: .underCap) { adding(.request, "name=Test User", .text) { $0.chooseBodyFormat(.graphQL, .request) } },
+        RenderCase(name: "21b-body-graphql-enlarged-errors", height: .atCap) {
+            graphQL(query, "{\n  \"id\": \"u-1024\",\n}", from: #"{"operationName":"GetAccount","query":""}"#) { $0.openBodyEditor() }
+        },
+        // Variables that end before their text does, and a name of many lines.
+        RenderCase(name: "21c-body-graphql-enlarged-keys", height: .atCap) {
+            graphQL(query, "{\n  \"id\": \"u-1024\"\n}, \"extensions\": {}", from: "{\"operationName\":\"Get\(String(repeating: #"\n"#, count: 38))Account\",\"query\":\"\"}") { $0.openBodyEditor() }
         },
         // pxs changed the note and the target while the form had its own: nothing is saved until asked again.
         RenderCase(name: "09v-edit-rule-changed", height: .underCap) {
