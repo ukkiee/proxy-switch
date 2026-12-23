@@ -3,6 +3,14 @@ import ProxySwitchCore
 import Testing
 @testable import ProxySwitchApplication
 
+private extension Rule {
+    func inGroup(_ name: String) -> Rule {
+        var rule = self
+        rule.group = name
+        return rule
+    }
+}
+
 /// An edit screen saves over a rule that changed since it was opened: the
 /// change is told before the screen's rule goes over it. The whole way from
 /// the form is in ProxySwitchUITests (`StaleSaveTests`).
@@ -13,10 +21,11 @@ import Testing
                     keepResponseAddresses: true, delayMilliseconds: 1, forcedStatus: 200, forcedBody: "f", methods: [.GET], graphQLOperations: ["Q"], dropHeaders: ["C"],
                     dropResponseHeaders: ["D"], cookies: [CookieSetting(name: "E", value: "1")], dropCookies: ["F"], responseCookies: ["G=1"],
                     dropResponseCookies: ["H"], replaceRequestBody: RequestBodySetting(text: "q"), replaceResponseBody: "s")
+        .inGroup("g")
 
     /// A setting added to `Rule` is compared as it is; this fails until it also has a name to be told by.
     @Test func everyValueOfARuleHasAName() {
-        let undecided: Set = ["id", "name", "enabled", "source", "group"]
+        let undecided: Set = ["id", "name", "enabled", "source"]
         let stored = Set(Mirror(reflecting: full).children.compactMap(\.label))
         // The names are the stored keys, which one property spells otherwise.
         let keys = Set(stored.subtracting(undecided).map { $0 == "graphQLOperations" ? "graphqlOperations" : $0 })

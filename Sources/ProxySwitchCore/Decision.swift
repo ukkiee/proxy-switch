@@ -21,9 +21,11 @@ public enum Decision: Equatable, Sendable {
     /// No enabled rule matched: the request goes to the real server unchanged.
     case noMatch
     /// A passthrough rule matched first: the real server, on purpose, so the
-    /// log can name the rule. Host, Origin and Referer stay as sent; the plans
-    /// carry only the rule's own changes to the request and the response.
-    case passthrough(RuleRef, HeaderPlan, ResponsePlan)
+    /// log can name the rule. The destination is the request's own address,
+    /// Host, Origin and Referer stay as sent, and the plans carry only the
+    /// rule's own changes to the request and the response. With a forced
+    /// status the server is never asked.
+    case passthrough(Forwarding)
     case forward(Forwarding)
     /// This rule could not tell whether the request is its own. Rules below it
     /// are not tried: the first match is unknown, so the request goes nowhere.
@@ -305,13 +307,16 @@ extension RuleBook {
             let destination: Destination
             switch rule.target {
             case .passthrough:
-                return .passthrough(
-                    ref,
-                    HeaderPlan(host: .keepOriginal, originRewrite: nil, set: rule.headers, drop: rule.rule.dropHeaders, cookies: cookies,
-                               dropsHeadersForReplacedBody: rule.rule.replaceResponseBody != nil, body: body),
-                    ResponsePlan(set: responseSet, drop: rule.rule.dropResponseHeaders, cookies: responseCookies,
-                                 body: rule.rule.replaceResponseBody, noStoreWhenChanged: true)
-                )
+                return .passthrough(Forwarding(
+                    rule: ref,
+                    destination: Destination(scheme: url.scheme, host: url.host, port: url.port, path: url.path, query: url.query),
+                    headers: HeaderPlan(host: .keepOriginal, originRewrite: nil, set: rule.headers, drop: rule.rule.dropHeaders, cookies: cookies,
+                                        dropsHeadersForReplacedBody: rule.rule.replaceResponseBody != nil, body: body),
+                    response: ResponsePlan(cors: rule.rule.cors ? CORSPolicy(hosts: routed) : nil, set: responseSet,
+                                           drop: rule.rule.dropResponseHeaders, cookies: responseCookies,
+                                           body: rule.rule.replaceResponseBody, noStoreWhenChanged: true),
+                    delayMilliseconds: rule.rule.delayMilliseconds, forcedStatus: rule.rule.forcedStatus, forcedBody: rule.rule.forcedBody
+                ))
             case .local(let port):
                 destination = Destination(scheme: .of(secure: false, webSocket: url.scheme.isWebSocket), host: "localhost", port: port, path: path, query: url.query)
             case .remote(let secure, let host, let port):

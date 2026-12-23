@@ -67,15 +67,6 @@ import Testing
         }]) == [])
     }
 
-    @Test func aPassthroughRuleTakesNeither() {
-        var delayed = patternRule("p", "app.example.com", .passthrough)
-        delayed.delayMilliseconds = 100
-        var forced = patternRule("p", "app.example.com", .passthrough)
-        forced.forcedStatus = 503
-        #expect(reasons([delayed]) == [.responseOptionsOnPassthrough])
-        #expect(reasons([forced]) == [.responseOptionsOnPassthrough])
-    }
-
     @Test func aForwardCarriesBoth() throws {
         let decided = try forwarding(try book([forward {
             $0.delayMilliseconds = 250

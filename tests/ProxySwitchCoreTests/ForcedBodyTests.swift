@@ -35,7 +35,7 @@ import Testing
         #expect(reasons([answering(205, "x")]) == [.forcedBody(.statusHasNoBody)])
         var passthrough = patternRule("p", "app.example.com", .passthrough)
         passthrough.forcedBody = "x"
-        #expect(reasons([passthrough]).contains(.responseOptionsOnPassthrough))
+        #expect(reasons([passthrough]) == [.forcedBody(.needsStatus)])
     }
 
     // The limit counts UTF-8 bytes, what the settings file and the wire carry, not characters.

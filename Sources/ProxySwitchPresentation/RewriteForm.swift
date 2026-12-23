@@ -95,8 +95,11 @@ public struct RewriteCount: Equatable, Sendable {
     public var headers: Int
     public var cookies: Int
     public var body: Bool
+    /// The response side's direct answer and delay (`RuleForm.count`).
+    public var answersDirectly = false
+    public var delays = false
 
-    public var total: Int { headers + cookies + (body ? 1 : 0) }
+    public var total: Int { headers + cookies + (body ? 1 : 0) + (answersDirectly ? 1 : 0) + (delays ? 1 : 0) }
 }
 
 /// One side of the editor: the request's or the response's headers, cookies and body.
@@ -128,7 +131,8 @@ public struct MessageRewrite: Equatable, Sendable {
             guard let equals = line.firstIndex(of: "=") else { return RewriteRow(name: line) }
             return RewriteRow(name: String(line[..<equals]), value: String(line[line.index(after: equals)...]))
         } + rule.dropResponseCookies.map { RewriteRow(name: $0, action: .drop) }
-        if let text = rule.replaceResponseBody { body = RewriteBody(replaces: true, text: text) }
+        // One editor for both bodies: a rule holds only one of them.
+        if let text = rule.replaceResponseBody ?? rule.forcedBody { body = RewriteBody(replaces: true, text: text) }
     }
 
     public var count: RewriteCount {

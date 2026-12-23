@@ -153,6 +153,30 @@ enum Fake {
              delayMilliseconds: 1500, methods: [.GET, .HEAD, .POST])
     }
 
+    /// Rules whose own words fill the row: the real server or another one behind
+    /// a delay and a direct answer, with methods, without a note or a GraphQL name.
+    static var widestRules: [Rule] { [
+        Rule(id: "x-1", match: .pattern("api.example.com/orders", stripPath: false), target: .passthrough,
+             delayMilliseconds: 2000, forcedStatus: 500, methods: [.POST, .PATCH]),
+        Rule(id: "x-2", match: .pattern("api.example.com/refunds", stripPath: false), target: .passthrough,
+             delayMilliseconds: 20_000, forcedStatus: 503),
+        Rule(id: "x-3", match: .pattern("api.example.com/orders/search", stripPath: false), target: .remote("https://orders-staging.acme.test:8443"),
+             delayMilliseconds: 59_999, forcedStatus: 503, group: "checkout-redesign-staging", methods: [.OPTIONS, .DELETE, .PATCH]),
+        Rule(id: "x-4", note: Language.current.text("주문 저장 실패 화면 확인", "Check the failed-order screen"),
+             match: .pattern("api.example.com/orders", stripPath: false), target: .passthrough, delayMilliseconds: 2000, forcedStatus: 500,
+             methods: [.POST, .PATCH]),
+        // A server rule whose group name would cut its address, and a made one with room for it.
+        Rule(id: "x-5", match: .pattern("api.example.com/orders/history/export", stripPath: false),
+             target: .remote("https://orders-staging.acme.test:8443"), delayMilliseconds: 1234, group: "checkout-redesign-staging"),
+        Rule(id: "x-6", match: .pattern("auth.example.com", stripPath: false), target: .local(port: 3000), forcedStatus: 401,
+             group: "qa"),
+    ] }
+
+    static var widestHits: RuleHitsSeen {
+        RuleHitsSeen(hits: ["x-2": RuleHit(count: 3, lastAt: hitsReadAt.addingTimeInterval(-20 * 60)),
+                            "x-3": RuleHit(count: 9_999, lastAt: hitsReadAt.addingTimeInterval(-23 * 3600))], readAt: hitsReadAt)
+    }
+
     static var methodHits: RuleHitsSeen {
         RuleHitsSeen(hits: [
             "h-1": RuleHit(count: 12, lastAt: hitsReadAt.addingTimeInterval(-3 * 60)),
@@ -369,6 +393,11 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "04q-on-methods-hits-delay") {
         panel(Fake.status(.on, rules: Fake.methodRules + [Fake.longMethodRule])) { store in store.ruleHits = Fake.methodHits }
     },
+    // Rows with more to say than they hold and nothing asked yet: every switch,
+    // dot and button stays inside, and the words give way in the order of `RuleDetailLine.Cut`.
+    RenderCase(name: "04w-on-widest-rows") {
+        panel(Fake.status(.on, rules: Fake.widestRules)) { store in store.ruleHits = Fake.widestHits }
+    },
     // Rules on one GraphQL address, apart by name: after the methods, several
     // as the first and a count, a long one cut so the target's end stays.
     RenderCase(name: "04v-on-graphql") {
@@ -386,7 +415,7 @@ func allCases() -> [RenderCase] { [
     // A full list with a group partly on and a group name too long for the
     // row's badge or the menu's summary: both are cut, the rows keep their height.
     RenderCase(name: "04i-on-groups-partial-long-name", height: .underCap) {
-        let long = Language.current.text("결제 개편 스테이징 검증용 묶음", "checkout-redesign-staging-verification")
+        let long = Language.current.text("결제 개편 스테이징 검증용 그룹", "checkout-redesign-staging-verification")
         var rules = Fake.groupRules.map { rule in
             var rule = rule
             if rule.group == "staging" { rule.group = long }
@@ -399,6 +428,15 @@ func allCases() -> [RenderCase] { [
             rule.group = "local"
             return rule
         })
+        return panel(Fake.status(.on, rules: rules))
+    },
+    // Two groups on: the menu's title names both.
+    RenderCase(name: "04x-on-two-groups", height: .underCap) {
+        let rules = Fake.groupRules.map { rule in
+            var rule = rule
+            if rule.group != nil { rule.enabled = true }
+            return rule
+        }
         return panel(Fake.status(.on, rules: rules))
     },
     // The project line and the phone line together: their icons differ in
@@ -604,7 +642,7 @@ func allCases() -> [RenderCase] { [
         }
     },
     // The tallest add screen (08d) with the names' field too, one of them wrong.
-    RenderCase(name: "08s-add-advanced-graphql", height: .underCap) {
+    RenderCase(name: "08s-add-advanced-graphql", height: .atCap) {
         panel(Fake.status(.off)) { store in
             store.openAdd()
             store.form.pattern = "https://app\\.example\\.com/v[0-9]+/.*"
@@ -724,12 +762,11 @@ func allCases() -> [RenderCase] { [
             store.form.cacheOff = true
             store.form.methods = [.PUT, .PATCH, .DELETE]
             store.form.response.headers = [RewriteRow(name: "X-Frame-Options", value: "DENY")]
-            // A forced status answers without the target, so there is no body of its to replace.
-            store.form.response.body = RewriteBody()
+            store.form.response.body = RewriteBody(replaces: true, text: #"{"error":"maintenance","message":"Back soon."}"#)
             store.form.keepResponseAddresses = true
-            store.form.delayMilliseconds = 1500
-            store.form.forcedStatus = 503
-            store.form.forcedBody = #"{"error":"maintenance","message":"Back soon."}"#
+            store.form.delayText = "1500"
+            store.form.answersDirectly = true
+            store.form.statusText = "503"
             store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1"), RewriteRow(name: "X-Tenant", value: "acme")]
         }
     },
@@ -744,12 +781,79 @@ func allCases() -> [RenderCase] { [
     RenderCase(name: "09s-edit-graphql", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.graphQLRules)) { store in store.openEdit("q-2") }
     },
-    // A forced status with a set body: the Advanced line names the body and its size.
+    // A direct answer with a body: the editor's row names both, and Advanced offers CORS.
     RenderCase(name: "09d-edit-forced-body", height: .underCap) {
         panel(Fake.status(.on, rules: Fake.rules + Fake.standInRules)) { store in
             store.openEdit("s-2")
-            store.form.forcedBody = #"{"error":"session_expired","message":"Please sign in again."}"#
+            store.form.response.body = RewriteBody(replaces: true, text: #"{"error":"session_expired","message":"Please sign in again."}"#)
             store.form.showsAdvanced = true
+        }
+    },
+    // A direct answer on the real server, CORS off: the body written here, and
+    // what the answer leaves unused said under the response fields.
+    RenderCase(name: "09v-add-passthrough-direct", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.rewriteTab = .response
+            store.form.answersDirectly = true
+            store.form.statusText = "503"
+            store.form.response.body = RewriteBody(replaces: true, text: #"{"error":"maintenance"}"#)
+        }
+    },
+    // The same with CORS on, Advanced open: CORS is its only switch.
+    RenderCase(name: "09w-add-passthrough-direct-cors", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.rewriteTab = .response
+            store.form.answersDirectly = true
+            store.form.cors = true
+            store.form.showsAdvanced = true
+        }
+    },
+    // A direct answer of another server's rule, on the editor's own screen.
+    RenderCase(name: "09x-rewrites-screen-direct-server", height: .underCap) {
+        panel(Fake.status(.on)) { store in
+            store.openAdd(pattern: "app.example.com/api")
+            store.form.target = "localhost:3000"
+            store.openRewrites()
+            store.form.rewriteTab = .response
+            store.form.answersDirectly = true
+            store.form.statusText = "404"
+            store.form.response.headers = [RewriteRow(name: "Content-Security-Policy", action: .drop)]
+        }
+    },
+    // A delay and nothing else: the server still answers.
+    RenderCase(name: "09y-add-passthrough-delay", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.rewriteTab = .response
+            store.form.delayText = "2000"
+        }
+    },
+    // A save refused for the status and the delay: each said under its field,
+    // with the tab marked.
+    RenderCase(name: "09z-add-direct-errors", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1")]
+            store.form.answersDirectly = true
+            store.form.statusText = "302"
+            store.form.delayText = "2s"
+            if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
+        }
+    },
+    // The request tab of a direct answer: its changes are said to go unused.
+    RenderCase(name: "09za-add-direct-request-unused", height: .underCap) {
+        panel(Fake.status(.off)) { store in
+            store.openAddRewrite()
+            store.form.pattern = "account.example.com/api/me"
+            store.form.answersDirectly = true
+            store.form.request.headers = [RewriteRow(name: "X-Debug", value: "1")]
+            store.form.request.body = RewriteBody(replaces: true, text: "{}")
         }
     },
     // "복제" from the edit screen: the add screen with every setting filled
@@ -779,7 +883,7 @@ func allCases() -> [RenderCase] { [
     },
     // The request tab filled in: a header set and one removed, a cookie put
     // in and one taken out, a replaced body. The body warning sits under the target.
-    RenderCase(name: "07f-add-rewrite-request", height: .underCap) {
+    RenderCase(name: "07f-add-rewrite-request", height: .atCap) {
         panel(Fake.status(.off)) { store in
             store.openAddRewrite()
             store.form.pattern = "account.example.com/api/me"
@@ -791,7 +895,7 @@ func allCases() -> [RenderCase] { [
     },
     // The response tab filled in: the request tab's count still shows, and
     // the cookie warning sits under the response cookies.
-    RenderCase(name: "07g-add-rewrite-response", height: .underCap) {
+    RenderCase(name: "07g-add-rewrite-response", height: .atCap) {
         panel(Fake.status(.off)) { store in
             store.openAddRewrite()
             store.form.pattern = "account.example.com/api/me"
@@ -813,6 +917,24 @@ func allCases() -> [RenderCase] { [
             store.form.request.body = RewriteBody(replaces: true)
             store.form.response.cookies = [RewriteRow(name: "plan", value: "pro\u{01}")]
             store.form.rewriteTab = .response
+            if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
+        }
+    },
+    // Advanced open on a rule in a group: the field holds it, with the menu of
+    // the saved groups at its end.
+    RenderCase(name: "09zb-edit-group", height: .underCap) {
+        panel(Fake.status(.on, rules: Fake.groupRules)) { store in
+            store.openEdit("g-1")
+            store.form.showsAdvanced = true
+        }
+    },
+    // A group name past the limit, said under its field by the save's check.
+    RenderCase(name: "09zc-add-group-error", height: .underCap) {
+        panel(Fake.status(.off, rules: Fake.groupRules)) { store in
+            store.openAdd()
+            store.form.pattern = "app.example.com/checkout"
+            store.form.target = "3000"
+            store.form.group = String(repeating: Language.current.text("그룹", "group "), count: 41)
             if case .failure(let errors) = store.checkForm(newID: { "new" }) { store.showFormErrors(errors) }
         }
     },

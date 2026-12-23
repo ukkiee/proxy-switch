@@ -33,7 +33,7 @@ import Testing
         #expect(RuleForm(rule: limited("w", [.POST])).setWithPxsNote == nil)
         var delayed = limited("d", [.GET])
         delayed.delayMilliseconds = 2000
-        #expect(Language.$bound.withValue(.english) { RuleForm(rule: delayed).setWithPxsNote } == "Waits 2s before asking the target (set with pxs)")
+        #expect(RuleForm(rule: delayed).setWithPxsNote == nil)
     }
 
     /// Core judges the methods with the rest of the rule: a kept request body

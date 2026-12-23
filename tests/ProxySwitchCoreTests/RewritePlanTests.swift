@@ -14,7 +14,7 @@ func values(_ name: String, _ fields: [HTTPHeaderField]) -> [String] {
 func plans(_ rules: RuleBook, _ url: String, method: String = "GET", headers: [HTTPHeaderField] = []) throws -> (HeaderPlan, ResponsePlan) {
     switch rules.decide(try request(url), method: method, headers: headers) {
     case .forward(let forwarding): return (forwarding.headers, forwarding.response)
-    case .passthrough(_, let request, let response): return (request, response)
+    case .passthrough(let taken): return (taken.headers, taken.response)
     case let other:
         Issue.record("expected a rule to take it, got \(other)")
         throw ExpectedForward()

@@ -21,9 +21,15 @@ struct RewriteEditor: View {
     private var side: MessageSide { store.form.rewriteTab }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             RewriteTabs(store: store)
                 .id(FormSpot.rewriteTabs)
+            switch side {
+            case .request:
+                if let note = store.form.unusedRequestNote { EditorNote(note) }
+            case .response:
+                AnswerFields(store: store)
+            }
             rowsSection(.headers)
             rowsSection(.cookies)
             // A body area of its own per side, as with the rows below.
@@ -96,6 +102,75 @@ struct RewriteEditor: View {
     }
 }
 
+/// The top of the response tab: who answers, the direct answer's status and
+/// the delay, with what a direct answer leaves unused.
+private struct AnswerFields: View {
+    @Bindable var store: PanelStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // The delay shares the mode's row: it holds either way, and a row
+            // of its own would push the add screen to the panel's full height.
+            HStack {
+                label(Copy.answerModeLabel)
+                SegmentedSwitch(label: Copy.answerModeLabel, options: [(false, Copy.answerModeServer), (true, Copy.answerModeDirect)],
+                                selection: Binding { store.form.answersDirectly } set: { store.setAnswersDirectly($0) })
+                Spacer()
+                label(Copy.delayLabel)
+                TextField(Copy.delayPlaceholder, text: $store.form.delayText)
+                    .compactPanelField(label: Copy.delayLabel)
+                    .monospacedDigit()
+                    .frame(width: 64)
+                Text(verbatim: Copy.delayUnit)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            ErrorLines(.delay, store.formErrors.of(.delay))
+            if store.form.answersDirectly {
+                EditorNote(Copy.answerModeDirectExplained)
+                HStack {
+                    label(Copy.statusLabel)
+                    Spacer()
+                    TextField("", text: $store.form.statusText)
+                        .compactPanelField(label: Copy.statusLabel)
+                        .monospacedDigit()
+                        .frame(width: 64)
+                        // Digits only. Put back once the field has reported
+                        // them, so what it shows follows.
+                        .onChange(of: store.form.statusText) { _, typed in
+                            let digits = typed.filter { $0.isASCII && $0.isNumber }
+                            if digits != typed { store.form.statusText = digits }
+                        }
+                }
+                ErrorLines(.status, store.formErrors.of(.status))
+            }
+            if let note = store.form.unusedDropsNote { EditorNote(note) }
+            if let note = store.form.directNeedsCORSNote { EditorNote(note) }
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+    }
+}
+
+/// A line in the editor about what the choices above do.
+private struct EditorNote: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// The request and response tabs. Each says how many settings it holds and
 /// marks an error, so neither side's state hides behind the other.
 struct RewriteTabs: View {
@@ -115,7 +190,7 @@ struct RewriteTabs: View {
 
     private func tab(_ side: MessageSide) -> some View {
         let chosen = store.form.rewriteTab == side
-        let count = store.form.rewrite(side).count.total
+        let count = store.form.count(side).total
         let wrong = store.formErrors.any(on: side)
         return Button { store.form.rewriteTab = side } label: {
             HStack(spacing: 5) {
@@ -328,7 +403,7 @@ struct RewriteScreen: View {
     }
 
     private var errorSpots: [FormSpot] {
-        RewriteSection.allCases.map { FormField.rewrite($0, store.form.rewriteTab) }
+        FormField.editorFields(store.form.rewriteTab)
             .filter { !store.formErrors.of($0).isEmpty }
             .map(FormSpot.error)
     }

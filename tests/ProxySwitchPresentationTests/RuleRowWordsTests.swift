@@ -32,10 +32,15 @@ import Testing
     /// the value carries what they mean.
     @Test func detailsReadTheAnswerGroupAndSource() {
         let rule = Rule(id: "r-3", source: .cli, match: .pattern("auth.acme.test", stripPath: false), target: .local(port: 3000),
-                        forcedStatus: 401, group: "local")
+                        delayMilliseconds: 800, group: "local")
         #expect(Language.$bound.withValue(.english) { Copy.ruleRowDetails(row(rule)) }
-            == "localhost:3000 · forced 401, Group: local, Added from the CLI")
+            == "localhost:3000 · 800ms delay, Group: local, Added from the CLI")
         #expect(Language.$bound.withValue(.korean) { Copy.ruleRowDetails(row(rule)) }
-            == "localhost:3000 · 401 응답 강제, 묶음: local, CLI로 추가됨")
+            == "localhost:3000 · 800ms 지연, 그룹: local, CLI로 추가됨")
+    }
+
+    @Test func aGroupsTooltipSaysWhereItIsSwitched() {
+        #expect(Language.$bound.withValue(.korean) { Copy.groupBadgeTooltip("demo") } == "그룹: demo\n아래 그룹 메뉴에서 한 번에 켜고 꺼요")
+        #expect(Language.$bound.withValue(.english) { Copy.groupBadgeTooltip("demo") } == "Group: demo\nSwitch it on or off from the group menu below")
     }
 }

@@ -62,6 +62,33 @@ import Testing
         #expect(lines.passedOver == "Off: Rule 1 (app.example.com/api) · Other methods only: Rule 2 (POST app.example.com/api)")
     }
 
+    /// A delayed answer is not "at once": the line says who answers, and the delay stands after it.
+    @Test(arguments: [nil, "down"])
+    func aDelayedDirectAnswerIsNotSaidToComeAtOnce(_ body: String?) throws {
+        var held = rule("held", "app.example.com", .passthrough)
+        (held.forcedStatus, held.forcedBody, held.delayMilliseconds) = (503, body, 2000)
+        let status = ControllerStatus(power: .off, rules: [held])
+        let shown = Language.$bound.withValue(.korean) { AddressTestShown.run("https://app.example.com/a", method: .GET, status: status) }
+        guard case .lines(let lines) = shown else { throw Mismatch(shown: shown) }
+        #expect(lines.headline.hasSuffix("503 응답을 만들어요") && !lines.headline.contains("바로"))
+        #expect(lines.adds == "2초 지연")
+    }
+
+    /// The preflight the app answers does not wait; the one that goes on does.
+    @Test func thePreflightLinesPutTheDelayOnThePageThatWaits() throws {
+        var held = rule("held", "app.example.com", .local(port: 3000))
+        (held.cors, held.delayMilliseconds) = (true, 2000)
+        func lines() throws -> AddressTestLines {
+            let url = try AddressTest.parse("https://app.example.com/a").get()
+            return AddressTestLines(try AddressTestReport.make(url, method: .PUT, preflight: true, status: ControllerStatus(power: .off, rules: [held])).get())
+        }
+        let split = try Language.$bound.withValue(.korean) { try lines() }
+        #expect(split.adds == "CORS")
+        #expect(split.headline.hasSuffix("http://localhost:3000/a (2초 지연)"), "\(split.headline)")
+        held.cors = false
+        #expect(try Language.$bound.withValue(.korean) { try lines() }.adds == "2초 지연")
+    }
+
     @Test func projectRulesInForceAreNumberedInTheirOwnList() throws {
         let status = ControllerStatus(power: .on, rules: [rule("site", "app.example.com", .local(port: 3000))],
                                       projectRules: ProjectRules(path: "pxs.json", rules: [rule("p", "web.example.com", .local(port: 5173))]))

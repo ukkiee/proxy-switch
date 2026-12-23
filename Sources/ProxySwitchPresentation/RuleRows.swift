@@ -4,7 +4,7 @@ import ProxySwitchCore
 
 /// Whether a rule's target answered while the panel was open.
 public enum ReachDot: Equatable, Sendable {
-    /// Passthrough: there is no target of ours to ask.
+    /// Passthrough, or a rule that answers here: there is no target of ours to show.
     case none
     case unknown
     case up
@@ -37,6 +37,11 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     /// replaced body), shown after the target: such a rule gives no real
     /// answer, easily forgotten.
     public let response: String?
+    /// `response` as the row shows it, in the short words of `Copy.forcedStatusShort`.
+    public let responseShown: String?
+    /// Set when the rule answers here without asking the target: the row then
+    /// shows no target and no dot, and the status outlasts every word beside it.
+    public let forcedStatus: Int?
     public let enabled: Bool
     public let isCLI: Bool
     /// Shown beside the pattern, so rules on one site in two groups read apart.
@@ -52,9 +57,10 @@ public struct RuleRow: Identifiable, Equatable, Sendable {
     /// Shown ahead of its save: the Controller has not answered yet.
     public let saving: Bool
 
-    /// The target, then what the rule makes of the answer (a delay, a forced status).
+    /// The target, then what the rule makes of the answer (a forced status, a
+    /// delay); a rule that answers here has no target to name.
     public var targetLine: String {
-        response.map { target + " · " + $0 } ?? target
+        [forcedStatus == nil ? target : nil, response].compactMap(\.self).joined(separator: " · ")
     }
 
     /// The pattern as the row's accessibility names read it: after its
@@ -91,7 +97,7 @@ public enum RuleRows {
         }
         return shown.map { rule in
             let reach: ReachDot
-            if let key = TargetProbe.key(rule.target) {
+            if let key = TargetProbe.key(rule) {
                 reach = answers[key].map { $0 ? .up : .down } ?? .unknown
             } else {
                 reach = .none
@@ -101,13 +107,16 @@ public enum RuleRows {
             case .regex(let source, _, _): (source, true)
             }
             let seen = rule.enabled ? hits : nil
+            func response(short: Bool) -> String? {
+                Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus,
+                                     replacesResponseBody: rule.replaceResponseBody != nil, short: short)
+            }
             return RuleRow(id: rule.id, note: rule.note, pattern: pattern, isRegex: isRegex, target: targetText(rule.target),
                            methods: rule.methods.map(RuleMethod.text), methodsShown: rule.methods.map(Copy.methodsShort),
                            methodsShortest: rule.methods.map(Copy.methodsShortest),
                            graphQL: rule.graphQLOperations.map(GraphQLOperation.text), graphQLShown: rule.graphQLOperations.map(Copy.graphQLShort),
                            targetTail: targetTail(rule.target),
-                           response: Copy.ruleRowResponse(delayMilliseconds: rule.delayMilliseconds, forcedStatus: rule.forcedStatus,
-                                                          replacesResponseBody: rule.replaceResponseBody != nil),
+                           response: response(short: false), responseShown: response(short: true), forcedStatus: rule.forcedStatus,
                            enabled: rule.enabled,
                            isCLI: rule.source == .cli, group: rule.group, reach: reach,
                            activity: seen.map { Copy.ruleActivity($0.hits[rule.id], now: $0.readAt) },
@@ -165,10 +174,14 @@ public enum TargetProbe {
         }
     }
 
+    /// As `key` of its target; nil for a rule that answers here, which never
+    /// asks the target, so whether that is up changes nothing.
+    public static func key(_ rule: Rule) -> String? { rule.forcedStatus == nil ? key(rule.target) : nil }
+
     /// Each target once, in the order the rules name them.
     public static func targets(_ rules: [Rule]) -> [String] {
         var seen = Set<String>()
-        return rules.compactMap { key($0.target) }.filter { seen.insert($0).inserted }
+        return rules.compactMap { key($0) }.filter { seen.insert($0).inserted }
     }
 
     /// Any HTTP answer, an error page included, means something listens.
@@ -210,7 +223,7 @@ public struct LocalTargetWatch: Equatable, Sendable {
     private func missing(_ rules: [Rule]) -> [(name: String, key: String)] {
         var seen = Set<String>()
         return rules.filter(\.enabled).compactMap { rule in
-            guard case .local(let port) = rule.target, let key = TargetProbe.key(rule.target), answers[key] == false,
+            guard case .local(let port) = rule.target, let key = TargetProbe.key(rule), answers[key] == false,
                   seen.insert(key).inserted else { return nil }
             return ("localhost:\(port)", key)
         }

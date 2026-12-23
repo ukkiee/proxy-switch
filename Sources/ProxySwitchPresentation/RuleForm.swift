@@ -13,17 +13,19 @@ public enum TargetMode: Equatable, Sendable {
 
     /// Whether a rule with this kind of target acts on `option`, as
     /// `RuleBook.decide` reads the rule. The form hides and saves without what
-    /// it does not act on.
-    public func uses(_ option: RuleOption) -> Bool {
+    /// it does not act on. `answersDirectly`: the rule has a forced status.
+    public func uses(_ option: RuleOption, answersDirectly: Bool = false) -> Bool {
         switch (self, option) {
         case (.server, _): true
-        case (.passthrough, .headers), (.passthrough, .responseHeaders): true
+        case (.passthrough, .headers), (.passthrough, .responseHeaders),
+             (.passthrough, .delay), (.passthrough, .forcedStatus), (.passthrough, .forcedBody): true
         // A passthrough's plan keeps Host, Origin, Referer and the path as sent.
         case (.passthrough, .keepHost), (.passthrough, .rewriteOrigin), (.passthrough, .stripPath): false
-        // Core refuses these on a passthrough rule: they would open the real
-        // server's answer to other origins or make one up.
-        case (.passthrough, .cors), (.passthrough, .cacheOff), (.passthrough, .keepResponseAddresses),
-             (.passthrough, .delay), (.passthrough, .forcedStatus), (.passthrough, .forcedBody): false
+        // Core takes CORS on a passthrough rule only with a forced status: a
+        // real server's answer is never opened to another origin.
+        case (.passthrough, .cors): answersDirectly
+        // Core refuses these on a passthrough rule.
+        case (.passthrough, .cacheOff), (.passthrough, .keepResponseAddresses): false
         }
     }
 }
@@ -39,11 +41,11 @@ public enum RuleOption: CaseIterable, Sendable {
     case responseHeaders
     /// Set with pxs only: `Rule.keepResponseAddresses`.
     case keepResponseAddresses
-    /// Set with pxs only: `Rule.delayMilliseconds`.
+    /// The response tab's delay field: `Rule.delayMilliseconds`.
     case delay
-    /// Set with pxs only: `Rule.forcedStatus`.
+    /// The response tab's direct answer: `Rule.forcedStatus`.
     case forcedStatus
-    /// Set with pxs only: `Rule.forcedBody`.
+    /// The direct answer's body: `Rule.forcedBody`.
     case forcedBody
 }
 
@@ -61,9 +63,6 @@ public enum PxsSetting: Equatable, Sendable {
     case responseCookies(Int)
     case droppedResponseCookies(Int)
     case keptAddresses
-    case delay(milliseconds: Int)
-    case forcedStatus(Int)
-    case forcedBody(bytes: Int)
     case responseBody(bytes: Int)
 }
 
@@ -102,12 +101,14 @@ public struct RuleForm: Equatable, Sendable {
     /// Set with pxs: the panel only says it is on and keeps it while the
     /// target kind applies it.
     public var keepResponseAddresses = false
-    /// Set with pxs, like `keepResponseAddresses`.
-    public var delayMilliseconds: Int?
-    /// Set with pxs, like `keepResponseAddresses`.
-    public var forcedStatus: Int?
-    /// Set with pxs, like `keepResponseAddresses`.
-    public var forcedBody: String?
+    /// The response tab's choice between the server's answer and one set here
+    /// (`Rule.forcedStatus` and `Rule.forcedBody`). The body typed is
+    /// `response.body` under either, so it stays when the choice changes.
+    public var answersDirectly = false
+    /// The direct answer's status as typed; kept while the server answers.
+    public var statusText = "200"
+    /// `Rule.delayMilliseconds` as typed; blank is none.
+    public var delayText = ""
     /// `Rule.methods`: nil takes every method. `toggle(_:)` never leaves an
     /// empty set, which Core refuses (`methodsEmpty`).
     public var methods: Set<RuleMethod>?
@@ -119,12 +120,17 @@ public struct RuleForm: Equatable, Sendable {
     public var showsGraphQL = false
     /// Kept from the rule being edited; the panel has no name field.
     public var name: String?
-    /// Kept from the rule being edited; groups are set with pxs.
-    public var group: String?
+    /// The group as typed; blank is none.
+    public var group = ""
     public var enabled = true
     /// The rule the form was filled from. The saved rule starts as a copy of
     /// it, so what the form has no field for is kept as it is.
     public var base: Rule?
+    /// Set only while what a save already said is judged again: the saved rule
+    /// as the person was last told of it, `base` when they were not. The clash
+    /// is then judged as the Controller's next save judges it. At a save this
+    /// stays nil: a change elsewhere is the Controller's to tell first.
+    package var known: Rule?
     /// The rule this form duplicates. Saving on its pattern is refused: the
     /// copy would sit behind it on the same requests.
     public var duplicating: Rule?
@@ -169,21 +175,21 @@ public struct RuleForm: Equatable, Sendable {
         cacheOff = rule.cacheOff
         request = MessageRewrite(request: rule)
         response = MessageRewrite(response: rule)
+        answersDirectly = rule.forcedStatus != nil
+        if let status = rule.forcedStatus { statusText = String(status) }
+        delayText = rule.delayMilliseconds.map(String.init) ?? ""
         // A real-server rule that rewrites is what the editor-first screen makes.
         rewriteLayout = rule.target == .passthrough && rule.rewrites ? .inline : .separate
-        rewriteTab = request.count.total == 0 && response.count.total > 0 ? .response : .request
         keepResponseAddresses = rule.keepResponseAddresses
-        delayMilliseconds = rule.delayMilliseconds
-        forcedStatus = rule.forcedStatus
-        forcedBody = rule.forcedBody
+        rewriteTab = request.count.total == 0 && count(.response).total > 0 ? .response : .request
         methods = rule.methods
         graphQLNames = rule.graphQLOperations.map(GraphQLOperation.text) ?? ""
         showsGraphQL = rule.graphQLOperations != nil
         name = rule.name
-        group = rule.group
+        group = rule.group ?? ""
         note = rule.note ?? ""
         enabled = rule.enabled
-        showsAdvanced = RuleOption.allCases.contains { targetMode.uses($0) && shows($0) }
+        showsAdvanced = RuleOption.allCases.contains { uses($0) && shows($0) }
         settleBodyEditor()
     }
 
@@ -212,25 +218,21 @@ public struct RuleForm: Equatable, Sendable {
         return typed.isEmpty ? .success(nil) : GraphQLOperation.parse([typed]).map { $0 }
     }
 
+    /// The kind of target a save writes, so "passthrough" typed in the field
+    /// is the real server; the choice itself while the field does not read.
+    var readMode: TargetMode { readTarget.map(TargetMode.init) ?? targetMode }
+
+    /// `TargetMode.uses` for the target a save writes and this form's answer choice.
+    public func uses(_ option: RuleOption) -> Bool { readMode.uses(option, answersDirectly: answersDirectly) }
+
     /// What only pxs sets and this target kind applies. The panel has no
     /// field for these; they are kept from the rule the form opened.
     public var setWithPxs: [PxsSetting] {
-        var settings: [PxsSetting] = []
-        if targetMode.uses(.keepResponseAddresses), keepResponseAddresses { settings.append(.keptAddresses) }
-        if targetMode.uses(.delay), let delayMilliseconds { settings.append(.delay(milliseconds: delayMilliseconds)) }
-        if targetMode.uses(.forcedStatus), let forcedStatus { settings.append(.forcedStatus(forcedStatus)) }
-        if targetMode.uses(.forcedBody), let forcedBody { settings.append(.forcedBody(bytes: forcedBody.utf8.count)) }
-        return settings
+        uses(.keepResponseAddresses) && keepResponseAddresses ? [.keptAddresses] : []
     }
 
     /// The one line Advanced shows for `setWithPxs`, or nil when there is none.
     public var setWithPxsNote: String? { Copy.setWithPxs(setWithPxs) }
-
-    /// The Advanced fold has something to show for this target kind: a
-    /// switch it acts on, or the pxs line. Hidden otherwise.
-    public var hasAdvanced: Bool {
-        RuleOption.advancedSwitches.contains(where: targetMode.uses) || setWithPxsNote != nil
-    }
 
     /// Shown under the response cookies while the rule sets one: they
     /// outlive the rule, unlike everything else it changes.
@@ -245,11 +247,45 @@ public struct RuleForm: Equatable, Sendable {
     public var passthroughRequestBodyWarning: String? {
         // By the target the save reads, so "passthrough" typed with the other choice counts.
         // A body with no text, typed or left out by an export, has nothing to send.
-        readTarget == .passthrough && request.body.replaces && !request.body.text.isEmpty ? Copy.passthroughSendsRequestBody : nil
+        // A direct answer sends the server nothing.
+        readTarget == .passthrough && !answersDirectly && request.body.replaces && !request.body.text.isEmpty ? Copy.passthroughSendsRequestBody : nil
+    }
+
+    /// Shown under the real-server choice: where the request goes.
+    public var passthroughNote: String {
+        if answersDirectly { return rewriteLayout == .inline ? Copy.directExplained : Copy.directExplainedWithRow }
+        return rewriteLayout == .inline ? Copy.passthroughExplained : Copy.passthroughExplainedWithRow
+    }
+
+    /// On the response tab of a direct answer with lines that take headers or
+    /// cookies out: the answer made here has no server's lines to lose.
+    public var unusedDropsNote: String? {
+        answersDirectly && (response.headers + response.cookies).contains { $0.action == .drop && !$0.isBlank } ? Copy.directDropsUnused : nil
+    }
+
+    /// On the request tab of a direct answer: no request leaves.
+    public var unusedRequestNote: String? {
+        answersDirectly && request.count.total > 0 ? Copy.directRequestUnused : nil
+    }
+
+    /// On the response tab of a direct answer with CORS off.
+    public var directNeedsCORSNote: String? {
+        answersDirectly && !cors ? Copy.directNeedsCORS : nil
+    }
+
+    /// What `side` changes: the editor's rows and body, and on the response
+    /// side the direct answer and the delay.
+    public func count(_ side: MessageSide) -> RewriteCount {
+        var count = rewrite(side).count
+        if side == .response {
+            count.answersDirectly = answersDirectly
+            count.delays = !delayText.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        return count
     }
 
     /// The editor's line on the form: what each side changes, or none.
-    public var rewriteSummary: String { Copy.rewriteSummary(request: request.count, response: response.count) }
+    public var rewriteSummary: String { Copy.rewriteSummary(request: count(.request), response: count(.response)) }
 
     public func rewrite(_ side: MessageSide) -> MessageRewrite {
         side == .request ? request : response
@@ -274,6 +310,14 @@ public struct RuleForm: Equatable, Sendable {
         return note.sameBytes(as: opened ?? "") ? opened : RuleBook.normalizedNote(note)
     }
 
+    /// The group a save writes, the opened rule's own as with `readNote`.
+    public var readGroup: String? {
+        let opened = base?.group
+        if group.sameBytes(as: opened ?? "") { return opened }
+        let name = RuleGroups.normalizedName(group)
+        return name.isEmpty ? nil : name
+    }
+
     /// The regex's hosts a save writes, the opened rule's own as with `readNote`.
     var readHosts: [String] {
         if case .regex(_, let opened, _)? = base?.match, regexHosts.sameBytes(as: Self.text(ofHosts: opened)) { return opened }
@@ -288,6 +332,9 @@ public struct RuleForm: Equatable, Sendable {
             [form.request.headers, form.request.cookies, form.response.headers, form.response.cookies].map { $0.map(\.action) }
         }
         return rewriteTab != old.rewriteTab || targetMode != old.targetMode || useRegex != old.useRegex
+            || answersDirectly != old.answersDirectly
+            // Folding Advanced takes the group field down.
+            || (old.showsAdvanced && !showsAdvanced)
             || request.body.replaces != old.request.body.replaces || response.body.replaces != old.response.body.replaces
             || MessageSide.allCases.contains { editsBodyAsFields($0) != old.editsBodyAsFields($0) || editsBodyAsGraphQL($0) != old.editsBodyAsGraphQL($0) }
             || actions(self) != actions(old)
@@ -314,13 +361,10 @@ public enum RewriteLayout: Equatable, Sendable {
     case separate
 }
 
-extension RuleOption {
-    /// The switches Advanced holds, top to bottom.
-    public static let advancedSwitches: [RuleOption] = [.keepHost, .rewriteOrigin, .cors, .cacheOff]
-}
-
 public enum FormField: Hashable, Sendable {
     case pattern, target, note, regexHosts, general
+    /// The group name under Advanced.
+    case group
     /// The GraphQL names under the pattern.
     case graphQL
     /// The pattern, methods and GraphQL names together take requests another rule takes.
@@ -330,6 +374,8 @@ public enum FormField: Hashable, Sendable {
     /// The request and response editor's sections. `headers` is the request's.
     case headers, cookies, requestBody
     case responseHeaders, responseCookies, responseBody
+    /// The direct answer's status and the delay, at the top of the response tab.
+    case status, delay
 
     /// The editor's field for `section` on `side`.
     public static func rewrite(_ section: RewriteSection, _ side: MessageSide) -> FormField {
@@ -347,9 +393,14 @@ public enum FormField: Hashable, Sendable {
     public var side: MessageSide? {
         switch self {
         case .headers, .cookies, .requestBody: .request
-        case .responseHeaders, .responseCookies, .responseBody: .response
-        case .pattern, .graphQL, .target, .note, .regexHosts, .general, .match: nil
+        case .responseHeaders, .responseCookies, .responseBody, .status, .delay: .response
+        case .pattern, .graphQL, .target, .note, .regexHosts, .general, .match, .group: nil
         }
+    }
+
+    /// The fields of the editor's `side` tab, top to bottom.
+    public static func editorFields(_ side: MessageSide) -> [FormField] {
+        (side == .response ? [.status, .delay] : []) + RewriteSection.allCases.map { rewrite($0, side) }
     }
 
     /// The editor's fields, request side first, each side top to bottom.
@@ -401,8 +452,7 @@ public enum RuleFormCheck {
         var errors = FormErrors()
         let target = form.readTarget
         if target == nil { errors.add(.target, Copy.targetInvalid) }
-        // By the target as read, so "passthrough" typed in the field counts too.
-        let mode = target.map(TargetMode.init) ?? form.targetMode
+        let mode = form.readMode
         // Blank rows are left out; a row with something in it but no name is
         // said under its section and left out too, so the save is refused.
         func named(_ rows: [RewriteRow], _ field: FormField) -> (set: [RewriteRow], drop: [String]) {
@@ -440,6 +490,11 @@ public enum RuleFormCheck {
         // is another server's, as the target field is: under the real server
         // Core would also refuse options this rule may have.
         let written = target ?? .local(port: 80)
+        let delayText = form.delayText.trimmingCharacters(in: .whitespaces)
+        let delay = wholeNumber(delayText)
+        if delay == nil, !delayText.isEmpty { errors.add(.delay, Copy.delayNotANumber) }
+        let status = form.answersDirectly ? wholeNumber(form.statusText.trimmingCharacters(in: .whitespaces)) : nil
+        if form.answersDirectly, status == nil { errors.add(.status, Copy.statusNotANumber) }
         func built(stripping: Bool) -> Rule {
             let match: RuleMatch
             let stripping = stripping && (mode.uses(.stripPath) || kept != nil)
@@ -465,18 +520,21 @@ public enum RuleFormCheck {
             let requestBody = form.request.body
             rule.replaceRequestBody = !requestBody.replaces ? nil
                 : RequestBodySetting(text: requestBody.textMissing && requestBody.text.isEmpty ? nil : requestBody.text)
-            rule.cors = mode.uses(.cors) && form.cors
+            rule.cors = form.uses(.cors) && form.cors
             rule.cacheOff = mode.uses(.cacheOff) && form.cacheOff
             rule.responseHeaders = !mode.uses(.responseHeaders) ? [] : responseHeaders.set.map { ResponseHeader(name: $0.trimmedName, value: $0.value) }
             rule.dropResponseHeaders = responseHeaders.drop
             rule.responseCookies = responseCookieLines
             rule.dropResponseCookies = responseCookies.drop
-            rule.replaceResponseBody = form.response.body.replaces ? form.response.body.text : nil
+            let body = form.response.body.replaces ? form.response.body.text : nil
+            rule.replaceResponseBody = form.answersDirectly ? nil : body
             rule.keepResponseAddresses = mode.uses(.keepResponseAddresses) && form.keepResponseAddresses
-            rule.delayMilliseconds = mode.uses(.delay) ? form.delayMilliseconds : nil
-            rule.forcedStatus = mode.uses(.forcedStatus) ? form.forcedStatus : nil
-            rule.forcedBody = mode.uses(.forcedBody) ? form.forcedBody : nil
-            rule.group = form.group
+            rule.delayMilliseconds = delay
+            // A status that does not read stands in as 200, so the body and the
+            // rest are still judged as a direct answer's.
+            rule.forcedStatus = form.answersDirectly ? status ?? 200 : nil
+            rule.forcedBody = form.answersDirectly ? body : nil
+            rule.group = form.readGroup
             rule.methods = form.methods
             rule.graphQLOperations = operations
             return rule
@@ -508,6 +566,11 @@ public enum RuleFormCheck {
         return errors.isEmpty ? .success(rule) : .failure(errors)
     }
 
+    /// ASCII digits read as a number; nil for anything else, a sign included.
+    private static func wholeNumber(_ text: String) -> Int? {
+        !text.isEmpty && text.allSatisfy { $0.isASCII && $0.isNumber } ? Int(text) : nil
+    }
+
     /// `errors`, which a refused save showed, after `old` became `form`: a
     /// field typed in loses what was said about its old text, and every other
     /// error stays only while a save would still say it, so one caused by
@@ -521,6 +584,9 @@ public enum RuleFormCheck {
         if form.regexHosts != old.regexHosts { errors.edited(.regexHosts) }
         if form.target != old.target || form.targetMode != old.targetMode { errors.edited(.target) }
         if form.note != old.note { errors.edited(.note) }
+        if form.group != old.group { errors.edited(.group) }
+        if form.statusText != old.statusText || form.answersDirectly != old.answersDirectly { errors.edited(.status) }
+        if form.delayText != old.delayText { errors.edited(.delay) }
         guard !errors.isEmpty else { return errors }
         var found = FormErrors()
         if case .failure(let now) = check(form, id: id, source: source, others: others, project: project) { found = now }
@@ -530,13 +596,6 @@ public enum RuleFormCheck {
         }
         errors.matchClash = errors.of(.match).isEmpty ? nil : found.matchClash
         return errors
-    }
-
-    /// Whether `old` and `form` may clash with different rules: what
-    /// `RuleEdits.clash` goes by.
-    public static func changesMatch(from old: RuleForm, to form: RuleForm) -> Bool {
-        form.pattern != old.pattern || form.useRegex != old.useRegex || form.methods != old.methods || form.graphQLNames != old.graphQLNames
-            || form.group != old.group || form.enabled != old.enabled
     }
 
     /// The rule the form's match clashes with as `check` judges it now, nil
@@ -555,15 +614,28 @@ public enum RuleFormCheck {
 
     /// What `RuleEdits.checkClash` would refuse, judged where the Controller
     /// judges it: a duplicate always (it starts on its original's match), an
-    /// edit only when its methods or GraphQL names changed. A plain add and an
-    /// edit that keeps both are saved as `pxs` would not check them either.
+    /// edit only when `RuleEdits.holdsToClash`. A plain add is not judged.
     static func clash(_ form: RuleForm, _ rule: Rule, others: [Rule]) -> (words: String, clash: MatchClash?)? {
-        let judged = form.duplicating != nil || (form.base.map { $0.methods != rule.methods || $0.graphQLOperations != rule.graphQLOperations } ?? false)
+        let before = [form.base, form.known].compactMap(\.self)
+        let isSwitched = form.known != nil && form.base?.enabled != rule.enabled
+        let judged = form.duplicating != nil || RuleEdits.holdsToClash(rule, from: before, isSwitched: isSwitched)
         guard judged else { return nil }
-        if let original = form.duplicating, RuleBook.sameMatch(original, rule) { return (Copy.duplicateSamePattern, nil) }
+        // `RuleBook.sameMatch` finds no clash for a rule that fails any check, so
+        // a delay or a regex's sites half typed would hide the one there is. The
+        // probe has only what it compares; the sites are not among that.
+        let match: RuleMatch = switch rule.match {
+        case .pattern(let text, _): .pattern(text, stripPath: false)
+        case .regex(let source, _, _): .regex(source, hosts: ["example.com"], stripPrefix: nil)
+        }
+        var probe = Rule(id: rule.id, enabled: rule.enabled, match: match, target: .local(port: 80), group: rule.group,
+                         methods: rule.methods, graphQLOperations: rule.graphQLOperations)
+        // In another group the copy is judged as any rule there: one address in
+        // two groups is what groups are for.
+        if let original = form.duplicating, original.group == rule.group, RuleBook.sameMatch(original, probe) {
+            return (Copy.duplicateSamePattern, nil)
+        }
         // `RuleEdits.clash` passes over the rule's own id; a placeholder id another
         // rule holds would pass over that rule too, so it is judged under one none has.
-        var probe = rule
         while others.contains(where: { $0.id == probe.id }) { probe.id += "+" }
         return RuleEdits.clash(probe, in: others + [probe]).map { (Copy.matchClash($0), $0) }
     }
@@ -574,7 +646,7 @@ public enum RuleFormCheck {
         case .nameInvalid: (.general, Copy.nameInvalid)
         case .nameDuplicate: (.general, Copy.nameDuplicate)
         case .noteInvalid: (.note, Copy.noteInvalid)
-        case .groupInvalid: (.general, Copy.groupInvalid)
+        case .groupInvalid: (.group, Copy.groupInvalid)
         case .pattern(let error): (.pattern, Copy.patternError(error))
         case .regexDoesNotCompile: (.pattern, Copy.regexDoesNotCompile)
         case .graphQLOperations: (.graphQL, Copy.ruleProblem(reason))
@@ -600,11 +672,13 @@ public enum RuleFormCheck {
         case .requestBody: (.requestBody, Copy.ruleProblem(reason))
         case .responseBody: (.responseBody, Copy.ruleProblem(reason))
         case .headerClearedByBody(_, let header, _): (header == .request ? .headers : .responseHeaders, Copy.ruleProblem(reason))
-        // The panel has no fields for these; they come from pxs or a file.
         // The header a forced status needs is added among the response headers.
         case .forcedStatusNeedsHeader: (.responseHeaders, Copy.ruleProblem(reason))
-        case .responseOptionsOnPassthrough, .delayOutOfRange, .forcedStatusNotAllowed, .forcedBody, .methodsEmpty,
-             .forcedBodiesTooLarge: (.general, Copy.ruleProblem(reason))
+        case .forcedStatusNotAllowed: (.status, Copy.ruleProblem(reason))
+        case .delayOutOfRange: (.delay, Copy.ruleProblem(reason))
+        case .forcedBody: (.responseBody, Copy.ruleProblem(reason))
+        // No field of the panel's writes these: a file or pxs does.
+        case .responseOptionsOnPassthrough, .methodsEmpty, .forcedBodiesTooLarge: (.general, Copy.ruleProblem(reason))
         }
     }
 }

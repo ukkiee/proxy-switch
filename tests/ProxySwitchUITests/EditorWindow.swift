@@ -78,6 +78,13 @@ final class EditorWindow {
         return found(hosting)
     }
 
+    /// Where each button is, by its accessibility name, in the panel's own coordinates.
+    var buttonFrames: [String: NSRect] {
+        Dictionary(buttons.compactMap { button in
+            (button.element.value(forKey: "accessibilityFrame") as? NSValue).map { (button.name, hosting.convert(window.convertFromScreen($0.rectValue), from: nil)) }
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The accessibility names of the buttons on screen.
     var buttonNames: Set<String> { Set(buttons.map(\.name)) }
 
@@ -133,8 +140,10 @@ final class CountedActions: PanelActions {
 
     func setPower(_ on: Bool) {}
     func setRuleEnabled(_ id: String, _ enabled: Bool) {}
-    func useGroup(_ name: String) {}
-    func turnGroupOff(_ name: String) {}
+    private(set) var groupsTurnedOn: [String] = []
+    private(set) var groupsTurnedOff: [String] = []
+    func turnGroupOn(_ name: String) { groupsTurnedOn.append(name) }
+    func turnGroupOff(_ name: String) { groupsTurnedOff.append(name) }
     func moveRule(_ id: String, toPosition position: Int) {}
     func suggestPorts() {}
     func deleteRule(_ id: String) {}

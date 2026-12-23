@@ -96,6 +96,7 @@ public enum Copy {
         case .methods: t("메서드", "methods")
         case .graphqlOperations: t("GraphQL 이름", "GraphQL names")
         case .note: t("메모", "note")
+        case .group: t("그룹", "group")
         case .keepHost: t("Host 헤더 유지", "original Host header")
         case .rewriteOrigin: t("Origin·Referer 바꾸기", "Origin and Referer rewrite")
         case .cors: t("CORS 허용", "CORS")
@@ -112,8 +113,8 @@ public enum Copy {
         case .replaceResponseBody: t("응답 본문", "response body")
         case .keepResponseAddresses: t("응답 주소 유지", "kept response addresses")
         case .delayMilliseconds: t("응답 지연", "response delay")
-        case .forcedStatus: t("강제 상태 코드", "forced status")
-        case .forcedBody: t("강제 응답 본문", "forced response body")
+        case .forcedStatus: t("규칙 응답 상태 코드", "rule response status")
+        case .forcedBody: t("규칙 응답 본문", "rule response body")
         }
     }
 
@@ -185,7 +186,7 @@ public enum Copy {
     public static func methodsShort(_ methods: Set<RuleMethod>) -> String {
         methods.count >= 3 ? methodsShortest(methods) : RuleMethod.text(methods)
     }
-    /// As `methodsShort`, from two methods on: for a row its GraphQL names leave little room.
+    /// As `methodsShort`, from two methods on: for a row with little room.
     public static func methodsShortest(_ methods: Set<RuleMethod>) -> String {
         guard methods.count > 1, let first = methods.min() else { return RuleMethod.text(methods) }
         return t("\(first.rawValue) 외 \(methods.count - 1)", "\(first.rawValue) +\(methods.count - 1)")
@@ -330,8 +331,8 @@ public enum Copy {
         case .graphQLOperations(.tooMany):
             t("GraphQL 이름은 규칙마다 \(GraphQLOperation.countLimit)개까지예요", "A rule can list at most \(GraphQLOperation.countLimit) GraphQL names")
         case .forcedBodiesTooLarge:
-            t("강제 응답 본문, 요청 본문, 응답 본문은 모든 규칙을 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요",
-              "Forced response, request and response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit)) across all rules")
+            t("규칙 응답 본문, 요청 본문, 응답 본문은 모든 규칙을 합쳐 \(bodySize(RuleBook.forcedBodyTotalLimit))까지예요",
+              "Rule response, request and response bodies can add up to at most \(bodySize(RuleBook.forcedBodyTotalLimit)) across all rules")
         case .droppedHeader(let name, let problem): rewriteProblem(name, problem, ko: "헤더", en: "header")
         case .droppedResponseHeader(let name, let problem): rewriteProblem(name, problem, ko: "응답 헤더", en: "response header")
         case .cookie(let name, let problem): rewriteProblem(name, problem, ko: "쿠키", en: "cookie")
@@ -386,7 +387,7 @@ public enum Copy {
             return t("요청 본문은 \(methods) 요청에만 바꿔요. 메서드에 그중 하나를 넣어 주세요",
                      "A request body is replaced only on \(methods) requests. Add one of them to the methods")
         case .withForcedStatus:
-            return t("응답 본문 바꾸기와 상태 코드 강제는 함께 쓸 수 없어요", "Replacing the response body and forcing a status can’t be used together")
+            return t("응답 본문 바꾸기와 규칙 응답은 함께 쓸 수 없어요", "Replacing the response body and a rule response can’t be used together")
         }
     }
 
@@ -431,15 +432,28 @@ public enum Copy {
     public static var addRule: String { t("규칙 추가", "Add rule") }
     public static let cliBadge = "CLI"
     public static var cliBadgeHelp: String { t("CLI로 추가됨", "Added from the CLI") }
-    public static func groupBadgeHelp(_ name: String) -> String { t("묶음: \(name)", "Group: \(name)") }
+    /// The row's group label, the group menu and the form's field all lead with it.
+    public static var groupWord: String { t("그룹", "Group") }
+    public static func groupBadgeHelp(_ name: String) -> String { "\(groupWord): \(name)" }
+    /// Under the pointer: the label's whole name, and where the group is switched.
+    public static func groupBadgeTooltip(_ name: String) -> String {
+        groupBadgeHelp(name) + "\n" + t("아래 그룹 메뉴에서 한 번에 켜고 꺼요", "Switch it on or off from the group menu below")
+    }
     public static var groupInvalid: String {
-        t("묶음 이름은 \(RuleGroups.nameLimit)자 이하로, 앞뒤 공백과 제어 문자 없이 써 주세요",
+        t("그룹 이름은 \(RuleGroups.nameLimit)자 이하로, 앞뒤 공백과 제어 문자 없이 써 주세요",
           "Use a group name of up to \(RuleGroups.nameLimit) characters, with no spaces around it and no control characters")
     }
-    public static var groupsMenu: String { t("규칙 묶음", "Rule groups") }
+    public static var groupHint: String { t("같은 그룹의 규칙을 한 번에 켜고 꺼요", "Rules in a group switch on and off together") }
+    /// In the form's empty group field.
+    public static var groupNone: String { t("없음", "None") }
+    /// The form's group menu item that takes the rule out of its group.
+    public static var groupLeave: String { t("그룹 없음", "No group") }
+    /// The button at the end of the form's group field.
+    public static var groupChoose: String { t("저장된 그룹에서 고르기", "Choose a saved group") }
+    public static var groupsMenu: String { t("규칙 그룹", "Rule groups") }
     public static var groupsMenuHelp: String {
-        t("묶음을 고르면 그 묶음 규칙을 켜고 다른 묶음 규칙은 꺼요. 켜진 묶음을 다시 고르면 꺼요",
-          "Choose a group to turn its rules on and other groups’ rules off. Choose an active group again to turn it off")
+        t("고른 그룹만 켜거나 꺼요. 같은 주소의 규칙이 함께 켜지면 목록에서 위에 있는 규칙이 요청을 받아요",
+          "Turns only the chosen group on or off. When rules for one address are on together, the one higher in the list takes the request")
     }
     /// A group's name in the menu, with how much of it is on when that is not all or nothing.
     public static func groupMenuItem(_ group: RuleGroups.Group) -> String {
@@ -448,7 +462,11 @@ public enum Copy {
         case .partial: t("\(group.name) (\(group.ruleCount)개 중 \(group.enabledCount)개 켜짐)", "\(group.name) (\(group.enabledCount) of \(group.ruleCount) on)")
         }
     }
-    /// Beside the menu's icon: the groups with any rule on, nil when none has.
+    /// The group menu's title: the word, then the groups with any rule on.
+    public static func groupsMenuTitle(_ groups: [RuleGroups.Group]) -> String {
+        groupsMenuSummary(groups).map { "\(groupWord) \($0)" } ?? groupWord
+    }
+    /// The groups with any rule on, nil when none has.
     public static func groupsMenuSummary(_ groups: [RuleGroups.Group]) -> String? {
         let active = groups.filter { $0.state != .off }
         guard !active.isEmpty else { return nil }
@@ -527,6 +545,40 @@ public enum Copy {
         t("요청을 원래 가던 서버로 보내요. 헤더·쿠키·본문은 요청·응답 수정에서 바꿔요",
           "Sends requests on to the server they were going to. Change headers, cookies and bodies in Modify request and response")
     }
+    /// As `passthroughExplained` and `passthroughExplainedWithRow`, for a direct answer.
+    public static var directExplained: String {
+        t("실서버 대신 Proxy Switch가 답해요", "Proxy Switch replies in place of the original server")
+    }
+    public static var directExplainedWithRow: String {
+        t("실서버 대신 Proxy Switch가 답해요. 답은 요청·응답 수정에서 정해요",
+          "Proxy Switch replies in place of the original server. Set the answer in Modify request and response")
+    }
+    // The English is short: it shares a row with the delay.
+    public static var answerModeLabel: String { t("응답 방식", "Source") }
+    public static var answerModeServer: String { t("서버에서 받기", "Server") }
+    public static var answerModeDirect: String { t("여기서 만들기", "This rule") }
+    /// Under the mode's row while the rule makes the answer.
+    public static var answerModeDirectExplained: String {
+        t("서버에 요청을 보내지 않아요. 이 규칙에서 상태 코드와 내용을 정해요", "No request goes to the server. You set the status and content")
+    }
+    public static var statusLabel: String { t("상태 코드", "Status code") }
+    public static var delayLabel: String { t("지연", "Delay") }
+    public static var delayPlaceholder: String { t("없음", "None") }
+    public static let delayUnit = "ms"
+    public static var statusNotANumber: String { t("상태 코드는 숫자로 적어 주세요", "Enter the status code as a number") }
+    public static var delayNotANumber: String {
+        t("지연은 밀리초 숫자로 적어 주세요", "Enter the delay as a number of milliseconds")
+    }
+    public static var directDropsUnused: String {
+        t("규칙 응답에는 지우기 줄이 쓰이지 않아요", "Lines that remove are not used by a rule response")
+    }
+    public static var directRequestUnused: String {
+        t("요청을 서버에 보내지 않아서 요청 쪽 수정은 쓰이지 않아요", "The request is not sent, so changes to it are not used")
+    }
+    public static var directNeedsCORS: String {
+        t("다른 주소의 페이지가 이 응답을 읽게 하려면 고급의 “CORS 허용”을 켜 주세요. \(corsReaders)만 읽을 수 있어요",
+          "“Allow CORS” under Advanced lets pages on \(corsReaders) read this")
+    }
     public static var passthroughSendsRequestBody: String {
         t("정해 둔 요청 본문이 로그인한 계정으로 실서버에 가요", "The set request body goes to the real server as you, signed in")
     }
@@ -552,8 +604,11 @@ public enum Copy {
     public static var rewriteOriginHint: String { t("대상 서버가 요청이나 HMR을 막을 때 켜세요", "Turn on if the target server blocks requests or HMR") }
     public static var cors: String { t("CORS 허용", "Allow CORS") }
     public static var corsHint: String {
-        t("다른 출처에서 부를 때 켜세요. 규칙에 적은 사이트와 localhost 만 허용해요",
-          "For cross-origin calls from rule sites and localhost only")
+        t("\(corsReaders)에서만 부를 수 있어요", "Only for \(corsReaders)")
+    }
+    /// The pages CORS opens an answer to, as `ResponsePlan` judges them.
+    private static var corsReaders: String {
+        t("프록시를 거치는 규칙의 사이트와 localhost", "localhost and sites whose rules go through the proxy")
     }
     public static var cacheOff: String { t("캐시 끄기", "Disable caching") }
     public static var cacheOffHint: String {
@@ -562,9 +617,6 @@ public enum Copy {
     }
     public static var responseAddressesKeptWithPxs: String {
         t("리다이렉트·쿠키 주소는 대상이 보낸 그대로 둬요 (pxs 로 설정)", "Redirect and cookie addresses stay as sent (set with pxs)")
-    }
-    public static func delaySetWithPxs(_ milliseconds: Int) -> String {
-        t("대상에 보내기 전에 \(delayLength(milliseconds)) 기다려요 (pxs 로 설정)", "Waits \(delayLength(milliseconds)) before asking the target (set with pxs)")
     }
     public static func methodsPhrase(_ methods: String) -> String { t("\(methods) 요청만", "\(methods) only") }
     public static func graphQLPhrase(_ names: String) -> String { t("GraphQL \(names) 요청만", "GraphQL \(names) only") }
@@ -575,12 +627,6 @@ public enum Copy {
         t("이 이름의 요청만 받아요. 여러 개는 쉼표로 나누고, 비우면 모든 요청이에요",
           "Takes only requests with these names. Separate several with commas; leave blank for every request")
     }
-    public static func forcedStatusSetWithPxs(_ status: Int) -> String {
-        t("대상에 보내지 않고 \(status) 로 답해요 (pxs 로 설정)", "Answers \(status) without asking the target (set with pxs)")
-    }
-    /// A forced body never comes alone (it needs a forced status), so it only
-    /// ever shows in the list form.
-    public static func forcedBodyPhrase(_ bytes: Int) -> String { t("응답 본문 \(bodySize(bytes))", "body (\(bodySize(bytes)))") }
     /// Bytes under 1 KB as bytes, else KB with at most one decimal.
     public static func bodySize(_ bytes: Int) -> String {
         guard bytes >= 1024 else { return t("\(bytes)바이트", bytes == 1 ? "1 byte" : "\(bytes) bytes") }
@@ -600,10 +646,6 @@ public enum Copy {
     static func pxsSentence(_ setting: PxsSetting) -> String {
         switch setting {
         case .keptAddresses: responseAddressesKeptWithPxs
-        case .delay(let milliseconds): delaySetWithPxs(milliseconds)
-        case .forcedStatus(let status): forcedStatusSetWithPxs(status)
-        // Never alone: a forced body needs a forced status.
-        case .forcedBody(let bytes): forcedBodyPhrase(bytes)
         // The editor holds these, so the line never does (`RuleForm.setWithPxs`).
         case .droppedHeaders, .requestCookies, .droppedCookies, .requestBody, .responseHeaders, .droppedResponseHeaders,
              .responseCookies, .droppedResponseCookies, .responseBody: pxsPhrase(setting)
@@ -622,9 +664,6 @@ public enum Copy {
         case .responseCookies(let n): t("응답 쿠키 \(n)개", counted(n, "response cookie"))
         case .droppedResponseCookies(let n): t("응답 쿠키 \(n)개 뺌", "\(counted(n, "response cookie")) removed")
         case .keptAddresses: t("리다이렉트·쿠키 주소 그대로", "addresses as sent")
-        case .delay(let milliseconds): delayPhrase(milliseconds)
-        case .forcedStatus(let status): forcedStatusPhrase(status)
-        case .forcedBody(let bytes): forcedBodyPhrase(bytes)
         case .responseBody(let bytes): t("응답 본문 교체(\(bodySize(bytes)))", "response body replaced (\(bodySize(bytes)))")
         }
     }
@@ -663,11 +702,17 @@ public enum Copy {
         return t("\(seconds)초", "\(seconds)s")
     }
     public static func delayPhrase(_ milliseconds: Int) -> String { t("\(delayLength(milliseconds)) 지연", "\(delayLength(milliseconds)) delay") }
-    public static func forcedStatusPhrase(_ status: Int) -> String { t("\(status) 응답 강제", "forced \(status)") }
-    /// What a rule row adds after its target when the answer is not the
-    /// target's own as it comes: nil when nothing is set.
-    public static func ruleRowResponse(delayMilliseconds: Int?, forcedStatus: Int?, replacesResponseBody: Bool = false) -> String? {
-        let parts = [delayMilliseconds.map(delayPhrase), forcedStatus.map(forcedStatusPhrase),
+    public static func forcedStatusPhrase(_ status: Int) -> String { t("\(status) 규칙 응답", "rule response \(status)") }
+    /// `forcedStatusPhrase` as a rule row shows it: the row has little room, and
+    /// the words must not read as the server having answered the status.
+    public static func forcedStatusShort(_ status: Int) -> String { t("\(status) 응답 생성", "\(status) (rule)") }
+    /// What a rule row says of an answer that is not the target's own as it
+    /// comes: nil when nothing is set. A made status leads, so a line cut
+    /// short still shows it. `short`: as the row shows it, with a delay of a
+    /// second or more rounded to a tenth, rather than as VoiceOver reads it.
+    public static func ruleRowResponse(delayMilliseconds: Int?, forcedStatus: Int?, replacesResponseBody: Bool = false, short: Bool = false) -> String? {
+        let delay = delayMilliseconds.map { short && $0 >= 1000 ? ($0 + 50) / 100 * 100 : $0 }
+        let parts = [forcedStatus.map(short ? forcedStatusShort : forcedStatusPhrase), delay.map(delayPhrase),
                      replacesResponseBody ? t("본문 교체", "body replaced") : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -750,11 +795,15 @@ public enum Copy {
     }
     public static var bodyKeep: String { t("그대로", "Keep") }
     public static var bodyReplace: String { t("바꾸기", "Replace") }
+    /// The body choice of a direct answer, which has no body of the server's to keep.
+    public static var bodyNone: String { t("없음", "None") }
+    public static var bodyWrite: String { t("쓰기", "Write") }
     public static func bodyChoiceLabel(_ side: MessageSide) -> String {
         side == .request ? t("요청 본문", "Request body") : t("응답 본문", "Response body")
     }
-    public static func bodyTextLabel(_ side: MessageSide) -> String {
-        side == .request ? t("바꿀 요청 본문", "Replacement request body") : t("바꿀 응답 본문", "Replacement response body")
+    public static func bodyTextLabel(_ side: MessageSide, direct: Bool = false) -> String {
+        if side == .response, direct { return bodyChoiceLabel(side) }
+        return side == .request ? t("바꿀 요청 본문", "Replacement request body") : t("바꿀 응답 본문", "Replacement response body")
     }
     /// The formats' names are the same in both languages.
     public static func bodyFormat(_ format: BodyFormat) -> String {
@@ -797,14 +846,16 @@ public enum Copy {
         side == .request ? t("요청 본문 크게 보기", "Enlarge the request body") : t("응답 본문 크게 보기", "Enlarge the response body")
     }
     /// What is wrong with a JSON body, then how it goes out all the same. A
-    /// long type is cut: `jsonProblemHelp` has it whole.
-    public static func jsonProblem(_ problem: JSONProblem, sentType: String) -> String {
+    /// long type is cut: `jsonProblemHelp` has it whole. `sentType`: nil for a
+    /// body that is not sent.
+    public static func jsonProblem(_ problem: JSONProblem, sentType: String?) -> String {
         let what = switch problem {
         case .line(let line): t("\(line)번째 줄부터 JSON으로 읽을 수 없어요.", "This stops being JSON at line \(line).")
         case .endsEarly: t("JSON이 끝나기 전에 글이 끝나요.", "The text ends before the JSON does.")
         case .trailingComma(let line): t("\(line)번째 줄에 끝 쉼표가 있어요.", "There’s a trailing comma on line \(line).")
         case .sentAsText: t("JSON 문법은 맞지만 앱이 JSON으로 다루지 못하는 값이 있어요.", "This is valid JSON, but it holds a value the app can’t handle as JSON.")
         }
+        guard let sentType else { return what }
         // As the engine compares: the type alone, its parameters aside.
         let type = elided(String(sentType.prefix { $0 != ";" }))
         if case .trailingComma = problem, BodyFormat(contentType: sentType) == .json {
@@ -825,7 +876,7 @@ public enum Copy {
     public static var graphQLQueryLabel: String { t("바꿀 요청 본문의 쿼리", "Replacement request body, query") }
     public static var graphQLVariablesLabel: String { t("바꿀 요청 본문의 변수", "Replacement request body, variables") }
     /// `jsonProblem`, for a body whose variables are the only part that can break it.
-    public static func variablesProblem(_ problem: JSONProblem, sentType: String) -> String {
+    public static func variablesProblem(_ problem: JSONProblem, sentType: String?) -> String {
         guard problem != .sentAsText else { return jsonProblem(problem, sentType: sentType) }
         return t("변수: ", "Variables: ") + jsonProblem(problem, sentType: sentType)
     }
@@ -883,6 +934,8 @@ public enum Copy {
     public static func rewriteSummary(request: RewriteCount, response: RewriteCount) -> String {
         var parts: [String] = []
         for (count, ko, en) in [(request, "요청", "request"), (response, "응답", "response")] {
+            if count.answersDirectly { parts.append(t("규칙 응답", "Rule response")) }
+            if count.delays { parts.append(t("지연", "delay")) }
             if count.headers > 0 { parts.append(t("\(ko) 헤더 \(count.headers)", counted(count.headers, "\(en) header"))) }
             if count.cookies > 0 { parts.append(t("\(ko) 쿠키 \(count.cookies)", counted(count.cookies, "\(en) cookie"))) }
             if count.body { parts.append(t("\(ko) 본문", "\(en) body")) }
@@ -914,11 +967,11 @@ public enum Copy {
     }
     /// The form's own rule fits the saved rules' total; the project rules in force take it over.
     public static var bodiesTooLargeWithProject: String {
-        t("켜진 프로젝트 규칙까지 합치면 강제 응답 본문, 요청 본문, 응답 본문이 \(bodySize(RuleBook.forcedBodyTotalLimit))를 넘어요",
-          "With the project rules in force, forced response, request and response bodies add up to more than \(bodySize(RuleBook.forcedBodyTotalLimit))")
+        t("켜진 프로젝트 규칙까지 합치면 규칙 응답 본문, 요청 본문, 응답 본문이 \(bodySize(RuleBook.forcedBodyTotalLimit))를 넘어요",
+          "With the project rules in force, rule response, request and response bodies add up to more than \(bodySize(RuleBook.forcedBodyTotalLimit))")
     }
     public static var matchTakenInOtherGroup: String {
-        t("다른 묶음에서 켜진 규칙이 같은 패턴과 메서드를 받고 있어요", "An on rule in another group already takes this pattern with one of these methods")
+        t("다른 그룹에서 켜진 규칙이 같은 패턴과 메서드를 받고 있어요", "An on rule in another group already takes this pattern with one of these methods")
     }
     /// The rule an edit screen was opened on was deleted before its save.
     public static var editedRuleGone: String {
@@ -982,8 +1035,8 @@ public enum Copy {
         t("응답 헤더는 \(RuleBook.responseHeaderLimit)개까지예요", "A rule can set at most \(RuleBook.responseHeaderLimit) response headers")
     }
     public static var responseOptionsOnPassthrough: String {
-        t("실서버 유지 규칙은 CORS·캐시 끄기·주소 그대로 두기·지연·상태 코드 강제와 그 본문을 쓸 수 없어요",
-          "An Original server rule can’t use CORS, cache off, kept addresses, a delay, or a forced status and its body")
+        t("실서버 유지 규칙은 캐시 끄기·주소 그대로 두기를 쓸 수 없고, CORS는 규칙 응답일 때만 써요",
+          "An Original server rule can’t use cache off or kept addresses, and takes CORS only with a rule response")
     }
     public static var delayOutOfRange: String {
         t("지연은 1부터 \(RuleBook.delayLimitMilliseconds)ms 까지예요", "The delay must be between 1 and \(RuleBook.delayLimitMilliseconds) ms")
@@ -991,15 +1044,15 @@ public enum Copy {
     public static var forcedStatusNotAllowed: String {
         let ranges = RuleBook.forcedStatusRanges.map { "\($0.lowerBound)~\($0.upperBound)" }.joined(separator: ", ")
         let excluded = RuleBook.forcedStatusExcluded.sorted().map(String.init).joined(separator: ", ")
-        return t("본문 없이 답하는 상태 코드만 강제해요: \(ranges) (\(excluded) 제외)",
-                 "Only a status that works without a body can be forced: \(ranges.replacingOccurrences(of: "~", with: "–")) (not \(excluded))")
+        return t("규칙 응답의 상태 코드는 \(ranges) 예요 (\(excluded) 제외)",
+                 "A rule response takes a status in \(ranges.replacingOccurrences(of: "~", with: "–")) (not \(excluded))")
     }
     public static func forcedStatusNeedsHeader(_ name: String) -> String {
         t("이 상태 코드로 답하려면 \(name) 응답 헤더가 필요해요", "Answering with this status needs a \(name) response header")
     }
     public static func forcedBodyProblem(_ problem: ForcedBodyProblem) -> String {
         switch problem {
-        case .needsStatus: return t("응답 본문은 상태 코드를 강제하는 규칙에만 붙여요", "A response body needs a forced status")
+        case .needsStatus: return t("응답 본문은 규칙 응답에만 붙여요", "A response body needs a rule response")
         case .empty: return t("응답 본문이 비어 있어요", "The response body is empty")
         case .tooLarge: return t("응답 본문은 \(bodySize(RuleBook.forcedBodyLimit))까지예요", "A response body can be at most \(bodySize(RuleBook.forcedBodyLimit))")
         case .statusHasNoBody:
@@ -1219,7 +1272,7 @@ public enum Copy {
     public static var importDisablesCache: String { t("캐시 끄기", "Disables caching") }
     public static var importKeepsResponseAddresses: String { t("리다이렉트·쿠키 주소 그대로", "Keeps redirect and cookie addresses") }
     public static func importDelays(_ milliseconds: Int) -> String { t("\(delayLength(milliseconds)) 지연", "Delays \(delayLength(milliseconds))") }
-    public static func importForcesStatus(_ status: Int) -> String { t("\(status) 응답 강제", "Forces \(status)") }
+    public static func importForcesStatus(_ status: Int) -> String { forcedStatusPhrase(status) }
     public static func importSetsBody(_ bytes: Int) -> String { t("응답 본문 \(bodySize(bytes))", "Answers with a body (\(bodySize(bytes)))") }
     public static func importDropsHeaders(_ names: [String]) -> String { t("요청 헤더 지움: ", "Removes request headers: ") + names.joined(separator: ", ") }
     /// `leftOut`: the export left the values out, so there is nothing to hide.
@@ -1262,13 +1315,13 @@ public enum Copy {
             let named = Set((error.detail?.array ?? []).compactMap(\.string))
             let missing = rules.filter { named.contains($0.id) }.flatMap(\.missingRequestValues)
             guard !missing.isEmpty else { return failure(error) }
-            return t("\(missingValues(missing))이 빠진 규칙이 있어서 묶음을 켜지 못했어요. ",
+            return t("\(missingValues(missing))이 빠진 규칙이 있어서 그룹을 켜지 못했어요. ",
                      "A rule in the group is missing \(missingValues(missing)), so the group stayed as it was. ") + fillMissing(missing)
-        case .notFound: return t("그 묶음에 든 규칙이 없어요", "No rule is in that group")
+        case .notFound: return t("그 그룹에 든 규칙이 없어요", "No rule is in that group")
         default: return failure(error)
         }
     }
-    public static func importGroup(_ name: String) -> String { t("묶음: \(name)", "Group: \(name)") }
+    public static func importGroup(_ name: String) -> String { groupBadgeHelp(name) }
     public static var importAddsOn: String { t("켜진 채 추가돼요", "Added turned on") }
     public static var importAddsOff: String { t("꺼진 채 추가돼요", "Added turned off") }
 
@@ -1284,9 +1337,9 @@ public enum Copy {
     public static func logDuration(_ milliseconds: Int) -> String { "\(milliseconds)ms" }
     public static var logFailed: String { t("실패", "Failed") }
     /// In the target's place for a rule's forced answer: nothing was sent.
-    public static var logForcedTarget: String { t("강제 응답", "Forced response") }
+    public static var logForcedTarget: String { t("규칙 응답", "Rule response") }
     /// As `logForcedTarget`, when the answer carried the rule's set body.
-    public static var logForcedBodyTarget: String { t("강제 응답·본문", "Forced with body") }
+    public static var logForcedBodyTarget: String { t("규칙 응답·본문", "Rule response + body") }
     /// What the rule did to the bodies, beside where the request went; nil when it replaced neither.
     /// `responseNotReplaced`: the status whose answer carries no body, so the rule's body was not sent.
     public static func logBodies(requestReplaced: Bool, responseReplaced: Bool, responseNotReplaced: Int?) -> String? {
@@ -1629,8 +1682,8 @@ public enum Copy {
         t("\(rule)이 받아서 보내요 → \(target)", "\(rule) takes it and sends it to \(target)")
     }
     public static func addressTestForced(_ rule: String, status: Int, body: Bool) -> String {
-        body ? t("\(rule)이 받아서 대상에 묻지 않고 정해 둔 본문을 담은 \(status) 응답을 바로 줘요", "\(rule) takes it and answers \(status) with its set body, without asking the target")
-             : t("\(rule)이 받아서 대상에 묻지 않고 \(status) 응답을 바로 줘요", "\(rule) takes it and answers \(status) without asking the target")
+        body ? t("\(rule)이 받아서 대상에 묻지 않고 정해 둔 본문을 담은 \(status) 응답을 만들어요", "\(rule) takes it and answers \(status) with its set body, without asking the target")
+             : t("\(rule)이 받아서 대상에 묻지 않고 \(status) 응답을 만들어요", "\(rule) takes it and answers \(status) without asking the target")
     }
     public static func addressTestPassthrough(_ rule: String) -> String {
         t("\(rule)이 받아서 실서버로 그대로 보내요", "\(rule) takes it and sends it to the real server as is")

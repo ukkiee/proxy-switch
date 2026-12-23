@@ -62,8 +62,6 @@ extension CLIRunTests {
     }
 
     @Test(arguments: [
-        ["map", "app.example.com", "passthrough", "--delay", "100"],
-        ["map", "app.example.com", "passthrough", "--status", "503"],
         ["map", "app.example.com", "3000", "--delay", "60001"],
         ["map", "app.example.com", "3000", "--status", "302"],
         ["map", "app.example.com", "3000", "--status", "401"],

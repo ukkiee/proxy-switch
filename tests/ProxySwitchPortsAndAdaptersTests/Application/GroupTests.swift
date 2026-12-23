@@ -65,6 +65,27 @@ import Testing
         #expect(rig.launcher.count == 0)
     }
 
+    @Test func turningAGroupOnLeavesEveryOtherRuleInOneSave() async throws {
+        let rig = Rig(rules: sameHosts)
+        _ = await rig.controller.start()
+        _ = try await rig.controller.turnOn().get()
+        let reloads = rig.http.reloads
+        let group = try await rig.controller.groupOn("staging").get()
+        #expect(group.state == .on)
+        #expect(try saved(rig).map(\.enabled) == [true, true, true, true, true])
+        #expect(rig.http.reloads == reloads + 1)
+    }
+
+    @Test func aRuleWithoutItsHeaderValuesStopsTurningItsGroupOn() async throws {
+        var rules = sameHosts
+        rules[3].headers = [HeaderSetting(name: "Authorization", value: nil)]
+        let rig = Rig(rules: rules)
+        _ = await rig.controller.start()
+        guard case .failure(let error) = await rig.controller.groupOn("staging") else { Issue.record("switched"); return }
+        #expect(error.kind == .invalidRule)
+        #expect(await rig.controller.status().rules == rules)
+    }
+
     @Test func aGroupNoRuleIsInIsNotFound() async throws {
         let rig = Rig(rules: sameHosts)
         _ = await rig.controller.start()

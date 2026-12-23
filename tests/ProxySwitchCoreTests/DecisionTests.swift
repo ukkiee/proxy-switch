@@ -19,7 +19,10 @@ import Testing
         ])
         let untouched = HeaderPlan(host: .keepOriginal, originRewrite: nil, set: [])
         #expect(rules.decide(try request("https://example.com/login"), method: "GET", headers: [])
-            == .passthrough(RuleRef(index: 0, id: "keep", name: "login stays"), untouched, ResponsePlan(noStoreWhenChanged: true)))
+            == .passthrough(Forwarding(rule: RuleRef(index: 0, id: "keep", name: "login stays"),
+                                       destination: Destination(scheme: .https, host: "example.com", port: 443, path: "/login", query: nil),
+                                       headers: untouched, response: ResponsePlan(noStoreWhenChanged: true),
+                                       delayMilliseconds: nil, forcedStatus: nil, forcedBody: nil)))
         #expect(rules.decide(try request("https://other.com/login"), method: "GET", headers: []) == .noMatch)
     }
 
@@ -28,10 +31,11 @@ import Testing
             patternRule("keep", "example.com/login", .passthrough, keepHost: false, rewriteOrigin: true,
                         headers: [HeaderSetting(name: "X-Debug", value: "1")]),
         ])
-        guard case .passthrough(_, let plan, _) = rules.decide(try request("https://example.com/login"), method: "GET", headers: []) else {
+        guard case .passthrough(let taken) = rules.decide(try request("https://example.com/login"), method: "GET", headers: []) else {
             Issue.record("expected passthrough")
             return
         }
+        let plan = taken.headers
         let sent = [HTTPHeaderField(name: "Host", value: "example.com"), HTTPHeaderField(name: "Origin", value: "https://example.com"),
                     HTTPHeaderField(name: "x-debug", value: "0")]
         #expect(plan.apply(to: sent) == [
@@ -87,11 +91,11 @@ import Testing
     ])
     func threeAppsExceptionsStayOnTheRealServer(_ url: String, _ rule: String) throws {
         let decision = try book(Self.threeApps).decide(try request(url), method: "GET", headers: [])
-        guard case .passthrough(let ref, _, _) = decision else {
+        guard case .passthrough(let taken) = decision else {
             Issue.record("expected passthrough, got \(decision)")
             return
         }
-        #expect(ref.id == rule)
+        #expect(taken.rule.id == rule)
     }
 
     @Test(arguments: [

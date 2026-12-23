@@ -15,7 +15,7 @@ import Testing
     func ruleID(_ decision: Decision) -> String? {
         switch decision {
         case .forward(let forwarding): forwarding.rule.id
-        case .passthrough(let ref, _, _): ref.id
+        case .passthrough(let taken): taken.rule.id
         case .noMatch, .undecidable, .needsGraphQLName: nil
         }
     }

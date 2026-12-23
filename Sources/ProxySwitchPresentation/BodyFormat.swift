@@ -183,9 +183,10 @@ extension RuleForm {
     /// The body is edited as a query and its variables (`GraphQLBody`).
     public func editsBodyAsGraphQL(_ side: MessageSide) -> Bool { side == .request && request.editsAsGraphQL }
     /// Shown under a GraphQL body while no name narrows the rule: whatever
-    /// operation was sent, each body the rule replaces becomes this one.
+    /// operation was sent, each body the rule replaces becomes this one. A
+    /// direct answer sends no body.
     public var graphQLBodyHint: String? {
-        guard request.body.replaces, editsBodyAsGraphQL(.request), case .success(nil) = readGraphQLNames else { return nil }
+        guard !answersDirectly, request.body.replaces, editsBodyAsGraphQL(.request), case .success(nil) = readGraphQLNames else { return nil }
         return Copy.graphQLBodyTakesEveryRequest
     }
     private func isFormBody(_ side: MessageSide) -> Bool { side == .request && request.hasFormBody }

@@ -42,8 +42,11 @@ extension Controller {
     /// Why the saved list itself (`RuleBook.saveProblems`) is refused.
     private static func saveError(_ problems: [RuleProblem]) -> ControlError {
         totalError(problems, withProject: false)
-            ?? ControlError(.invalidRule, "the rules do not pass the checks", detail: .array(problems.map { .string("\($0.id): \($0.reason)") }))
+            ?? ControlError(.invalidRule, "the rules do not pass the checks", detail: reasons(problems))
     }
+
+    /// Each problem as the detail of an error: "id: reason".
+    static func reasons(_ problems: [RuleProblem]) -> JSONValue { .array(problems.map { .string("\($0.id): \($0.reason)") }) }
 
     /// The sum of the forced bodies over `RuleBook.forcedBodyTotalLimit`, as
     /// its own message: each body may be within its limit, so the rule-by-rule

@@ -71,8 +71,8 @@ extension PanelGuardTests {
         let over = savedBodies(room: 0) + [carrying("n", "n.example.com", bytes: 1)]
         let saved = try #require(Controller.totalError(over, withProject: false))
         let project = try #require(Controller.totalError(over, withProject: true))
-        for (language, bodies, projectWord) in [(Language.korean, ["강제", "요청 본문", "응답 본문", "256"], "프로젝트"),
-                                                (.english, ["orced", "request", "response", "256"], "project")] {
+        for (language, bodies, projectWord) in [(Language.korean, ["규칙 응답", "요청 본문", "응답 본문", "256"], "프로젝트"),
+                                                (.english, ["ule response", "request", "response", "256"], "project")] {
             Language.$bound.withValue(language) {
                 for words in [Copy.failure(saved), Copy.failure(project), Copy.groupFailure(saved, rules: over)] {
                     #expect(bodies.allSatisfy { words.contains($0) }, "\(words)")
