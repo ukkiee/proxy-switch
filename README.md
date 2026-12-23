@@ -141,7 +141,7 @@ pxs test https://app.example.com/api/users  # which rule takes this request, and
 
 `pxs group use` leaves rules in no group alone. Once you have groups the panel shows a group menu at the bottom; unlike `use`, picking a group there turns only that group on or off. When rules for one address are on in two groups, the one higher in the list takes the request. `pxs phone on` works only while the proxy is on, and a phone still joins by opening the QR code on the Mac's screen.
 
-`pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or GraphQL names, or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. When the answer depends on the GraphQL name it says so and exits 54; give the name with `--graphql NAME`. Settings in the panel has the same test.
+`pxs test` sends nothing: it judges the address the way the proxy would, with routing on or off, and also names rules that match but are off, take other methods or GraphQL names, or sit below the one that takes it. It exits 0 when a rule takes the request and 53 when none does. When the answer depends on the GraphQL name it says so and exits 54; give the name with `--graphql NAME`.
 
 `pxs on --config FILE` turns on rules a project shares in a file, and asks first for what they could do as you. A file whose rules send to another server needs `--allow-remote`; set or remove headers, set or remove request cookies, or remove response cookies `--allow-headers`; set or replace a response body `--allow-body`; replace a request body `--allow-request-body`; and add response cookies `--allow-response-cookies`. Without them it exits 47 and names the flags it needs.
 

@@ -24,8 +24,7 @@ extension CLIRunTests {
         #expect(await rig.controller.status().rules.isEmpty)
     }
 
-    /// The four address tests the panel and pxs must agree on. A forced
-    /// answer sends nothing, so no request rewrite shows; its response
+    /// A forced answer sends nothing, so no request rewrite shows; its response
     /// cookie still does. A preflight sends OPTIONS, which carries no body.
     @Test func theAddressTestShowsOnlyTheRequestThatLeaves() async throws {
         func rewriting(_ id: String, _ host: String) -> Rule {

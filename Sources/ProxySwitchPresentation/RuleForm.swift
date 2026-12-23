@@ -49,23 +49,6 @@ public enum RuleOption: CaseIterable, Sendable {
     case forcedBody
 }
 
-/// One setting as the Advanced line (`Copy.setWithPxs`) and the address
-/// test name it. The Advanced line holds only what pxs alone sets
-/// (`RuleForm.setWithPxs`); the address test lists the rewrites too.
-public enum PxsSetting: Equatable, Sendable {
-    case droppedHeaders(Int)
-    case requestCookies(Int)
-    case droppedCookies(Int)
-    /// UTF-8 bytes; nil when an export left the text out.
-    case requestBody(bytes: Int?)
-    case responseHeaders(Int)
-    case droppedResponseHeaders(Int)
-    case responseCookies(Int)
-    case droppedResponseCookies(Int)
-    case keptAddresses
-    case responseBody(bytes: Int)
-}
-
 /// The add and edit screens' fields as typed. Nothing is checked here; `check` does.
 public struct RuleForm: Equatable, Sendable {
     /// The pattern, or the regex source when `useRegex` is on.
@@ -225,14 +208,12 @@ public struct RuleForm: Equatable, Sendable {
     /// `TargetMode.uses` for the target a save writes and this form's answer choice.
     public func uses(_ option: RuleOption) -> Bool { readMode.uses(option, answersDirectly: answersDirectly) }
 
-    /// What only pxs sets and this target kind applies. The panel has no
-    /// field for these; they are kept from the rule the form opened.
-    public var setWithPxs: [PxsSetting] {
-        uses(.keepResponseAddresses) && keepResponseAddresses ? [.keptAddresses] : []
+    /// The one line Advanced shows for what only pxs sets and this target kind
+    /// applies, or nil. The panel has no field for it; it is kept from the rule
+    /// the form opened.
+    public var setWithPxsNote: String? {
+        uses(.keepResponseAddresses) && keepResponseAddresses ? Copy.responseAddressesKeptWithPxs : nil
     }
-
-    /// The one line Advanced shows for `setWithPxs`, or nil when there is none.
-    public var setWithPxsNote: String? { Copy.setWithPxs(setWithPxs) }
 
     /// Shown under the response cookies while the rule sets one: they
     /// outlive the rule, unlike everything else it changes.

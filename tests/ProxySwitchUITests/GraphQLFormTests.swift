@@ -189,26 +189,4 @@ import Testing
         #expect(store.form.showsGraphQL && store.form.graphQLNames == "GetUser")
         #expect(store.form.pattern == "api.example.com/graphql")
     }
-
-    /// The name field shows only while the answer hangs on a name, and follows the rules as they change.
-    @Test func theAddressTestAsksForANameWhereARuleNeedsOne() async throws {
-        let window = EditorWindow(rules: [named("a", ["GetUser"])])
-        let store = window.store
-        store.openSettings()
-        store.addressTestText = "https://api.example.com/graphql"
-        store.addressTestMethod = .POST
-        store.runAddressTest()
-        await window.settle()
-        #expect(window.fields.contains { $0.placeholderString == Copy.addressTestGraphQLPlaceholder })
-        store.addressTestGraphQL = "GetUser"
-        store.runAddressTest()
-        guard case .lines(let lines)? = store.addressTestShown else {
-            Issue.record("no answer")
-            return
-        }
-        #expect(lines.verdict == .taken)
-        store.situation = AppSituation(status: ControllerStatus(power: .off, rules: [named("b", nil)]), certificate: nil)
-        await window.settle()
-        #expect(!window.fields.contains { $0.placeholderString == Copy.addressTestGraphQLPlaceholder })
-    }
 }

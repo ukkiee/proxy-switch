@@ -1018,34 +1018,6 @@ func allCases() -> [RenderCase] { [
         }
     },
     // The language picked to match the picture's, so each run shows its own name.
-    // The address test on a rewriting rule: the adds name what it changes,
-    // request cookie values left out and bodies as sizes.
-    RenderCase(name: "10l-settings-address-test-rewrites") {
-        panel(Fake.status(.on, rules: Fake.rules + Fake.rewriteRules)) { store in
-            store.openSettings()
-            store.addressTestText = "https://account.example.com/api/me"
-            store.addressTestMethod = .QUERY
-            store.runAddressTest()
-        }
-    },
-    // The answer hangs on the request's GraphQL name: a field for it comes under the lines.
-    RenderCase(name: "10s-settings-address-test-graphql") {
-        panel(Fake.status(.on, rules: Fake.graphQLRules)) { store in
-            store.openSettings()
-            store.addressTestText = "https://api.example.com/graphql"
-            store.addressTestMethod = .POST
-            store.runAddressTest()
-        }
-    },
-    RenderCase(name: "10t-settings-address-test-graphql-named") {
-        panel(Fake.status(.on, rules: Fake.graphQLRules)) { store in
-            store.openSettings()
-            store.addressTestText = "https://api.example.com/graphql"
-            store.addressTestMethod = .POST
-            store.addressTestGraphQL = "SaveOrder"
-            store.runAddressTest()
-        }
-    },
     RenderCase(name: "10b-settings-language", height: .underCap) {
         panel(Fake.status(.on)) { store in
             store.openSettings()

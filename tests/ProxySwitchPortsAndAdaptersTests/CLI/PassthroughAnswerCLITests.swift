@@ -167,6 +167,7 @@ extension CLIRunTests {
         var held = localRule("d", "held.example.com")
         held.target = .passthrough
         held.delayMilliseconds = 250
+        held.responseHeaders = [ResponseHeader(name: "X-R", value: "1")]
         let rig = Rig(rules: [forced, held])
         _ = await rig.controller.start()
         func run(_ arguments: [String]) async throws -> (json: JSONValue, text: String) {
@@ -197,6 +198,9 @@ extension CLIRunTests {
         #expect(delayed.json["answer"]?["forcedStatus"] == .null)
         #expect(delayed.text.contains("goes to its own host: https://held.example.com/x"))
         #expect(delayed.text.contains("waits 250ms"))
+        // A rule's response headers go on the real server's answer too.
+        #expect(delayed.json["answer"]?["responseHeaderNames"] == .array([.string("X-R")]))
+        #expect(delayed.text.contains("response headers X-R"))
     }
 
     // As for another server's rule: a set body needs --allow-body, headers --allow-headers.
